@@ -14,14 +14,29 @@
 
 (provide sexp-evaluator-eval!)
 
-(define (shell-action-value? v)
+;; Command/spec values are lazy data.  Only explicit APIs (sh-run, sh-run/i,
+;; sh-start, ...) execute them; a bare command value reaching the top level is
+;; reported with a hint instead of being auto-executed.
+(define (shell-spec-value? v)
   (or (command-invocation? v)
       (sh-cmd-spec? v)
       (sh-invocation-spec? v)
       (sh-pipe-spec? v)
       (sh-and-spec? v)
       (sh-or-spec? v)
-      (sh-seq-spec? v)))
+      (sh-seq-spec? v)
+      (command? v)
+      (external-command? v)))
+
+(define (shell-spec-display v)
+  (with-handlers ([exn? (λ (e) (format "~s" v))])
+    (spec->display (normalize-spec v))))
+
+(define (print-not-executed-hint err v)
+  (parameterize ([current-error-port err])
+    (fprintf err "; command not executed: ~a (wrap with (sh-run ...))\n"
+             (shell-spec-display v))
+    (flush-output err)))
 
 (define (read-all-forms source in-name)
   (define in (open-input-string source))
@@ -106,19 +121,18 @@
                 (define v (eval (car forms) ns))
                 (propagate-work-path! ns wp-before)
                 (cond
-                  [(shell-action-value? v)
-                   ;; Evaluating a command lambda / shell spec at top level
-                   ;; executes it; composition inside sh-pipe/sh-and/... still
-                   ;; builds lazy specs.
-                   (define shell-status (sh-run/i v))
-                   (cons 'ok (sh-status->exit-code shell-status))]
+                  [(shell-spec-value? v)
+                   (print-not-executed-hint err v)
+                   (cons 'ok st)]
                   [else
-                   (unless (void? v)
-                     (pretty-print v out)
-                     (flush-output out))
                    (define status-new
                      (let ([sc (status-struct->exit-code v)])
                        (if sc (car sc) st)))
+                   ;; sh-status results update $?; do not pretty-print them as
+                   ;; REPL noise (explicitly println/format to inspect one).
+                   (unless (or (void? v) (status-struct->exit-code v))
+                     (pretty-print v out)
+                     (flush-output out))
                    (cons 'ok status-new)]))))
           (cond
             [(eq? (car outcome) 'error) (cdr outcome)]

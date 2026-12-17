@@ -123,7 +123,24 @@ Built-in commands are implemented by `magicsh/shell/builtins/core.rkt`
 callable command values by `magicsh/shell/builtins/registry.rkt` (plus the
 `ls` external-command wrapper). `config/builtins.rkt` composes/overrides the
 command table with `command-lambda` / `make-external-command` / `commands+`;
-its exported commands are also available directly in s-exp mode.
+its exported commands are visible as lazy specs in s-exp mode.
+
+## s-exp command execution
+
+Commands and shell specs are lazy values; nothing is auto-executed just because
+it is the top-level result. Execute explicitly with `sh-run` / `sh-run/i` /
+`sh-run/string` / `sh-start`:
+
+```racket
+(sh-run (echo "hi"))
+(sh-run (if 0 (echo "yes") (echo "no")))
+(sh-run (sh-seq (echo "a") (echo "b")))
+(sh-run/string (ls "-d" "/tmp"))
+```
+
+A bare command/spec left at the top level prints a hint instead of running.
+`sh-run` returns an `sh-status` value (used to update `$?`; it is not printed as
+REPL noise—use `println`/`format` to inspect it).
 
 ## Run / test
 

@@ -13,9 +13,9 @@
 ;;;     (commands+ builtin-commands
 ;;;                (make-command-table (list mycmd))))
 ;;;
-;;; Exported custom command values are also visible directly in the s-exp
-;;; environment (e.g. (mycmd)), because this module is loaded as a
-;;; configured s-expression dependency by app/runner.rkt.
+;;; Exported custom command values are visible in the s-exp environment as lazy
+;;; command specs; run them explicitly, e.g. (sh-run (mycmd)), because this
+;;; module is loaded as a configured s-expression dependency by app/runner.rkt.
 
 (require "../magicsh/shell/command.rkt"
          "../magicsh/shell/builtins/registry.rkt")
