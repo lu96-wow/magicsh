@@ -11,9 +11,13 @@
 ;;;   command-finished-event : shell command/s-exp returned or raised shell-exit
 ;;;   cursor-result-event    : answer to DSR cursor query
 ;;;
-;;; Input mode is derived from the buffer: first non-whitespace char '(' selects
-;;; s-exp mode (bracket colors + multi-line + Enter gating), otherwise shell
-;;; mode.  Mode is not sticky across submissions.
+;;; Input mode model (stored in the buoy as mode + locked? flag):
+;;;   * shell: edit-driven auto mode; first non-whitespace '(' promotes to sexp
+;;;   * sexp + locked? #f (auto): reverts to shell when text no longer starts '('
+;;;   * sexp + locked? #t: set explicitly with Ctrl+T; only Ctrl+T leaves it
+;;; Ctrl+T always toggles: shell -> locked sexp, any sexp -> shell.
+;;; Toggling itself never triggers auto-promotion/demotion; auto derivation runs
+;;; only after text content changes or input resets (submit/cancel/reclaim).
 
 (require racket/string
          "../shell/syntax/ast.rkt"
@@ -72,12 +76,23 @@
 ;; Keep buoy prompt consistent with derived input mode.  Must be called after
 ;; any editor change and before computing render/commit plans.
 (define (sync-prompt st b)
-  (define mode (input-mode-of-text (editor-text (buoy-editor b))))
+  (define mode (buoy-input-mode b))
   (define cfg (current-prompt-config))
   (buoy-set-prompt b
                    (if (eq? mode 'sexp)
                        (prompt-config-sexp-prompt cfg)
                        (repl-state-shell-prompt st))))
+
+;; Automatic mode derivation for unlocked input.  Locked s-exp mode ignores
+;;; buffer content; auto s-exp mode follows the leading '(' rule.
+(define (auto-input-mode b)
+  (cond
+    [(buoy-input-mode-locked? b) b]
+    [else
+     (define desired (input-mode-of-text (editor-text (buoy-editor b))))
+     (if (eq? desired (buoy-input-mode b))
+         b
+         (buoy-set-input-mode b desired #f))]))
 
 (define (state-with-buoy st b mode)
   (repl-state b mode (repl-state-exit-code st) (repl-state-shell-prompt st)))
@@ -95,7 +110,7 @@
 ;; ── initial render ────────────────────────────────────────────────────
 
 (define (repl-start st)
-  (define b (sync-prompt st (repl-state-buoy st)))
+  (define b (sync-prompt st (auto-input-mode (repl-state-buoy st))))
   (define-values (ops b*) (buoy-render-plan b))
   (values (state-with-buoy st b* 'editing)
           (write-render-effects ops)))
@@ -119,7 +134,7 @@
      (define-values (reclaim-ops b1)
        (buoy-reclaim-plan b (cursor-result-event-row ev)
                           (cursor-result-event-col ev)))
-     (define b2 (sync-prompt st (buoy-reset-input b1)))
+     (define b2 (sync-prompt st (auto-input-mode (buoy-reset-input b1))))
      (define-values (render-ops b3) (buoy-render-plan b2))
      (values (state-with-buoy st b3 'editing)
              (write-render-effects (append reclaim-ops render-ops)))]
@@ -134,10 +149,20 @@
                  (list (exit-effect code))))]
 
     [else
+     (define old-text (editor-text (buoy-editor b)))
      (define-values (b0 tr) (buoy-dispatch-event b ev))
-     (define b1 (sync-prompt st b0))
      (define outcome (transition-outcome tr))
      (define base-effects (transition-effects tr))
+     (define new-text (editor-text (buoy-editor b0)))
+     ;; Auto mode follows content edits, except the explicit toggle event itself
+     ;; (otherwise toggling locked s-exp -> shell with a leading '(' in the
+     ;; buffer would immediately bounce back).
+     (define b0*
+       (if (and (not (string=? old-text new-text))
+                (not (eq? outcome 'toggle-input-mode)))
+           (auto-input-mode b0)
+           b0))
+     (define b1 (sync-prompt st b0*))
      (cond
        [(eq? outcome 'resize)
         (define-values (ops b2) (buoy-render-plan b1))
@@ -147,7 +172,7 @@
        [(eq? outcome 'submit)
         (define ed1 (buoy-editor b1))
         (define src (editor-text ed1))
-        (define mode (input-mode-of-text src))
+        (define mode (buoy-input-mode b1))
         (cond
           [(eq? mode 'sexp)
            (cond
@@ -162,8 +187,9 @@
              [else
               ;; otherwise Enter edits: insert newline at cursor/selection
               (define b2 (sync-prompt st
-                                      (buoy-set-editor b1
-                                                       (editor-insert ed1 "\n"))))
+                                      (auto-input-mode
+                                       (buoy-set-editor b1
+                                                        (editor-insert ed1 "\n")))))
               (define-values (ops b3) (buoy-render-plan b2))
               (values (state-with-buoy st b3 'editing)
                       (append base-effects (write-render-effects ops)))])]
@@ -172,8 +198,9 @@
              [(incomplete-source? src)
               ;; continuation line: keep editing, do not execute yet
               (define b2 (sync-prompt st
-                                      (buoy-set-editor b1
-                                                       (editor-insert ed1 "\n"))))
+                                      (auto-input-mode
+                                       (buoy-set-editor b1
+                                                        (editor-insert ed1 "\n")))))
               (define-values (ops b3) (buoy-render-plan b2))
               (values (state-with-buoy st b3 'editing)
                       (append base-effects (write-render-effects ops)))]
@@ -181,7 +208,8 @@
               (define-values (commit-ops b2) (buoy-commit-plan b1))
               (cond
                 [(string=? (string-trim src) "")
-                 (define b3 (sync-prompt st (buoy-reset-input b2)))
+                 (define b3 (sync-prompt st
+                                         (auto-input-mode (buoy-reset-input b2))))
                  (define-values (ops b4) (buoy-render-plan b3))
                  (values (state-with-buoy st b4 'editing)
                          (append base-effects
@@ -195,8 +223,19 @@
                                        (flush-effect)
                                        (run-command-effect src))))])])])]
 
+       [(eq? outcome 'toggle-input-mode)
+        ;; Ctrl+T: shell -> locked sexp; any sexp -> shell (unlocked).
+        (define b1*
+          (if (eq? (buoy-input-mode b1) 'sexp)
+              (buoy-set-input-mode b1 'shell #f)
+              (buoy-set-input-mode b1 'sexp #t)))
+        (define b2 (sync-prompt st b1*))
+        (define-values (ops b3) (buoy-render-plan b2))
+        (values (state-with-buoy st b3 'editing)
+                (append base-effects (write-render-effects ops)))]
+
        [(eq? outcome 'cancel)
-        (define b2 (sync-prompt st (buoy-reset-input b1)))
+        (define b2 (sync-prompt st (auto-input-mode (buoy-reset-input b1))))
         (define-values (ops b3) (buoy-render-plan b2))
         (values (state-with-buoy st b3 'editing)
                 (append base-effects (write-render-effects ops)))]

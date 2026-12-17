@@ -24,7 +24,7 @@
  command-doc-start command-doc-end
  command-select-doc-start command-select-doc-end
  command-kill-to-end command-kill-to-start
- command-submit command-cancel)
+ command-submit command-cancel command-toggle-input-mode)
 
 (define (run-hook-submit st)
   (define res (invoke-hook st 'on-submit '()))
@@ -111,6 +111,10 @@
 (define command-cancel
   (make-command 'cancel (λ (st arg) (run-hook-cancel st))))
 
+(define command-toggle-input-mode
+  (make-command 'toggle-input-mode
+    (λ (st arg) (outcome-transition st 'toggle-input-mode))))
+
 ;; ── declarative default keybindings ───────────────────────────────────
 
 (define (build-default-bindings)
@@ -160,7 +164,9 @@
    (binding 'backspace alt command-delete-word-backward)
    (binding #\W ctrl command-delete-word-backward)
    (binding 'del ctrl command-delete-word-forward)
-   (binding #\d alt command-delete-word-forward)))
+   (binding #\d alt command-delete-word-forward)
+   ;; explicit shell <-> s-exp input mode switch
+   (binding #\T ctrl command-toggle-input-mode)))
 
 (define default-key-bindings (build-default-bindings))
 (define default-keymap (compile-keymap default-key-bindings))

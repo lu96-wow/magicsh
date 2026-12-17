@@ -86,7 +86,7 @@
   (define ops (append scroll-ops frame-ops))
   (define b*
     (buoy rows cols new-row col0 (buoy-prompt-line b) reserve h #t
-          (buoy-editor b) new-screen))
+          (buoy-editor b) new-screen (buoy-input-mode b) (buoy-input-mode-locked? b)))
   (values ops b*))
 
 (define (buoy-render-plan b)
@@ -146,7 +146,8 @@
                 (loop (cdr ls) cur* (append acc write-ops advance-ops)))))))
   (define b*
     (buoy rows cols prompt-row col0
-          (buoy-prompt-line b) reserve 0 #t (buoy-editor b) #f))
+          (buoy-prompt-line b) reserve 0 #t (buoy-editor b) #f
+          (buoy-input-mode b) (buoy-input-mode-locked? b)))
   (values (append clear-ops notice-ops) b*))
 
 (define (buoy-commit-plan b)
@@ -175,7 +176,8 @@
                (add1 last-row))]))
   (define b*
     (buoy rows (buoy-cols b) new-row 0
-          (buoy-prompt-line b) reserve 0 #f (buoy-editor b) #f))
+          (buoy-prompt-line b) reserve 0 #f (buoy-editor b) #f
+          (buoy-input-mode b) (buoy-input-mode-locked? b)))
   (values ops b*))
 
 (define (buoy-reclaim-plan b cursor-row cursor-col)
@@ -201,6 +203,7 @@
                (if (= r (sub1 rows)) (sub1 rows) (add1 r)))]))
   (define b*
     (buoy rows (buoy-cols b) new-row 0
-          (buoy-prompt-line b) reserve 0 #t (buoy-editor b) #f))
+          (buoy-prompt-line b) reserve 0 #t (buoy-editor b) #f
+          (buoy-input-mode b) (buoy-input-mode-locked? b)))
   (values ops b*))
 

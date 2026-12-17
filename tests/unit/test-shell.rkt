@@ -54,7 +54,12 @@
       (let-values ([(st out err) (run-with-string "true")]) (check-equal? st 0))
       (let-values ([(st out err) (run-with-string "false")]) (check-equal? st 1))
       (let-values ([(st out err) (run-with-string "help")])
-        (check-true (string-contains? out "echo"))))
+        (check-equal? st 0)
+        (check-equal? err "")
+        (check-true (string-contains? out "magicsh"))
+        (check-true (string-contains? out "Ctrl+T"))
+        (check-true (string-contains? out "echo"))
+        (check-true (string-contains? out "config/prompt.rkt"))))
 
     (test-case "built-in work-path variable tracks cwd"
       (let-values ([(st out err) (run-with-string "echo ${work-path}")])

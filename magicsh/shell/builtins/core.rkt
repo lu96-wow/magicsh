@@ -95,7 +95,45 @@
 (define (builtin-true args st io) (values st 0))
 (define (builtin-false args st io) (values st 1))
 
+(define *help-text*
+  (string-append
+   "magicsh - Racket shell REPL\n"
+   "\n"
+   "Input modes:\n"
+   "  Ctrl+T              toggle shell / s-exp mode (locks s-exp; only Ctrl+T exits)\n"
+   "  first non-ws (        auto-enter unlocked s-exp mode (removing it reverts)\n"
+   "  Enter               submit; in s-exp mode requires balanced form at end\n"
+   "  Ctrl+C              cancel current input\n"
+   "  shell mode          parse buffer as shell syntax (e.g. echo hi)\n"
+   "  s-exp mode          evaluate Racket code (e.g. (sh-run (sh-cmd \"ls\")) or a)\n"
+   "\n"
+   "Built-in commands:\n"
+   "  cd [dir]            change working directory\n"
+   "  pwd                 print working directory\n"
+   "  echo [-n] args...   write arguments\n"
+   "  export NAME=VALUE   set environment variable\n"
+   "  unset NAME...       remove environment variable\n"
+   "  exit [code]         exit magicsh\n"
+   "  true / false        return status 0 / 1\n"
+   "  jobs                list jobs\n"
+   "  fg [job]            resume job in foreground\n"
+   "  bg [job]            resume job in background\n"
+   "  wait [job...]       wait for jobs\n"
+   "  kill [-SIG] target  send signal to pid or %job\n"
+   "  ls [args...]        external ls wrapper (callable in s-exp mode)\n"
+   "  help                show this help\n"
+   "\n"
+   "Built-in variables:\n"
+   "  ${work-path}        current working directory in shell syntax\n"
+   "  work-path           current working directory in s-exp mode (set! works)\n"
+   "\n"
+   "Configuration:\n"
+   "  config/prompt.rkt   shell / s-exp prompt style\n"
+   "  config/builtins.rkt built-in command table composition/overrides\n"
+   "\n"
+   "s-exp shell API: sh-run, sh-run/string, sh-start, sh-cmd, sh-pipe,\n"
+   "  sh-redirect, sh-status, sh-jobs, sh-bg, sh-fg, sh-wait, sh-kill\n"))
+
 (define (builtin-help args st io)
-  (io-write io
-            "builtins: cd pwd echo export unset exit true false jobs fg bg wait kill help\n")
+  (io-write io *help-text*)
   (values st 0))

@@ -3,7 +3,7 @@
 ;;; magicsh - pure s-expression input scanner (mode, brackets, depth, pairs)
 ;;;
 ;;; Responsibility:
-;;;   * detect input mode: first non-whitespace char '(' => 'sexp, else 'shell
+;;;   * detect text-derived input mode: first non-whitespace char '(' => 'sexp
 ;;;   * scan complete text into per-character semantic roles:
 ;;;       bracket-depth-N           content background inside depth N
 ;;;       bracket-depth-N-bracket   bracket glyph at depth N

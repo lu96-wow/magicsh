@@ -22,7 +22,7 @@
   (define lines (document-lines doc))
   (define prompt (buoy-prompt-line b))
   (define text (document->string doc))
-  (define mode (input-mode-of-text text))
+  (define mode (buoy-input-mode b))
   (if (eq? mode 'sexp)
       (let* ([scan (scan-sexp-text text)]
              [sel (selection-point (editor-primary ed))]

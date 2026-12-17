@@ -78,6 +78,24 @@ tests/
 - `shell/sexp/api.rkt` and `editor/model.rkt` are intentional public aggregate
   APIs, not compatibility shims.
 
+## Input modes
+
+Input mode is modeled as mode + lock flag:
+
+- **shell**: on content edits, a first non-whitespace `(` auto-promotes to
+  unlocked s-exp mode
+- **s-exp (unlocked)**: follows the buffer; removing the leading `(` (or
+  clearing input) auto-reverts to shell
+- **s-exp (locked)**: set by **Ctrl+T** from shell; ignores buffer content
+  (bare `a`, deleted `(`) and only **Ctrl+T** returns to shell
+- **Ctrl+T** always toggles: shell -> locked s-exp, any s-exp -> shell
+
+Toggling itself does not re-derive mode, so Ctrl+T to shell does not bounce back
+on an existing leading `(`. Auto derivation runs only after text content
+changes or input resets. s-exp mode enables bracket coloring, multi-line input,
+and balanced-Enter gating; the prompt reflects the current mode and switching
+preserves the draft.
+
 ## Prompt / global state
 
 Edit `config/prompt.rkt` to customize the prompt (loaded through

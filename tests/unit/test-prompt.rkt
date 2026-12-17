@@ -5,7 +5,7 @@
 (require rackunit
          racket/string
          racket/file
-         (only-in tui key-event no-mods)
+         (only-in tui key-event no-mods mods)
          (only-in tui/base/ansi/ansi-format
                   format-rgb-fg format-rgb-fg-bg format-rgb-fg-base
                   format-256-fg format-bold format-reset)
@@ -114,7 +114,7 @@
                    (face-of (buoy-prompt-line b1) 0))
                   (rgb 1 2 3))
     (define-values (st2 _fx2)
-      (repl-handle-event st1 (key-event #\( no-mods)))
+      (repl-handle-event st1 (key-event #\t (mods #t #f #f))))
     (define b2 (repl-state-buoy st2))
     (check-equal? (buoy-prompt b2) "X> ")
     (check-equal? (face-fg

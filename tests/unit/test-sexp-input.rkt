@@ -41,16 +41,77 @@
       (repl-handle-event st (key-event ch no-mods)))
     st*))
 
+(define ctrl-mods (mods #t #f #f))
+
+(define (to-mode st mode)
+  (if (eq? (buoy-input-mode (repl-state-buoy st)) mode)
+      st
+      (let-values ([(st* _fx) (repl-handle-event st (key-event #\t ctrl-mods))])
+        st*)))
+
 (define (effects-of fxs pred)
   (for/list ([fx (in-list fxs)] #:when (pred fx)) fx))
 
-(test-case "input mode detection"
-  (check-equal? (input-mode-of-text "") 'shell)
-  (check-equal? (input-mode-of-text "   \n\t") 'shell)
-  (check-equal? (input-mode-of-text "echo hi") 'shell)
-  (check-equal? (input-mode-of-text "(") 'sexp)
-  (check-equal? (input-mode-of-text "   \n (sh-run ...)") 'sexp)
-  (check-equal? (input-mode-of-text "echo (x)") 'shell))
+(test-case "auto '(' mode is edit-driven and unlocked"
+  (define st0 (make-repl-state 24 80 0 0 #:prompt "$ "))
+  (check-equal? (buoy-input-mode (repl-state-buoy st0)) 'shell)
+  (check-false (buoy-input-mode-locked? (repl-state-buoy st0)))
+  ;; bare identifier stays shell until Ctrl+T
+  (define st-a (type-text st0 "a"))
+  (check-equal? (buoy-input-mode (repl-state-buoy st-a)) 'shell)
+  (check-equal? (buoy-prompt (repl-state-buoy st-a)) "$ ")
+  ;; first non-whitespace '(' auto-promotes (unlocked)
+  (define st1 (type-text st0 "("))
+  (check-equal? (buoy-input-mode (repl-state-buoy st1)) 'sexp)
+  (check-false (buoy-input-mode-locked? (repl-state-buoy st1)))
+  (check-equal? (buoy-prompt (repl-state-buoy st1)) "magicsh(sexp)> ")
+  ;; deleting the leading '(' auto-reverts to shell
+  (define-values (st1b _fx1b)
+    (repl-handle-event st1 (key-event 'backspace no-mods)))
+  (check-equal? (buoy-input-mode (repl-state-buoy st1b)) 'shell)
+  (check-equal? (buoy-prompt (repl-state-buoy st1b)) "$ ")
+  ;; whitespace before '(' still auto-promotes
+  (define st2 (type-text st0 "  ("))
+  (check-equal? (buoy-input-mode (repl-state-buoy st2)) 'sexp)
+  ;; '(' after other text does not auto-promote
+  (define st3 (type-text st0 "echo ("))
+  (check-equal? (buoy-input-mode (repl-state-buoy st3)) 'shell)
+  ;; reset/reclaim clears auto mode back to shell
+  (define-values (st4 _fx4)
+    (repl-handle-event st1 (cursor-result-event #t 0 0)))
+  (check-equal? (buoy-input-mode (repl-state-buoy st4)) 'shell)
+  (check-equal? (buoy-prompt (repl-state-buoy st4)) "$ "))
+
+(test-case "Ctrl+T locks s-exp mode until toggled again"
+  (define st0 (make-repl-state 24 80 0 0 #:prompt "$ "))
+  (define-values (st1 fx1)
+    (repl-handle-event st0 (key-event #\t ctrl-mods)))
+  (check-equal? (buoy-input-mode (repl-state-buoy st1)) 'sexp)
+  (check-true (buoy-input-mode-locked? (repl-state-buoy st1)))
+  (check-equal? (buoy-prompt (repl-state-buoy st1)) "magicsh(sexp)> ")
+  (check-true (ormap write-ops-effect? fx1))
+  ;; bare identifier and editing stay locked in s-exp mode
+  (define st2 (type-text st1 "a"))
+  (check-equal? (buoy-input-mode (repl-state-buoy st2)) 'sexp)
+  (check-true (buoy-input-mode-locked? (repl-state-buoy st2)))
+  (define st3 (type-text st1 "(a)"))
+  (check-equal? (buoy-input-mode (repl-state-buoy st3)) 'sexp)
+  ;; reset keeps locked s-exp mode
+  (define-values (st3r _fx3r)
+    (repl-handle-event st3 (cursor-result-event #t 0 0)))
+  (check-equal? (buoy-input-mode (repl-state-buoy st3r)) 'sexp)
+  (check-true (buoy-input-mode-locked? (repl-state-buoy st3r)))
+  ;; Ctrl+T -> shell unlocks, and does not immediately bounce back on existing '('
+  (define-values (st4 _fx4)
+    (repl-handle-event st3 (key-event #\t ctrl-mods)))
+  (check-equal? (buoy-input-mode (repl-state-buoy st4)) 'shell)
+  (check-false (buoy-input-mode-locked? (repl-state-buoy st4)))
+  (check-equal? (buoy-prompt (repl-state-buoy st4)) "$ ")
+  (check-equal? (editor-text (buoy-editor (repl-state-buoy st4))) "(a)")
+  ;; next text edit re-runs auto derivation; text still starts with '(' -> auto sexp
+  (define st5 (type-text st4 ")"))
+  (check-equal? (buoy-input-mode (repl-state-buoy st5)) 'sexp)
+  (check-false (buoy-input-mode-locked? (repl-state-buoy st5))))
 
 (test-case "strict bracket pairs and depth roles"
   (define s (scan-sexp-text "(a [b] c)\n"))
@@ -157,10 +218,9 @@
   (check-false (cursor-at-document-end? "(a)\n(b)" (cons 0 3))))
 
 (test-case "Enter submits s-exp only when balanced and cursor at end"
-  (define st0 (make-repl-state 24 80 0 0 #:prompt "$ "))
+  (define st0 (to-mode (make-repl-state 24 80 0 0 #:prompt "$ ") 'sexp))
+  (check-equal? (buoy-prompt (repl-state-buoy st0)) "magicsh(sexp)> ")
   (define st1 (type-text st0 "(+ 1 2)"))
-  ;; prompt switches to s-exp mode prompt
-  (check-equal? (buoy-prompt (repl-state-buoy st1)) "magicsh(sexp)> ")
   (define-values (st2 fx2)
     (repl-handle-event st1 (key-event 'enter no-mods)))
   (check-equal? (repl-state-mode st2) 'running)
@@ -188,15 +248,25 @@
   (check-equal? (editor-text (buoy-editor (repl-state-buoy st6))) "(a \nb)")
   (check-false (pair? (effects-of fx6 run-sexp-effect?)))
 
-  ;; deleting leading '(' returns to shell mode and shell prompt
+  ;; locked s-exp mode ignores deleting leading '('
   (define st7 (type-text st0 "("))
   (check-equal? (buoy-prompt (repl-state-buoy st7)) "magicsh(sexp)> ")
   (define-values (st8 _fx8)
     (repl-handle-event st7 (key-event 'backspace no-mods)))
-  (check-equal? (buoy-prompt (repl-state-buoy st8)) "$ "))
+  (check-equal? (buoy-input-mode (repl-state-buoy st8)) 'sexp)
+  (check-equal? (buoy-prompt (repl-state-buoy st8)) "magicsh(sexp)> ")
+
+  ;; bare identifier submits in s-exp mode
+  (define st9 (type-text st0 "a"))
+  (define-values (st10 fx10)
+    (repl-handle-event st9 (key-event 'enter no-mods)))
+  (check-equal? (repl-state-mode st10) 'running)
+  (check-equal? (run-sexp-effect-source
+                 (car (effects-of fx10 run-sexp-effect?)))
+                "a"))
 
 (test-case "buoy renders s-exp bracket faces"
-  (define st0 (make-repl-state 24 80 0 0 #:prompt "$ "))
+  (define st0 (to-mode (make-repl-state 24 80 0 0 #:prompt "$ ") 'sexp))
   (define st1 (type-text st0 "(a"))
   (define-values (_st fx) (repl-handle-event st1 (key-event #\) no-mods)))
   (define ops
