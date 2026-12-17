@@ -4,6 +4,7 @@
 
 (require "../command.rkt"
          "../control.rkt"
+         "../../global-state.rkt"
          "../registry.rkt"
          "../signals.rkt"
          "namespace.rkt"
@@ -56,6 +57,15 @@
     (newline err)
     (flush-output err)))
 
+(define (sync-work-path-var! ns)
+  (namespace-set-variable-value! 'work-path (work-path) #f ns))
+
+(define (propagate-work-path! ns old)
+  (define v (with-handlers ([exn? (λ (e) #f)])
+              (namespace-variable-value 'work-path #t (λ () #f) ns)))
+  (when (and (string? v) (not (string=? v old)))
+    (set-work-path! v)))
+
 (define (sexp-evaluator-eval! ev source
                              #:in [in (current-input-port)]
                              #:out [out (current-output-port)]
@@ -91,7 +101,10 @@
                              [current-error-port err]
                              [current-shell-commands
                               (sexp-evaluator-commands ev)])
+                (define wp-before (work-path))
+                (sync-work-path-var! ns)
                 (define v (eval (car forms) ns))
+                (propagate-work-path! ns wp-before)
                 (cond
                   [(shell-action-value? v)
                    ;; Evaluating a command lambda / shell spec at top level

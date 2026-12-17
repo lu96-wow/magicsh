@@ -3,6 +3,7 @@
 ;;; magicsh - persistent s-exp REPL namespace creation and command collection
 
 (require "deps.rkt"
+         "../../global-state.rkt"
          "../command.rkt"
          "../control.rkt")
 
@@ -44,6 +45,9 @@
                                   "failed to require ~s: ~a"
                                   dep (exn-message e)))])
       (eval `(require ,spec) ns)))
+  ;; Built-in global `work-path` variable: seeded from the global shell state
+  ;; and resynchronized before each evaluation (see evaluator.rkt).
+  (namespace-set-variable-value! 'work-path (work-path) #f ns)
   ;; Shadow `exit` so it unwinds through terminal cleanup rather than
   ;; terminating the Racket process directly.
   (namespace-set-variable-value!

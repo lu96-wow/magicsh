@@ -20,7 +20,7 @@
   (define ed (buoy-editor b))
   (define doc (editor-document ed))
   (define lines (document-lines doc))
-  (define prompt (buoy-prompt b))
+  (define prompt (buoy-prompt-line b))
   (define text (document->string doc))
   (define mode (input-mode-of-text text))
   (if (eq? mode 'sexp)
@@ -35,21 +35,22 @@
                     (styled-line line faces)
                     (styled-line-from-string line #f)))])
         (list->vector
-         (cons (styled-line-append (styled-line-from-string prompt #f)
-                                   (car styled))
+         (cons (styled-line-append prompt (car styled))
                (cdr styled))))
       (list->vector
        (for/list ([line (in-list lines)] [i (in-naturals)])
-         (styled-line-from-string
-          (if (= i 0) (string-append prompt line) line)
-          #f)))))
+         (define line* (styled-line-from-string line #f))
+         (if (= i 0)
+             (styled-line-append prompt line*)
+             line*)))))
 
 (define (buoy-cursor-line-col b lines)
   (define ed (buoy-editor b))
   (define p (selection-point (editor-primary ed)))
   (define line (point-line p))
   (define col (point-column p))
-  (define prompt-len (if (= line 0) (string-length (buoy-prompt b)) 0))
+  (define prompt-len
+    (if (= line 0) (styled-line-length (buoy-prompt-line b)) 0))
   (define len (styled-line-length (vector-ref lines line)))
   (values line (min (+ prompt-len col) len)))
 

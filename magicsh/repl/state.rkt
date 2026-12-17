@@ -21,6 +21,7 @@
          "../ui/buoy/state.rkt"
          "../ui/buoy/plans.rkt"
          "../ui/buoy/event.rkt"
+         "../ui/prompt.rkt"
          "../editor/model.rkt"
          "../editor/state.rkt"
          "../editor/command.rkt"
@@ -33,7 +34,7 @@
  ;; state
  (struct-out repl-state)
  make-repl-state repl-workspace
- current-sexp-prompt
+ current-prompt-config
  ;; transitions
  repl-start
  repl-handle-event
@@ -43,16 +44,16 @@
 
 (struct repl-state (buoy mode exit-code shell-prompt) #:transparent)
 
-(define current-sexp-prompt (make-parameter "magicsh(sexp)> "))
-
 (define (make-repl-state rows cols row col
-                         #:prompt [prompt "$ "]
+                         #:prompt [prompt #f]
                          #:reserve [reserve 0]
                          #:editor [editor (default-editor)])
-  (repl-state (make-buoy rows cols row col prompt reserve editor)
+  (define shell-prompt
+    (or prompt (prompt-config-shell-prompt (current-prompt-config))))
+  (repl-state (make-buoy rows cols row col shell-prompt reserve editor)
               'editing
               #f
-              prompt))
+              shell-prompt))
 
 (define (repl-workspace st)
   (buoy-workspace (repl-state-buoy st)))
@@ -72,9 +73,10 @@
 ;; any editor change and before computing render/commit plans.
 (define (sync-prompt st b)
   (define mode (input-mode-of-text (editor-text (buoy-editor b))))
+  (define cfg (current-prompt-config))
   (buoy-set-prompt b
                    (if (eq? mode 'sexp)
-                       (current-sexp-prompt)
+                       (prompt-config-sexp-prompt cfg)
                        (repl-state-shell-prompt st))))
 
 (define (state-with-buoy st b mode)

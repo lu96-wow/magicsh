@@ -26,8 +26,7 @@
   (define-values (ok r c) (lease-query-cursor! lease))
   (define state0
     (make-repl-state (terminal-rows term) (terminal-cols term)
-                     (if ok r 0) (if ok c 0)
-                     #:prompt "magicsh$ "))
+                     (if ok r 0) (if ok c 0)))
   (define-values (state start-fx) (repl-start state0))
   (define-values (state1 start-code)
     (interpret-effects state start-fx lease term sexp-eval))

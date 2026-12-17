@@ -8,7 +8,13 @@ all Linux FFI isolated under `magicsh/os/linux/`.
 ```text
 main.rkt                       # thin entry -> magicsh/app/boot.rkt
 
+config/
+  main.rkt                     # composable aggregate loaded by the runner
+  prompt.rkt                   # styled shell/sexp prompt configuration
+  builtins.rkt                 # builtin command table composition/overrides
+
 magicsh/
+  global-state.rkt             # process-wide work-path/env/status snapshot
   app/
     boot.rkt                   # signal policy, terminal lifecycle, cleanup
     runner.rkt                 # assemble lease/runtime/sexp evaluator
@@ -31,6 +37,7 @@ magicsh/
   ui/
     styled.rkt geometry.rkt viewport.rkt panel.rkt
     frame.rkt workspace.rkt op.rkt sexp-theme.rkt
+    prompt.rkt                 # prompt config + racket-tui ANSI/ops -> faces
     buoy/{state,view,plans,event}.rkt
 
   render/
@@ -56,14 +63,8 @@ magicsh/
     exec/{expand,resolve,plan,builtin-stage,fd-bridge,pipeline,program,adapter}.rkt
     sexp/{status,spec,redirect,lower,run,job-api,deps,namespace,evaluator,api}.rkt
 
-demo/
-  repl-demo.rkt
-  handoff-driver.rkt
-
 tests/
   unit/test-*.rkt
-  pty/pty-*.py
-  support/pty_harness.py
 ```
 
 ## Boundaries
@@ -77,12 +78,39 @@ tests/
 - `shell/sexp/api.rkt` and `editor/model.rkt` are intentional public aggregate
   APIs, not compatibility shims.
 
+## Prompt / global state
+
+Edit `config/prompt.rkt` to customize the prompt (loaded through
+`config/main.rkt`). Prompt specs may be plain strings,
+`styled-line` values, ANSI bytes or `tui/char` ops from racket-tui's `format-*`
+helpers (`format-rgb-fg`, `format-rgb-fg-bg`, `format-256-fg`, `format-bold`,
+...), or a thunk for dynamic prompts. `work-path` is the built-in global
+working-directory variable:
+
+```racket
+(define shell-prompt
+  (λ ()
+    (bytes-append (format-rgb-fg 122 162 247 "magicsh")
+                  (format-rgb-fg 110 118 129 (string-append ":" (work-path)))
+                  " $ ")))
+```
+
+`work-path` is also available in the s-exp environment as a plain variable
+(`work-path`, assignable with `set!`) and in shell syntax as `${work-path}`.
+Global shell state lives in `magicsh/global-state.rkt`.
+
+Built-in commands are implemented by `magicsh/shell/builtins/core.rkt`
+(echo/pwd/cd/export/unset/exit/true/false/help) and
+`magicsh/shell/builtins/job-control.rkt` (jobs/fg/bg/wait/kill), exposed as
+callable command values by `magicsh/shell/builtins/registry.rkt` (plus the
+`ls` external-command wrapper). `config/builtins.rkt` composes/overrides the
+command table with `command-lambda` / `make-external-command` / `commands+`;
+its exported commands are also available directly in s-exp mode.
+
 ## Run / test
 
 ```bash
 make test
 make test-unit
-make test-pty
 racket main.rkt
-racket demo/repl-demo.rkt
 ```

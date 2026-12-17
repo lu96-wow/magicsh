@@ -15,7 +15,8 @@
          "../../magicsh/shell/registry.rkt"
          "../../magicsh/shell/control.rkt"
          "../../magicsh/shell/state.rkt"
-         "../../magicsh/shell/env.rkt")
+         "../../magicsh/shell/env.rkt"
+         "../../magicsh/global-state.rkt")
 
 (define-runtime-path command-module-path "../../magicsh/shell/command.rkt")
 
@@ -193,6 +194,36 @@
         (check-equal? status 0)))
     (λ ()
       (current-directory old)
+      (with-handlers ([exn? void]) (delete-directory/files tmp)))))
+
+(test-case "work-path is a built-in s-exp variable synced with global state"
+  (refresh-global-state-from-process!)
+  (define old-cwd (current-directory))
+  (define old-wp (work-path))
+  (define tmp (path->string (make-temporary-directory "magicsh-workpath-~a")))
+  (dynamic-wind
+    void
+    (λ ()
+      (define ev (make-sexp-evaluator))
+      (define-values (r0 out0 err0) (run ev "work-path"))
+      (check-equal? r0 0)
+      (check-equal? out0 (format "~s\n" (work-path)))
+      (check-equal? err0 "")
+      ;; shell `cd` updates global state; next form sees refreshed variable
+      (define-values (r1 out1 _err1)
+        (run ev (format "(cd ~s)\nwork-path" tmp)))
+      (check-equal? r1 0)
+      (check-equal? out1 (format "~s\n" tmp))
+      (check-equal? (work-path) tmp)
+      ;; assigning work-path updates global state and process cwd
+      (define-values (r2 out2 _err2) (run ev "(set! work-path \"/\")"))
+      (check-equal? r2 0)
+      (check-equal? out2 "")
+      (check-equal? (work-path) "/")
+      (check-equal? (path->string (current-directory)) "/"))
+    (λ ()
+      (set-work-path! old-wp)
+      (current-directory old-cwd)
       (with-handlers ([exn? void]) (delete-directory/files tmp)))))
 
 (test-case "custom dependency module contributes command lambdas to both modes"

@@ -12,7 +12,10 @@
 (struct shell-state (env cwd status) #:transparent)
 
 (define (shell-state-ref st name)
-  (hash-ref (shell-state-env st) name #f))
+  (cond
+    ;; Built-in shell variable: always reflects the current work path.
+    [(string=? name "work-path") (shell-state-cwd st)]
+    [else (hash-ref (shell-state-env st) name #f)]))
 
 (define (shell-state-set st name value)
   (shell-state (hash-set (shell-state-env st) name value)

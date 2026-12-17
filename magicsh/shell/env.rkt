@@ -3,29 +3,16 @@
 ;;; magicsh - shell environment and process-environment synchronization
 
 (require "state.rkt"
-         "control.rkt")
+         "control.rkt"
+         "../global-state.rkt")
 
 (provide
  initial-shell-state
  env-lookup environment-list env-set! env-unset!
  sync-shell-state!)
 
-(define (clean-path-string p)
-  (define s (path->string p))
-  (if (and (> (string-length s) 1)
-           (char=? (string-ref s (sub1 (string-length s))) #\/))
-      (substring s 0 (sub1 (string-length s)))
-      s))
-
 (define (initial-shell-state)
-  (define ev (current-environment-variables))
-  (define env
-    (for/hash ([name (in-list (environment-variables-names ev))])
-      (define key (bytes->string/locale name #\?))
-      (define val (environment-variables-ref ev name))
-      (values key
-              (if val (bytes->string/locale val #\?) ""))))
-  (shell-state env (clean-path-string (current-directory)) (current-shell-status)))
+  (refresh-global-state-from-process!))
 
 (define (env-lookup st)
   (λ (name) (shell-state-ref st name)))
@@ -66,4 +53,5 @@
       (env-unset! name)))
   (for ([(name value) (in-hash env)])
     (env-set! name value))
+  (set-global-shell-state! st)
   (void))

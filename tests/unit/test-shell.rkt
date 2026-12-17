@@ -56,6 +56,13 @@
       (let-values ([(st out err) (run-with-string "help")])
         (check-true (string-contains? out "echo"))))
 
+    (test-case "built-in work-path variable tracks cwd"
+      (let-values ([(st out err) (run-with-string "echo ${work-path}")])
+        (check-equal? st 0)
+        (check-equal? err "")
+        (check-equal? (string-trim out)
+                      (no-slash (path->string (current-directory))))))
+
     (test-case "environment and expansion"
       (putenv "MAGICSH_T1" "one")
       (putenv "MAGICSH_T2" "a  b")
