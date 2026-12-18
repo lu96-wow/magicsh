@@ -1,0 +1,281 @@
+#lang racket
+
+;;; Unit tests for the rebuild execution boundary and environment invariants.
+
+(require rackunit
+         racket/file
+         racket/port
+         "../magicsh/env/config.rkt"
+         "../magicsh/env/default.rkt"
+         "../magicsh/env/runtime.rkt"
+         "../magicsh/env/racket-context.rkt"
+         "../magicsh/env/snapshot.rkt"
+         "../magicsh/env/effective.rkt"
+         "../magicsh/exec/io.rkt"
+         "../magicsh/exec/host.rkt"
+         "../magicsh/exec/effect.rkt"
+         "../magicsh/exec/runner.rkt"
+         "../magicsh/sexp/api.rkt")
+
+(define (capture-run cfg rt rctx source #:host [host #f])
+  (define out (open-output-string))
+  (define err (open-output-string))
+  (define io (io-ports (open-input-string "") out err))
+  (define-values (cfg* rt* status effects)
+    (if host
+        (run-source cfg rt rctx source #:io io #:host host)
+        (run-source cfg rt rctx source #:io io
+                    #:host (make-host
+                            (λ (argv _env _cwd io)
+                              (io-write-err io
+                                            (format "~a: command not found\n"
+                                                    (car argv)))
+                              127)))))
+  (values cfg* rt* status effects
+          (get-output-string out)
+          (get-output-string err)))
+
+(define (recording-host calls-box)
+  (make-host
+   (λ (argv env cwd io)
+     (set-box! calls-box
+               (cons (list argv env cwd) (unbox calls-box)))
+     (io-write io (format "<spawn ~a>\n" (car argv)))
+     0)))
+
+(test-case "observation command does not dirty config or runtime"
+  (define cfg0 default-config-env)
+  (define rt0 (initial-runtime-env #:cwd "/tmp"
+                                   #:env (hash "PATH" "/bin")))
+  (define rctx (make-racket-context))
+  (define calls (box '()))
+  (define-values (cfg1 rt1 status effects out err)
+    (capture-run cfg0 rt0 rctx "ls -l" #:host (recording-host calls)))
+  (check-equal? status 0)
+  (check-equal? err "")
+  (check-equal? out "<spawn ls>\n")
+  (check-true (eq? cfg1 cfg0))
+  (check-equal? (config-env-digest cfg1) (config-env-digest cfg0))
+  (check-equal? (runtime-env-cwd rt1) "/tmp")
+  (check-true (eq? rt1 rt0))
+  (define call (car (unbox calls)))
+  (check-equal? (car call) '("ls" "-l"))
+  (check-equal? (hash-ref (cadr call) "PATH") "/bin")
+  (check-equal? (caddr call) "/tmp")
+  (check-true (ormap (λ (e) (eq? (effect-kind e) 'process/spawn)) effects)))
+
+(test-case "cd changes runtime only and never process cwd"
+  (define tmp (path->string (make-temporary-file "magicsh-rebuild-~a" 'directory)))
+  (dynamic-wind
+    void
+    (λ ()
+      (define cfg0 default-config-env)
+      (define rt0 (initial-runtime-env #:cwd "/tmp"
+                                       #:env (hash "PATH" "/bin")))
+      (define rctx (make-racket-context))
+      (define process-cwd-before (current-directory))
+      (define-values (cfg1 rt1 status _effects _out err)
+        (capture-run cfg0 rt0 rctx (format "cd ~a" tmp)))
+      (check-equal? status 0)
+      (check-equal? err "")
+      (check-true (eq? cfg1 cfg0))
+      (check-equal? (runtime-env-cwd rt0) "/tmp")
+      (check-equal? (runtime-env-cwd rt1) tmp)
+      (check-equal? (runtime-env-previous-cwd rt1) "/tmp")
+      (check-equal? (current-directory) process-cwd-before)
+      ;; pwd observes runtime-env cwd, not Racket's process cwd
+      (define-values (_cfg2 _rt2 st2 _fx2 out2 _err2)
+        (capture-run cfg1 rt1 rctx "pwd"))
+      (check-equal? st2 0)
+      (check-equal? out2 (string-append tmp "\n")))
+    (λ () (delete-directory/files tmp))))
+
+(test-case "export/unset change config-env, not runtime-env"
+  (define cfg0 default-config-env)
+  (define rt0 (initial-runtime-env #:cwd "/tmp"
+                                   #:env (hash "PATH" "/bin")))
+  (define rctx (make-racket-context))
+  (define-values (cfg1 rt1 status _effects _out err)
+    (capture-run cfg0 rt0 rctx "export FOO=bar"))
+  (check-equal? status 0)
+  (check-equal? err "")
+  (check-true (eq? rt1 rt0))
+  (check-equal? (config-env-var cfg1 "FOO") "bar")
+  (check-true (config-env-exported? cfg1 "FOO"))
+  (check-equal? (hash-ref (effective-process-env cfg1 rt1) "FOO") "bar")
+  (define diff (config-env-diff cfg0 cfg1))
+  (check-equal? (config-diff-added-vars diff) '("FOO"))
+  (check-equal? (config-diff-exports-changed diff) '("FOO"))
+
+  (define-values (cfg2 rt2 status2 _effects2 _out2 _err2)
+    (capture-run cfg1 rt1 rctx "unset FOO"))
+  (check-equal? status2 0)
+  (check-true (eq? rt2 rt1))
+  (check-false (config-env-has-var? cfg2 "FOO"))
+  (check-false (config-env-exported? cfg2 "FOO"))
+  (check-false (hash-ref (effective-process-env cfg2 rt2) "FOO" #f)))
+
+(test-case "define-sh then bind-shell-command are separate config steps"
+  (define cfg0 default-config-env)
+  (define rt0 (initial-runtime-env #:cwd "/tmp"
+                                   #:env (hash "PATH" "/bin")))
+  (define rctx (make-racket-context))
+  (define cfg1
+    (config-env-define-sh cfg0 '(greet who)
+                          '(sh-cmd "echo" who)))
+  ;; shell binding does not exist yet
+  (define-values (_c _r status0 _fx out0 err0)
+    (capture-run cfg1 rt0 rctx "greet-who world"))
+  (check-equal? status0 127)
+  (check-equal? out0 "")
+  (check-true (regexp-match? #rx"command not found" err0))
+
+  (define cfg2 (config-env-bind-shell-command cfg1 "greet-who" 'greet))
+  (define-values (cfg3 rt3 status1 _fx1 out1 err1)
+    (capture-run cfg2 rt0 rctx "greet-who world"))
+  (check-equal? status1 0)
+  (check-equal? err1 "")
+  (check-equal? out1 "world\n")
+  (check-true (eq? cfg3 cfg2))
+  (check-true (eq? rt3 rt0))
+
+  (define diff (config-env-diff default-config-env cfg2))
+  (check-equal? (config-diff-added-defs diff) '(greet))
+  (check-equal? (config-diff-added-bindings diff) '("greet-who")))
+
+(test-case "sh-def bodies sequence multiple forms"
+  (define cfg0
+    (config-env-define-sh default-config-env '(hi who)
+                          '(sh-cmd "echo" "hello")
+                          '(sh-cmd "echo" who)))
+  (define cfg1 (config-env-bind-shell-command cfg0 "hi" 'hi))
+  (define rt0 (initial-runtime-env #:cwd "/tmp" #:env (hash)))
+  (define rctx (make-racket-context))
+  (define-values (_cfg _rt status _fx out err)
+    (capture-run cfg1 rt0 rctx "hi there"))
+  (check-equal? status 0)
+  (check-equal? err "")
+  (check-equal? out "hello\nthere\n"))
+
+(test-case "missing definition is reported, never falls through"
+  (define cfg-removed
+    (config-env-remove-def default-config-env 'echo))
+  (define rt0 (initial-runtime-env #:cwd "/tmp" #:env (hash)))
+  (define rctx (make-racket-context))
+  (define-values (_cfg _rt status _fx out err)
+    (capture-run cfg-removed rt0 rctx "echo hi"))
+  (check-equal? status 127)
+  (check-equal? out "")
+  (check-true (regexp-match? #rx"missing definition" err)))
+
+(test-case "first-class computations and combinators run over explicit context"
+  (define rt0 (initial-runtime-env #:cwd "/tmp" #:env (hash)))
+  (define rctx (make-racket-context))
+  (define comp
+    (sh-seq (sh-cmd "echo" "a")
+            (sh-and (sh-cmd "true") (sh-cmd "echo" "b"))
+            (sh-or (sh-cmd "false") (sh-cmd "echo" "c"))))
+  (define-values (cfg1 rt1 status _fx out err)
+    (capture-run default-config-env rt0 rctx comp))
+  (check-equal? status 0)
+  (check-equal? err "")
+  (check-equal? out "a\nb\nc\n")
+  (check-true (eq? cfg1 default-config-env))
+  (check-equal? rt1 rt0))
+
+(test-case "snapshot restore does not override runtime cwd"
+  (define cfg0 (config-env-set-exported-var default-config-env "A" "1"))
+  (define snap (config-env-snapshot cfg0))
+  (define restored (config-env-from-snapshot snap))
+  (define rt0 (initial-runtime-env #:cwd "/elsewhere" #:env (hash)))
+  (define rctx (make-racket-context))
+  (define process-cwd-before (current-directory))
+  (define-values (_cfg _rt status _fx out _err)
+    (capture-run restored rt0 rctx "pwd"))
+  (check-equal? status 0)
+  (check-equal? out "/elsewhere\n")
+  (check-equal? (current-directory) process-cwd-before))
+
+(test-case "subshell discards config/runtime changes but keeps status"
+  (define rt0 (initial-runtime-env #:cwd "/tmp" #:env (hash "HOME" "/tmp")))
+  (define rctx (make-racket-context))
+  (define comp
+    (comp-subshell
+     (sh-seq (sh-cmd "export" "TMP=1")
+             (sh-cmd "false"))))
+  (define-values (cfg1 rt1 status _fx _out _err)
+    (capture-run default-config-env rt0 rctx comp))
+  (check-equal? status 1)
+  (check-true (eq? cfg1 default-config-env))
+  (check-equal? (runtime-env-cwd rt1) (runtime-env-cwd rt0))
+  (check-equal? (runtime-env-status rt1) 1)
+  (check-equal? (runtime-env-status rt0) 0))
+
+(test-case "sh-def body can reference Racket-side functions"
+  (define cfg0
+    (config-env-define-sh default-config-env '(greet who)
+                          '(sh-cmd "echo" (format "hello ~a" who))))
+  (define cfg1 (config-env-bind-shell-command cfg0 "greet-who" 'greet))
+  (define rt0 (initial-runtime-env #:cwd "/tmp" #:env (hash)))
+  (define rctx (make-racket-context))
+  (define-values (_cfg _rt status _fx out err)
+    (capture-run cfg1 rt0 rctx "greet-who world"))
+  (check-equal? status 0)
+  (check-equal? err "")
+  (check-equal? out "hello world\n"))
+
+(test-case "default host spawns external command with derived env/cwd"
+  (define tmp (path->string (make-temporary-file "magicsh-host-~a" 'directory)))
+  (define out-file (make-temporary-file "magicsh-host-out-~a"))
+  (dynamic-wind
+    void
+    (λ ()
+      (with-output-to-file (build-path tmp "marker.txt")
+        (λ () (display "ok")))
+      (define out-port (open-output-file out-file #:exists 'truncate/replace))
+      (define io (io-ports (open-input-string "") out-port out-port))
+      (define cfg0 default-config-env)
+      (define rt0 (initial-runtime-env
+                   #:cwd tmp
+                   #:env (hash "PATH" "/usr/bin:/bin")))
+      (define rctx (make-racket-context))
+      (define-values (_cfg _rt status _fx)
+        (run-source cfg0 rt0 rctx "ls" #:io io #:host default-host))
+      (close-output-port out-port)
+      (check-equal? status 0)
+      (define output (file->string out-file))
+      (check-true (regexp-match? #rx"marker[.]txt" output)))
+    (λ ()
+      (with-handlers ([exn? void]) (delete-file out-file))
+      (with-handlers ([exn? void]) (delete-directory/files tmp)))))
+
+(test-case "alias command-spec resolves target through config-env"
+  (define cfg0
+    (config-env-set-def default-config-env 'myls
+                        (make-alias-spec "myls" 'ls)))
+  (define cfg1 (config-env-bind-shell-command cfg0 "myls" 'myls))
+  (define rt0 (initial-runtime-env #:cwd "/tmp"
+                                   #:env (hash "PATH" "/bin")))
+  (define rctx (make-racket-context))
+  (define calls (box '()))
+  (define-values (cfg2 rt2 status _fx out _err)
+    (capture-run cfg1 rt0 rctx "myls -l" #:host (recording-host calls)))
+  (check-equal? status 0)
+  (check-equal? out "<spawn ls>\n")
+  (check-equal? (car (car (unbox calls))) '("ls" "-l"))
+  (check-true (eq? cfg2 cfg1))
+  (check-true (eq? rt2 rt0)))
+
+(test-case "alias to missing definition reports 127"
+  (define cfg0
+    (config-env-set-def (config-env-remove-def default-config-env 'ls)
+                        'myls
+                        (make-alias-spec "myls" 'ls)))
+  (define cfg1 (config-env-bind-shell-command cfg0 "myls" 'myls))
+  (define rt0 (initial-runtime-env #:cwd "/tmp" #:env (hash)))
+  (define rctx (make-racket-context))
+  (define-values (_cfg _rt status _fx out err)
+    (capture-run cfg1 rt0 rctx "myls"))
+  (check-equal? status 127)
+  (check-equal? out "")
+  (check-true (regexp-match? #rx"alias target is missing" err)))

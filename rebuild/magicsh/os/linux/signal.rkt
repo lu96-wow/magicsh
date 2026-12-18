@@ -1,0 +1,136 @@
+#lang racket
+
+;;; magicsh - Linux signal policy and signalfd monitor
+;;;
+;;; Responsibility:
+;;;   * own shell-relevant signal numbers and dispositions
+;;;   * block SIGHUP/SIGINT/SIGQUIT/SIGTERM/SIGCHLD on this OS thread and
+;;;     expose them through one nonblocking/cloexec signalfd
+;;;   * ignore SIGTSTP/SIGTTIN/SIGTTOU so the shell cannot be stopped by its
+;;;     own terminal; SIGWINCH remains owned by racket-tui
+;;;   * drain signalfd records into plain signal-event values
+;;;
+;;; This module deliberately does not use Racket signal handlers or raise
+;;; exn:break?.  Shell-level interpretation is in shell/signals.rkt.
+
+(require ffi/unsafe
+         ffi/unsafe/port
+         "ffi.rkt")
+
+(provide
+ install-signal-ignores!
+ install-signal-policy!
+ signal-monitor-fd signal-monitor-evt
+ drain-signal-events! wait-signal-events!
+ (struct-out signal-event)
+ sigemptyset sigaddset SIGNAL-MASK-SIZE
+ SIGHUP SIGINT SIGQUIT SIGPIPE SIGKILL SIGTERM SIGCONT SIGSTOP SIGTSTP
+ SIGTTIN SIGTTOU SIGCHLD SIGWINCH SIGXCPU SIGXFSZ)
+
+(define SIGHUP 1)
+(define SIGINT 2)
+(define SIGQUIT 3)
+(define SIGKILL 9)
+(define SIGTERM 15)
+(define SIGCONT 18)
+(define SIGSTOP 19)
+(define SIGTSTP 20)
+(define SIGTTIN 21)
+(define SIGTTOU 22)
+(define SIGPIPE 13)
+(define SIGCHLD 17)
+(define SIGXCPU 24)
+(define SIGXFSZ 25)
+(define SIGWINCH 28)
+
+(define SIG_IGN 1)
+(define SIG_BLOCK 0)
+(define SFD_NONBLOCK #x800)
+(define SFD_CLOEXEC #x80000)
+(define SIGNAL-MASK-SIZE 128)
+
+(define signal-sys (libc-fn 'signal (_fun _int _intptr -> _intptr)))
+(define sigemptyset (libc-fn 'sigemptyset (_fun _pointer -> _int)))
+(define sigaddset (libc-fn 'sigaddset (_fun _pointer _int -> _int)))
+(define sigprocmask (libc-fn 'sigprocmask (_fun _int _pointer _pointer -> _int)))
+(define signalfd (libc-fn 'signalfd (_fun _int _pointer _int -> _int)))
+(define read-fd-sys (libc-fn 'read (_fun _int _pointer _intptr -> _intptr)))
+
+(define signal-ignores-installed? #f)
+(define (install-signal-ignores!)
+  (unless signal-ignores-installed?
+    (signal-sys SIGTSTP SIG_IGN)
+    (signal-sys SIGTTIN SIG_IGN)
+    (signal-sys SIGTTOU SIG_IGN)
+    (set! signal-ignores-installed? #t))
+  (void))
+
+(struct signal-event (name number pid) #:transparent)
+(struct signal-monitor (sfd mask wake-evt) #:transparent)
+
+(define signal-monitor-state #f)
+
+(define (make-signal-set sigs)
+  (define buf (make-bytes SIGNAL-MASK-SIZE 0))
+  (unless (zero? (sigemptyset buf))
+    (error 'make-signal-set "sigemptyset failed"))
+  (for ([sig (in-list sigs)])
+    (unless (zero? (sigaddset buf sig))
+      (error 'make-signal-set "sigaddset failed: ~a" sig)))
+  buf)
+
+(define (signal-number->name n)
+  (case n
+    [(1) 'hup]
+    [(2) 'int]
+    [(3) 'quit]
+    [(15) 'term]
+    [(17) 'chld]
+    [else n]))
+
+(define shell-signal-numbers
+  (list SIGHUP SIGINT SIGQUIT SIGTERM SIGCHLD))
+
+;; Idempotent process-wide policy.  Must be installed before racket-tui's
+;; resize monitor starts (it saves/restores the surrounding thread mask).
+(define (install-signal-policy!)
+  (install-signal-ignores!)
+  (unless signal-monitor-state
+    (define mask (make-signal-set shell-signal-numbers))
+    (define old (make-bytes SIGNAL-MASK-SIZE 0))
+    (unless (zero? (sigprocmask SIG_BLOCK mask old))
+      (error 'install-signal-policy! "sigprocmask(SIG_BLOCK) failed"))
+    (define fd (signalfd -1 mask (bitwise-ior SFD_NONBLOCK SFD_CLOEXEC)))
+    (when (negative? fd)
+      (error 'install-signal-policy! "signalfd failed"))
+    ;; unsafe-fd->evt caches per fd; keep the event object alive for sync.
+    (define evt (handle-evt (unsafe-fd->evt fd 'read #f) (λ (_) 'signal)))
+    (set! signal-monitor-state (signal-monitor fd mask evt)))
+  signal-monitor-state)
+
+(define (signal-monitor-fd)
+  (signal-monitor-sfd (install-signal-policy!)))
+
+(define (signal-monitor-evt)
+  (signal-monitor-wake-evt (install-signal-policy!)))
+
+(define (drain-signal-events!)
+  (define m (install-signal-policy!))
+  (let loop ([acc '()])
+    (define buf (make-bytes 128 0))
+    (define n (read-fd-sys (signal-monitor-sfd m) buf 128))
+    (cond
+      [(>= n 128)
+       (define signo (u32-le-ref buf 0))
+       (define pid (u32-le-ref buf 12))
+       (loop (cons (signal-event (signal-number->name signo) signo pid) acc))]
+      [else (reverse acc)])))
+
+(define (wait-signal-events!)
+  (let loop ()
+    (define pending (drain-signal-events!))
+    (if (pair? pending)
+        pending
+        (begin
+          (sync (signal-monitor-evt))
+          (loop)))))
