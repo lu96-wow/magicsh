@@ -1,11 +1,11 @@
 #lang racket
 
-;;; rebuild/magicsh/syntax/ast-io.rkt
+;;; rebuild/magicsh/ast/io.rkt
 ;;;
 ;;; Serialization of parsed shell ASTs to/from plain s-expressions.  Used by
 ;;; config snapshots to store shell-function bodies without storing closures.
 
-(require "ast.rkt")
+(require "model.rkt")
 
 (provide ast->sexpr sexpr->ast)
 

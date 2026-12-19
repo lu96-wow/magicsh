@@ -27,8 +27,8 @@
          "../magicsh/ui/panel.rkt"
          "../magicsh/ui/panels.rkt"
          "../magicsh/ui/default-view.rkt"
-         "../magicsh/render/host.rkt"
-         "../magicsh/render/sink.rkt"
+         "../magicsh/output/host.rkt"
+         "../magicsh/output/sink.rkt"
          "../magicsh/editor/command.rkt"
          "../magicsh/editor/keymap.rkt"
          "ui-helpers.rkt")

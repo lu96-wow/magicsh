@@ -13,7 +13,7 @@
          racket/pretty
          "../ui/context.rkt"
          "../ui/op.rkt"
-         "../render/host.rkt"
+         "../output/host.rkt"
          "../tty/lease.rkt"
          "../tty/terminal.rkt"
          "lease-runtime.rkt"

@@ -8,14 +8,14 @@
          "../magicsh/env/config.rkt"
          "../magicsh/env/default.rkt"
          "../magicsh/env/runtime.rkt"
-         "../magicsh/env/racket-context.rkt"
+         "../magicsh/racket/context.rkt"
          "../magicsh/env/snapshot.rkt"
          "../magicsh/env/effective.rkt"
          "../magicsh/exec/io.rkt"
          "../magicsh/exec/host.rkt"
          "../magicsh/exec/effect.rkt"
          "../magicsh/exec/runner.rkt"
-         "../magicsh/sexp/api.rkt")
+         "../magicsh/exec/api.rkt")
 
 (define (capture-run cfg rt rctx source #:host [host #f])
   (define out (open-output-string))

@@ -28,7 +28,7 @@
 
 (require racket/list
          racket/string
-         "ast.rkt")
+         "../ast/model.rkt")
 
 (provide lex-source)
 

@@ -10,7 +10,7 @@
 (require "../tty/terminal.rkt"
          "../tty/lease.rkt"
          "../exec/effect.rkt"
-         "../exec/signals.rkt"
+         "../os/signals.rkt"
          "../session.rkt")
 
 (provide

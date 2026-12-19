@@ -8,13 +8,13 @@
          "../magicsh/env/config.rkt"
          "../magicsh/env/default.rkt"
          "../magicsh/env/runtime.rkt"
-         "../magicsh/env/racket-context.rkt"
+         "../magicsh/racket/context.rkt"
          "../magicsh/env/snapshot.rkt"
          "../magicsh/exec/io.rkt"
          "../magicsh/exec/host.rkt"
          "../magicsh/exec/runner.rkt"
          "../magicsh/exec/computation.rkt"
-         "../magicsh/sexp/api.rkt"
+         "../magicsh/exec/api.rkt"
          "../magicsh/sexp/evaluator.rkt"
          "../magicsh/session.rkt")
 

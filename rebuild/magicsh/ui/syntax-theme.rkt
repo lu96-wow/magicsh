@@ -12,8 +12,8 @@
 ;;; left without word-color (suppressed) so the caret word stays readable.
 
 (require racket/list
-         "../editor/syntax/bracket-roles.rkt"
-         "../editor/syntax/word-color.rkt"
+         "../editor/highlight/bracket-roles.rkt"
+         "../editor/highlight/word-color.rkt"
          "styled.rkt")
 
 (provide

@@ -21,18 +21,14 @@
          "../editor/dispatch.rkt"
          "../editor/edit.rkt"
          "../editor/sexp-scan.rkt"
-         "../syntax/ast.rkt"
          "../syntax/parser.rkt"
-         "../env/config.rkt"
-         "../env/default.rkt"
-         "../env/runtime.rkt"
-         "../env/snapshot.rkt"
-         "../session.rkt"
          "state.rkt"
          "context.rkt"
          "profile-view.rkt"
          "display-profile.rkt"
          "colon-command.rkt"
+         "colon-builtins.rkt"
+         "prompt-sync.rkt"
          "theme.rkt"
          "input-view.rkt")
 
@@ -54,19 +50,6 @@
  ui-set-theme)
 
 ;; ── initial state / prompt sync ───────────────────────────────────────
-
-(define (env-cwd ctx)
-  (with-handlers ([exn? (λ (e) (current-directory))])
-    (runtime-env-cwd (session-runtime-env (ui-context-session ctx)))))
-
-(define (sync-input-prompt st ctx)
-  (define iv (ui-state-input st))
-  (define prompt
-    (profile-prompt-line (ui-context-profile ctx)
-                         (input-view-mode iv)
-                         (ui-state-theme st)
-                         (env-cwd ctx)))
-  (ui-state-set-input st (input-view-set-prompt-line iv prompt)))
 
 (define (make-default-ui-state profile
                                #:rows [rows 24]
@@ -96,7 +79,7 @@
   (define iv** (if (input-view-locked? iv*)
                    iv*
                    (input-view-set-mode iv* 'shell #f)))
-  (sync-input-prompt (ui-state-set-input st iv**) ctx))
+  (ui-sync-input-prompt (ui-state-set-input st iv**) ctx))
 
 (define (sexp-editor-ready? ed)
   (define src (editor-text ed))
@@ -118,7 +101,7 @@
        (if (eq? desired (input-view-mode iv))
            iv
            (input-view-set-mode iv desired #f))]))
-  (sync-input-prompt (ui-state-set-input st iv0) ctx))
+  (ui-sync-input-prompt (ui-state-set-input st iv0) ctx))
 
 (define (state-scroll-origin st)
   (input-layout-scroll-origin (layout-input (ui-state-input st))))
@@ -144,16 +127,6 @@
 
 ;; ── pure mode / state helpers ─────────────────────────────────────────
 
-(define (state-with-mode st ctx mode locked?)
-  (sync-input-prompt (ui-state-set-mode st mode locked?) ctx))
-
-(define (state-with-theme st ctx theme)
-  (define iv (ui-state-input st))
-  (define iv1 (input-view-set-face-override iv (theme-face-override theme)))
-  (sync-input-prompt
-   (ui-state-set-theme (ui-state-set-input st iv1) theme)
-   ctx))
-
 (define (ui-notice st lines)
   (ui-state-set-notices st
                         (append (ui-state-notices st) lines)))
@@ -177,10 +150,10 @@
   (values (reset-input-for-prompt st ctx) ctx #f))
 
 (define (ui-toggle-mode st ctx)
-  (values (sync-input-prompt (ui-state-toggle-mode st) ctx) ctx #f))
+  (values (ui-sync-input-prompt (ui-state-toggle-mode st) ctx) ctx #f))
 
 (define (ui-set-theme st ctx theme)
-  (values (state-with-theme st ctx theme) ctx #f))
+  (values (ui-state-with-theme st ctx theme) ctx #f))
 
 ;; ── key / paste dispatch ──────────────────────────────────────────────
 
@@ -194,9 +167,7 @@
      (λ (st ctx _arg) (values (ui-state-close-panels st) ctx #f))]
     [(open-config-diff)
      (λ (st ctx _arg)
-       (define diff (config-env-diff default-config-env
-                                     (session-config-env (ui-context-session ctx))))
-       (values (ui-state-open-config-diff st diff) ctx #f))]
+       (values (ui-state-open-config-diff st (ui-current-config-diff ctx)) ctx #f))]
     [else #f]))
 
 (define (handle-editor-transition st ctx tr old-text)
@@ -331,66 +302,6 @@
         (values (reclaim-and-reset state1 ctx*) ctx* #f)])]
     [else
      (values st ctx #f)]))
-
-;; ── colon display commands ────────────────────────────────────────────
-
-(define (apply-colon-builtin base ctx name args)
-  (define profile (ui-context-profile ctx))
-  (define caps (ui-context-capabilities ctx))
-  (define (notice msg)
-    (values (ui-notice base (list msg)) ctx #f))
-  (case name
-    [("env" "diff")
-     (define diff (config-env-diff default-config-env
-                                   (session-config-env (ui-context-session ctx))))
-     (values (ui-state-open-config-diff base diff) ctx #f)]
-    [("help")
-     (values (ui-state-open-help base) ctx #f)]
-    [("close")
-     (values (ui-state-close-panels base) ctx #f)]
-    [("clear")
-     (values (ui-state-clear-notices base) ctx #f)]
-    [("mode")
-     (define which (and (pair? args) (car args)))
-     (cond
-       [(equal? which "shell")
-        (values (state-with-mode base ctx 'shell #f) ctx #f)]
-       [(equal? which "sexp")
-        (values (state-with-mode base ctx 'sexp #t) ctx #f)]
-       [else (notice "usage: :mode shell|sexp")])]
-    [("theme")
-     (define which (and (pair? args) (car args)))
-     (define preset (and which (theme-preset (string->symbol which))))
-     (cond
-       [preset (values (state-with-theme base ctx preset) ctx #f)]
-       [else
-        (notice (format "unknown theme: ~a (available: ~a)"
-                        (or which "")
-                        (string-join (map symbol->string theme-preset-names) " ")))])]
-    [("snapshot-save")
-     (define path (string-join args " "))
-     (cond
-       [(string=? path "") (notice "usage: :snapshot-save FILE")]
-       [else
-        (define-values (sess* msg)
-          ((ui-capabilities-save-snapshot! caps)
-           (ui-context-session ctx) path))
-        (values (ui-notice base (list msg))
-                (ui-context-with-session ctx sess*)
-                #f)])]
-    [("snapshot-load")
-     (define path (string-join args " "))
-     (cond
-       [(string=? path "") (notice "usage: :snapshot-load FILE")]
-       [else
-        (define-values (sess* msg)
-          ((ui-capabilities-load-snapshot! caps)
-           (ui-context-session ctx) path))
-        (values (ui-notice base (list msg))
-                (ui-context-with-session ctx sess*)
-                #f)])]
-    [else
-     (notice (format "unknown display command: :~a" name))]))
 
 (define (ui-handle-colon st ctx input)
   (define trimmed (string-trim input))

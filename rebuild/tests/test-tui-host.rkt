@@ -11,7 +11,7 @@
          "../magicsh/env/config.rkt"
          "../magicsh/env/default.rkt"
          "../magicsh/env/runtime.rkt"
-         "../magicsh/env/racket-context.rkt"
+         "../magicsh/racket/context.rkt"
          "../magicsh/env/snapshot.rkt"
          "../magicsh/exec/host.rkt"
          "../magicsh/exec/io.rkt"
@@ -71,7 +71,6 @@
      #:config-env cfg0
      #:runtime-env (initial-runtime-env #:cwd "/work" #:env (hash "PATH" "/bin"))
      #:racket-context (make-racket-context)
-     #:display-profile profile
      #:host (make-host (λ (_argv _env _cwd _io) 0))
      #:io io))
   (define (run-source* sess source)

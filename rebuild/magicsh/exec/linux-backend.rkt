@@ -13,7 +13,7 @@
          "../os/linux/signal.rkt"
          "../env/process-env.rkt"
          "io.rkt"
-         "process-ops.rkt"
+         "../os/process-ops.rkt"
          "foreground.rkt"
          "resolve.rkt")
 

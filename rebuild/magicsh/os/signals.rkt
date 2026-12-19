@@ -1,13 +1,13 @@
 #lang racket
 
-;;; rebuild/magicsh/exec/signals.rkt - shell-level signal exceptions and signal-name parsing
+;;; rebuild/magicsh/os/signals.rkt - shell-level signal exceptions and signal-name parsing
 ;;;
 ;;; Responsibility: translate OS signal events into shell control exceptions
 ;;; and parse user-facing signal names/numbers (kill, sh-kill).  Low-level
 ;;; signal blocking/signalfd ownership is in os/linux/signal.rkt.
 
 (require racket/string
-         "../os/linux/signal.rkt")
+         "linux/signal.rkt")
 
 (provide
  (struct-out shell-interrupted)

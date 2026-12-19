@@ -21,14 +21,14 @@
 ;;; via ui/syntax-theme.rkt (roles are language-level, faces are theme-level).
 
 (require racket/list
-         "syntax/bracket-roles.rkt"
-         "syntax/word-color.rkt"
-         "syntax/racket-keywords.rkt"
-         "syntax/scan-common.rkt"
+         "highlight/bracket-roles.rkt"
+         "highlight/word-color.rkt"
+         "highlight/racket-keywords.rkt"
+         "highlight/scan-common.rkt"
          (only-in "model/text.rkt" string->lines string-normalize-newlines))
 
 (provide
- (all-from-out "syntax/bracket-roles.rkt")
+ (all-from-out "highlight/bracket-roles.rkt")
  (struct-out sexp-scan)
  input-mode-of-text
  scan-sexp-text

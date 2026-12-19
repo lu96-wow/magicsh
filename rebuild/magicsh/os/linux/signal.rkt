@@ -11,7 +11,7 @@
 ;;;   * drain signalfd records into plain signal-event values
 ;;;
 ;;; This module deliberately does not use Racket signal handlers or raise
-;;; exn:break?.  Shell-level interpretation is in exec/signals.rkt.
+;;; exn:break?.  Shell-level interpretation is in os/signals.rkt.
 
 (require ffi/unsafe
          ffi/unsafe/port

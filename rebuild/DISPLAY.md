@@ -13,7 +13,7 @@
 能力       = 宿主注入的函数 bundle（ui-capabilities）
 定制       = display-profile 数据 + 命令/面板/prompt/theme/keymap 函数
 渲染       = 纯函数 (state, context) -> screen
-输出       = host: screen diff -> op IR -> render/sink -> ANSI
+输出       = host: screen diff -> op IR -> output/sink -> ANSI
 ```
 
 没有 `display-event` / `display-effect` ADT，也没有 `interpret-ui-effects`
@@ -29,6 +29,8 @@ ui/
   state.rkt           ui-state + 纯状态操作（不依赖宿主能力）
   context.rkt         ui-capabilities + ui-context
   controller.rkt      默认 REPL 领域 API（key/paste/submit/colon/notice/resize/theme）
+  colon-builtins.rkt  内置 colon 命令（:env/:mode/:theme/snapshot）
+  prompt-sync.rkt     prompt/face 同步辅助
   default-view.rkt    默认纯渲染器：ui-render -> screen
   profile-view.rkt    display-profile -> keymap / prompt / theme face
   input-view.rkt      输入区纯视图（editor + prompt + mode + workspace + layout）
@@ -40,7 +42,7 @@ ui/
   styled/geometry/viewport/workspace/panel/frame/op  纯渲染模型
   syntax-theme.rkt    syntax role -> face（尊重 profile theme override）
 
-render/
+output/
   host.rkt            display-host + present-screen!（screen diff -> sink）
   sink.rkt            唯一的 op IR -> ANSI 字节输出点
 
@@ -165,7 +167,7 @@ input-view layout -> styled lines/viewport/runs -> base screen
   -> compose-panels -> screen
 ```
 
-`screen`、`styled-line`、`op IR` 是渲染数据值；ANSI 只在 `render/sink.rkt` 生成。
+`screen`、`styled-line`、`op IR` 是渲染数据值；ANSI 只在 `output/sink.rkt` 生成。
 
 ### 3.5 宿主循环 `app/tui-loop.rkt`
 

@@ -7,7 +7,7 @@
 ;;; threads an immutable exp-state through each word piece.
 
 (require racket/string
-         "ast.rkt")
+         "../ast/model.rkt")
 
 (provide expand-word-token)
 

@@ -12,7 +12,7 @@
 ;;; host provides the Linux backend that bypasses Racket's subprocess/signal
 ;;; machinery.
 
-(require "process-ops.rkt"
+(require "../os/process-ops.rkt"
          "linux-backend.rkt")
 
 (provide

@@ -13,7 +13,7 @@
 (require racket/list
          racket/port
          racket/string
-         "../syntax/ast.rkt"
+         "../ast/model.rkt"
          "../env/config.rkt"
          "../env/runtime.rkt"
          "context.rkt"
@@ -21,7 +21,7 @@
          "computation.rkt"
          "expand.rkt"
          "host.rkt"
-         "process-ops.rkt"
+         "../os/process-ops.rkt"
          "process-pipeline.rkt"
          "stage.rkt")
 

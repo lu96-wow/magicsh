@@ -22,7 +22,7 @@
 ;;;   unterminated quotes/substitutions from the lexer, missing redirection
 ;;;   targets, missing command after connectors, and unterminated compounds.
 
-(require "ast.rkt"
+(require "../ast/model.rkt"
          "lexer.rkt")
 
 (provide parse-shell parse-shell-line shell-incomplete-source?)

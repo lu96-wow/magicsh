@@ -7,7 +7,7 @@
 ;;;   * emit ops only for dirty rows (line is the refresh unit)
 ;;;   * write each dirty row within its owned rectangle (never erase outside)
 ;;;   * handle scroll-out shift and cursor positioning
-;;;   * no terminal IO: ops go to render/sink at the outer runner
+;;;   * no terminal IO: ops go to output/sink at the outer runner
 
 (require racket/list
          "geometry.rkt"

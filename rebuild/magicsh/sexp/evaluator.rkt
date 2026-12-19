@@ -25,7 +25,7 @@
          "../env/command-spec.rkt"
          "../env/config.rkt"
          "../env/runtime.rkt"
-         "../env/racket-context.rkt"
+         "../racket/context.rkt"
          "../exec/runner.rkt"
          "../exec/compile.rkt"
          "../exec/io.rkt"

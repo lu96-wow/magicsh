@@ -9,7 +9,7 @@
 (require racket/list
          racket/port
          racket/string
-         "../syntax/ast.rkt"
+         "../ast/model.rkt"
          "../env/command-spec.rkt"
          "../env/config.rkt"
          "../env/runtime.rkt"
@@ -21,7 +21,7 @@
          "io.rkt"
          "effect.rkt"
          "host.rkt"
-         "process-ops.rkt"
+         "../os/process-ops.rkt"
          "resolve.rkt"
          "../syntax/display.rkt"
          "stage.rkt")

@@ -1,6 +1,6 @@
 #lang racket
 
-;;; rebuild/magicsh/syntax/ast.rkt - shell surface syntax AST and parse errors
+;;; rebuild/magicsh/ast/model.rkt - shell surface syntax AST and parse errors
 ;;;
 ;;; This is parsed shell syntax only.  It is consumed by exec/transform.rkt,
 ;;; which lowers control flow/functions into first-class computations; these

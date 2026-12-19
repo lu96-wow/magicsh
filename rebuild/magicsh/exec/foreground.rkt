@@ -13,7 +13,7 @@
 (require "../os/linux/fd.rkt"
          "../os/linux/signal.rkt"
          "../os/linux/process.rkt"
-         "signals.rkt")
+         "../os/signals.rkt")
 
 (provide wait-pids-foreground!)
 

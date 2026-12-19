@@ -1,6 +1,6 @@
 #lang racket
 
-;;; rebuild/magicsh/sexp/forms.rkt
+;;; rebuild/magicsh/exec/forms.rkt
 ;;;
 ;;; First-class shell computation constructors used in s-expression mode.
 ;;; They construct lazy computations; nothing runs until run-comp/run-source
@@ -8,8 +8,8 @@
 
 (require racket/list
          racket/string
-         "../exec/computation.rkt"
-         "../exec/context.rkt")
+         "computation.rkt"
+         "context.rkt")
 
 (provide
  sh-cmd sh-cmd*

@@ -1,6 +1,6 @@
 #lang racket
 
-;;; rebuild/magicsh/sexp/run.rkt
+;;; rebuild/magicsh/exec/run.rkt
 ;;;
 ;;; Explicit s-expression execution helpers.  `sh-run` runs a computation (or
 ;;; shell source string) through the active session hook, synchronizing the
@@ -8,9 +8,9 @@
 ;;; value.
 
 (require racket/port
-         "../exec/session-hook.rkt"
-         "../exec/io.rkt"
-         "../exec/computation.rkt")
+         "session-hook.rkt"
+         "io.rkt"
+         "computation.rkt")
 
 (provide
  sh-run

@@ -23,8 +23,8 @@
          "../ui/controller.rkt"
          "../ui/default-view.rkt"
          "../ui/geometry.rkt"
-         "../render/host.rkt"
-         "../exec/signals.rkt"
+         "../output/host.rkt"
+         "../os/signals.rkt"
          "input-pump.rkt"
          "signal-support.rkt"
          "session-capabilities.rkt")

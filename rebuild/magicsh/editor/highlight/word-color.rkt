@@ -1,6 +1,6 @@
 #lang racket
 
-;;; rebuild/magicsh/editor/syntax/word-color.rkt - stable same-word coloring roles (pure)
+;;; rebuild/magicsh/editor/highlight/word-color.rkt - stable same-word coloring roles (pure)
 ;;;
 ;;; Each identifier maps to word-color-N by a deterministic djb2 hash of the
 ;;; word text: same word -> same color across lines, sessions, and buffers.

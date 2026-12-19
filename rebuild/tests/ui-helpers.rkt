@@ -6,7 +6,7 @@
          "../magicsh/env/config.rkt"
          "../magicsh/env/default.rkt"
          "../magicsh/env/runtime.rkt"
-         "../magicsh/env/racket-context.rkt"
+         "../magicsh/racket/context.rkt"
          "../magicsh/exec/host.rkt"
          "../magicsh/exec/io.rkt"
          "../magicsh/session.rkt"
@@ -41,7 +41,6 @@
    #:config-env cfg
    #:runtime-env (initial-runtime-env #:cwd cwd #:env env)
    #:racket-context (make-racket-context)
-   #:display-profile profile
    #:host (make-host (λ (_argv _env _cwd _io) 0))
    #:io io))
 

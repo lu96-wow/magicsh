@@ -1,12 +1,12 @@
 #lang racket
 
-;;; rebuild/magicsh/render/host.rkt
+;;; rebuild/magicsh/output/host.rkt
 ;;;
 ;;; Terminal output host for the pure UI renderer:
 ;;;   * display-host = write-ops! / flush! / query-cursor! capability bundle
-;;;   * present-screen! diffs old/new screen -> frame ops -> render/sink -> term
+;;;   * present-screen! diffs old/new screen -> frame ops -> output/sink -> term
 ;;;
-;;; ANSI serialization remains exclusively in render/sink.rkt.
+;;; ANSI serialization remains exclusively in output/sink.rkt.
 
 (require "../ui/frame.rkt"
          "sink.rkt")

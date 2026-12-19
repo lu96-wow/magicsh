@@ -11,7 +11,7 @@
          "../magicsh/env/config.rkt"
          "../magicsh/env/default.rkt"
          "../magicsh/env/runtime.rkt"
-         "../magicsh/env/racket-context.rkt"
+         "../magicsh/racket/context.rkt"
          "../magicsh/env/snapshot.rkt"
          "../magicsh/exec/io.rkt"
          "../magicsh/exec/runner.rkt"

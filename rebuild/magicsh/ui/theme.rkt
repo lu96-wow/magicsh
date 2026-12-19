@@ -3,7 +3,7 @@
 ;;; rebuild/magicsh/ui/theme.rkt
 ;;;
 ;;; Resolve display-profile theme roles/tokens to semantic faces.  Faces carry
-;;; no ANSI bytes; render/sink serializes them at the outer edge.
+;;; no ANSI bytes; output/sink serializes them at the outer edge.
 
 (require "styled.rkt"
          "display-profile.rkt")

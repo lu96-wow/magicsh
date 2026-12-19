@@ -12,7 +12,7 @@
          file/sha1
          "command-spec.rkt"
          "config.rkt"
-         "../syntax/ast-io.rkt")
+         "../ast/io.rkt")
 
 (provide
  config-env->sexpr

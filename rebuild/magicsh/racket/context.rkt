@@ -1,6 +1,6 @@
 #lang racket
 
-;;; rebuild/magicsh/env/racket-context.rkt
+;;; rebuild/magicsh/racket/context.rkt
 ;;;
 ;;; Racket-side execution context: namespace, required modules and the
 ;;; session-side compile cache.  This is deliberately separate from shell

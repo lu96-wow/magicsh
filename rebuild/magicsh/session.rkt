@@ -3,24 +3,24 @@
 ;;; rebuild/magicsh/session.rkt
 ;;;
 ;;; Top-level session assembly:
-;;;   session = config-env + runtime-env + racket-context + display-profile
-;;;             + host + io
+;;;   session = config-env + runtime-env + racket-context + host + io
 ;;;
-;;; config-env / display-profile are snapshot-able configuration;
-;;; runtime-env / racket-context / host are session runtime state.
+;;; config-env is snapshot-able configuration; runtime-env /
+;;; racket-context / host are session runtime state.  Display profile is
+;;; UI configuration and lives in ui-context, not in session.
 
 (require "env/config.rkt"
          "env/default.rkt"
          "env/runtime.rkt"
-         "env/racket-context.rkt"
+         "env/snapshot.rkt"
+         "racket/context.rkt"
          "exec/host.rkt"
          "exec/io.rkt"
          "exec/runner.rkt"
-         "exec/process-ops.rkt"
+         "os/process-ops.rkt"
          "jobs/table.rkt"
          "jobs/operations.rkt"
-         "sexp/evaluator.rkt"
-         "ui/display-profile.rkt")
+         "sexp/evaluator.rkt")
 
 (provide
  (struct-out session)
@@ -28,22 +28,22 @@
  session-run-source
  session-run-command
  session-eval-sexp
+ session-config-diff
  session-install-signals!
  session-hup-jobs!
  run-source)
 
 (struct session
-  (config-env runtime-env racket-context display-profile host io)
+  (config-env runtime-env racket-context host io)
   #:transparent)
 
 (define (make-session
          #:config-env [cfg default-config-env]
          #:runtime-env [rt (initial-runtime-env)]
          #:racket-context [rctx (make-racket-context)]
-         #:display-profile [profile default-display-profile]
          #:host [host default-host]
          #:io [io (current-io)])
-  (session cfg rt rctx profile host io))
+  (session cfg rt rctx host io))
 
 (define (session-run-command sess comp
                              #:io [io (session-io sess)]
@@ -93,6 +93,11 @@
           status
           eval-values
           effects))
+
+;; Config diff of the session's config-env against the default baseline.
+;; UI code displays this value; it does not need to know the baseline itself.
+(define (session-config-diff sess)
+  (config-env-diff default-config-env (session-config-env sess)))
 
 (define (session-install-signals! sess)
   (define ops (host-process-ops (session-host sess)))

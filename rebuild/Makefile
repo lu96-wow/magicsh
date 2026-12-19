@@ -3,7 +3,7 @@ RACKET ?= racket
 .PHONY: compile test test-unit run run-repl clean
 
 compile:
-	raco make main.rkt repl.rkt
+	raco make demo.rkt repl.rkt
 
 test: compile test-unit
 
@@ -11,7 +11,7 @@ test-unit:
 	raco test tests
 
 run:
-	$(RACKET) main.rkt
+	$(RACKET) demo.rkt
 
 run-repl:
 	$(RACKET) repl.rkt

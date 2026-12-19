@@ -1,6 +1,6 @@
 #lang racket
 
-;;; rebuild/magicsh/editor/syntax/scan-common.rkt - shared helpers for input role scanners (pure)
+;;; rebuild/magicsh/editor/highlight/scan-common.rkt - shared helpers for input role scanners (pure)
 ;;;
 ;;; Both editor/sexp-scan.rkt and editor/shell-scan.rkt produce parallel
 ;;; per-character role vectors and a strict bracket pair map.  This module

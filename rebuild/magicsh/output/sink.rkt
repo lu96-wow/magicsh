@@ -1,6 +1,6 @@
 #lang racket
 
-;;; rebuild/magicsh/render/sink.rkt - final serialization sink for semantic terminal ops
+;;; rebuild/magicsh/output/sink.rkt - final serialization sink for semantic terminal ops
 ;;;
 ;;; Responsibility: the ONLY place that turns UI op sequences into terminal
 ;;; bytes.  magicsh owns the main screen in raw mode, so newline is CRLF by

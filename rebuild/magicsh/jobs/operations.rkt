@@ -8,8 +8,8 @@
 (require racket/list
          "table.rkt"
          "reap.rkt"
-         "../exec/process-ops.rkt"
-         "../exec/signals.rkt"
+         "../os/process-ops.rkt"
+         "../os/signals.rkt"
          "../os/linux/process.rkt"
          "../os/linux/signal.rkt")
 

@@ -15,7 +15,7 @@
 ;;;   * a zero-argument procedure returning any of the above (dynamic prompt)
 ;;;
 ;;; ANSI/ops are parsed once when the prompt is synced, converted into the
-;;; semantic face model, and serialized to bytes only at render/sink.rkt.
+;;; semantic face model, and serialized to bytes only at output/sink.rkt.
 
 (require racket/list
          (prefix-in tui: tui/base-char/screen/ops)

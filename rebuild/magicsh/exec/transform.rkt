@@ -10,7 +10,7 @@
 (require racket/list
          racket/string
          racket/port
-         "../syntax/ast.rkt"
+         "../ast/model.rkt"
          "../syntax/parser.rkt"
          "../syntax/pattern.rkt"
          "../env/command-spec.rkt"

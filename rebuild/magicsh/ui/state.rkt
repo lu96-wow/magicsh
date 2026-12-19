@@ -7,11 +7,7 @@
 ;;; prompt, input mode and workspace geometry; ui-state adds REPL-level UI
 ;;; registers (notices, panels, theme).
 
-(require "../editor/model.rkt"
-         "../editor/state.rkt"
-         "../editor/commands.rkt"
-         "input-view.rkt"
-         "styled.rkt")
+(require "input-view.rkt")
 
 (provide
  (struct-out ui-state)

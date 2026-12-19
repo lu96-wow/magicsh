@@ -10,7 +10,7 @@
 (require racket/path
          racket/port
          file/glob
-         "../syntax/ast.rkt"
+         "../ast/model.rkt"
          "../syntax/word-expand.rkt"
          "../env/config.rkt"
          "../env/runtime.rkt"

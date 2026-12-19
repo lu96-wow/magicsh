@@ -8,14 +8,14 @@
          racket/list
          racket/port
          racket/string
-         "../magicsh/syntax/ast.rkt"
-         "../magicsh/syntax/ast-io.rkt"
+         "../magicsh/ast/model.rkt"
+         "../magicsh/ast/io.rkt"
          "../magicsh/syntax/parser.rkt"
          "../magicsh/env/command-spec.rkt"
          "../magicsh/env/config.rkt"
          "../magicsh/env/default.rkt"
          "../magicsh/env/runtime.rkt"
-         "../magicsh/env/racket-context.rkt"
+         "../magicsh/racket/context.rkt"
          "../magicsh/env/snapshot.rkt"
          "../magicsh/exec/io.rkt"
          "../magicsh/exec/host.rkt"

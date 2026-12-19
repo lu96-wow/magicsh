@@ -1,6 +1,6 @@
 #lang racket
 
-;;; rebuild/magicsh/exec/process-ops.rkt
+;;; rebuild/magicsh/os/process-ops.rkt
 ;;;
 ;;; Host process/signal capability bundle used by the shell pipeline and job
 ;;; control semantics.  Keeping these as explicit callbacks lets tests inject

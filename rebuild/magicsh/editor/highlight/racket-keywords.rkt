@@ -1,6 +1,6 @@
 #lang racket
 
-;;; rebuild/magicsh/editor/syntax/racket-keywords.rkt - Racket keyword semantic categories (pure data)
+;;; rebuild/magicsh/editor/highlight/racket-keywords.rkt - Racket keyword semantic categories (pure data)
 ;;;
 ;;; Adapted from edit-tui/lang/racket/base/keywords.rkt.  Keywords are grouped
 ;;; by semantic category so the theme can color each category differently.

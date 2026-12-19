@@ -36,9 +36,9 @@
 
 (require racket/list
          racket/string
-         "syntax/bracket-roles.rkt"
-         "syntax/scan-common.rkt"
-         "syntax/word-color.rkt"
+         "highlight/bracket-roles.rkt"
+         "highlight/scan-common.rkt"
+         "highlight/word-color.rkt"
          (only-in "model/text.rkt" string->lines))
 
 ;; ── shell keyword tables ──────────────────────────────────────────────

@@ -11,7 +11,7 @@
          "../os/linux/fd.rkt"
          "../env/default.rkt"
          "../env/runtime.rkt"
-         "../env/racket-context.rkt"
+         "../racket/context.rkt"
          "../exec/host.rkt"
          "../exec/io.rkt"
          "../ui/display-profile.rkt"
@@ -36,7 +36,6 @@
      #:config-env default-config-env
      #:runtime-env (initial-runtime-env)
      #:racket-context (make-racket-context)
-     #:display-profile profile
      #:host default-host
      #:io (io-ports (current-input-port)
                     (current-output-port)

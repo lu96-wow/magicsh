@@ -1,6 +1,6 @@
 #lang racket
 
-;;; rebuild/magicsh - architecture demo / entry point
+;;; rebuild/magicsh - architecture demo (real TUI entry is repl.rkt)
 ;;;
 ;;; This is not the full TUI yet; it exercises the DESIGN.md minimal flow
 ;;; against the new config-env / runtime-env / snapshot / execution boundary.

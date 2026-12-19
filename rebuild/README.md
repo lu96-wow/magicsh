@@ -6,8 +6,8 @@
 
 ```bash
 cd rebuild
-make test     # raco make main.rkt + raco test tests
-make run      # 运行架构演示 main.rkt
+make test     # raco make demo.rkt repl.rkt + raco test tests
+make run      # 运行架构演示 demo.rkt
 ```
 
 当前已实现 DESIGN.md 的 **Phase 0 + Phase 1 核心**（纯环境层 + 最小执行边界），
@@ -27,6 +27,10 @@ make run      # 运行架构演示 main.rkt
                      │   可 overlay 的主题/prompt/keymap/面板/命令  │
                      └─────────────────────────────────────────────┘
                                   │
+ast/（最底层纯数据）               │
+  model.rkt         shell AST 结构 + parse error / incomplete 条件
+  io.rkt            AST <-> sexpr 编解码（快照保存 shell-function 用）
+
 env/（纯数据，可快照）             │
   command-spec.rkt  command-spec / sh-def-source / command-ref
   config.rkt        config-env + tombstone + 纯配置操作
@@ -35,14 +39,18 @@ env/（纯数据，可快照）             │
   runtime.rkt       runtime-env（cwd / inherited env / $? / args）
   process-env.rkt   进程环境边界转换（非 shell 状态）
   effective.rkt     effective-process-env（派生给子进程的环境）
-  racket-context.rkt Racket namespace + requires + session 编译缓存（不快照）
 
-os/linux/（Linux FFI，完全绕开 Racket subprocess/signal 机制）
-  ffi.rkt           libc FFI 基础
-  fd.rkt            pipe2(O_CLOEXEC)/close/isatty/fd->port
-  process.rkt       posix_spawnp + file actions + pgroup + waitpid
-  signal.rkt        sigprocmask + signalfd 事件循环（无 Racket signal handler）
-  termios.rkt       cooked/raw termios 快照与恢复
+racket/（Racket 侧环境，不快照）
+  context.rkt       Racket namespace + requires + session 编译缓存
+
+os/（OS 能力边界 + Linux FFI，完全绕开 Racket subprocess/signal 机制）
+  process-ops.rkt   spawn/pipe/fd/fa/wait/signal 能力 bundle（jobs 依赖）
+  signals.rkt       shell-interrupted / shell-signaled / signal-name
+  linux/ffi.rkt     libc FFI 基础
+  linux/fd.rkt      pipe2(O_CLOEXEC)/close/isatty/fd->port
+  linux/process.rkt posix_spawnp + file actions + pgroup + waitpid
+  linux/signal.rkt  sigprocmask + signalfd 事件循环（无 Racket signal handler）
+  linux/termios.rkt cooked/raw termios 快照与恢复
 
 tty/
   terminal.rkt      main-screen 终端生命周期 / raw-cooked / paste / cursor
@@ -70,10 +78,8 @@ exec/（显式执行边界）
   effect.rkt        语义效果描述符
   session-hook.rkt  session 局部 sh-run 回调（非全局状态）
   host.rkt          host = spawn-external + 可选 process-ops 后端
-  process-ops.rkt   spawn/pipe/fd/fa/wait/signal 能力 bundle
   linux-backend.rkt 默认 Linux process-ops + spawn-external 桥接
   foreground.rkt    前台 pgrp/tty 交接 + signalfd 信号转发等待
-  signals.rkt       shell-interrupted / shell-signaled / signal-name
   resolve.rkt       PATH/相对路径 executable 解析
   context.rkt       sh-ctx(config,runtime,rctx,io,host,invoker,source-runner,effects)
   computation.rkt   sh-comp + 组合子（seq/and/or/not/subshell/sh-bind）
@@ -87,18 +93,20 @@ exec/（显式执行边界）
                     shift/break/continue/return/exit/help/true/false/:
                     jobs/fg/bg/wait/kill
   compile.rkt       command-spec -> handler；sh-def 在 racket-context 中编译并缓存
+  forms.rkt         sh-cmd / sh-seq / sh-and / sh-or / sh-not / sh-subshell
+  run.rkt           sh-run / sh-run/string（通过 session hook 走显式边界）
+  api.rkt           命令计算聚合 API（sh-def 编译环境绑定集合）
   runner.rkt        run-source / run-command 执行边界
 
 sexp/
-  forms.rkt         sh-cmd / sh-seq / sh-and / sh-or / sh-not / sh-subshell
-  run.rkt           sh-run / sh-run/string（通过 session hook 走显式边界）
   evaluator.rkt     s-exp 求值器：define-sh / bind-shell-command / Racket eval
-  api.rkt           s-exp 侧聚合 API（也是 sh-def 编译环境需要的绑定集合）
 
 ui/
   state.rkt         ui-state 不可变状态 + 纯状态操作
   context.rkt       ui-capabilities + ui-context
   controller.rkt    领域 API：key/paste/submit/colon/notice/resize/theme
+  colon-builtins.rkt 内置 colon 命令实现（:env/:mode/:theme/snapshot）
+  prompt-sync.rkt   prompt / face 与 mode/cwd/theme 同步的纯辅助
   default-view.rkt  默认纯渲染器：ui-render -> screen
   profile-view.rkt  display-profile -> keymap / prompt / theme face
   input-view.rkt    输入区纯视图与坐标/layout
@@ -107,25 +115,33 @@ ui/
   panels.rkt        面板规格与 help/config-diff/notice 面板
 
 syntax/
-  lexer/parser/ast/ast-io/word-expand/pattern/display  shell 语法层
+  lexer/parser/word-expand/pattern/display  shell 语法层
 
-render/
+editor/
+  model/ command/ commands/ dispatch/ edit/ keymap/ state/ motion/ indent
+  shell-scan.rkt / sexp-scan.rkt   编辑器高亮扫描
+  highlight/        bracket roles / word color / racket keywords
+
+output/（终端输出宿主，唯一 ANSI 产生点）
   host.rkt          display-host + present-screen!
   sink.rkt          唯一 op IR -> ANSI 字节输出点
 
-session.rkt         session = config-env + runtime-env + racket-context
-                               + display-profile + host + io
+session.rkt         session = config-env + runtime-env + racket-context + host + io
+                    （display-profile 属于 ui-context，不在 session 中）
+demo.rkt            架构演示（make run）
 repl.rkt            交互 TUI 入口（make run-repl）
 ```
 
-依赖方向保持单向：
+依赖方向保持单向（已用 require 图核对：无模块级循环、无分层互指）：
 
 ```text
-command-spec -> config -> snapshot
-process -> runtime
-config + runtime -> effective
-context -> computation -> forms/api -> compile -> runner
-runner + session 负责装配；ui 只依赖自身纯数据。
+ast/ 是最底层：env/snapshot、syntax/*、exec/*、ui/controller 都可依赖它
+env/ + syntax/ -> exec/（computation/forms/api -> compile -> runner）
+exec/ -> jobs/ -> os/（process-ops/signals/linux FFI）
+sexp/evaluator -> exec/（反向不再成立）
+ui/（纯状态 + 领域 API + 纯渲染）-> session/context；session 不依赖 ui
+output/ -> ui/（frame/op/styled 纯数据）
+app/ 是唯一组合根：组装 session/profile/ui-context/capabilities
 ```
 
 ---
@@ -270,7 +286,9 @@ runner + session 负责装配；ui 只依赖自身纯数据。
   - `ui/context.rkt`：`ui-capabilities` 注入函数 bundle + `ui-context`
     （session/profile/capabilities）
   - `ui/controller.rkt`：领域 API `ui-handle-key` / `ui-handle-paste` /
-    `ui-submit` / `ui-handle-colon` / `ui-resize` / `ui-notice` / ...
+    `ui-submit` / `ui-handle-colon` / `ui-resize` / `ui-notice` / ...；
+    `ui/colon-builtins.rkt` 承载内置 colon 命令，`ui/prompt-sync.rkt` 承载
+    prompt/theme 同步
   - `ui/default-view.rkt`：纯渲染 `ui-render state ctx -> screen`，
     含 notices/profile/help/config-diff 面板组合
   - `ui/profile-view.rkt`：display-profile 到 keymap/prompt/theme face 解析
