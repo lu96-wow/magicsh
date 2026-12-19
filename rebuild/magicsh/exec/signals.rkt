@@ -1,6 +1,6 @@
 #lang racket
 
-;;; magicsh - shell-level signal exceptions and signal-name parsing
+;;; rebuild/magicsh/exec/signals.rkt - shell-level signal exceptions and signal-name parsing
 ;;;
 ;;; Responsibility: translate OS signal events into shell control exceptions
 ;;; and parse user-facing signal names/numbers (kill, sh-kill).  Low-level

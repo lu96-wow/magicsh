@@ -1,6 +1,6 @@
 #lang racket
 
-;;; magicsh - semantic theme for shell input mode
+;;; rebuild/magicsh/ui/shell-theme.rkt - semantic theme for shell input mode
 ;;;
 ;;; Uses the same role -> face composition as s-expression mode
 ;;; (ui/syntax-theme.rkt): bracket depth background, cursor pair match,

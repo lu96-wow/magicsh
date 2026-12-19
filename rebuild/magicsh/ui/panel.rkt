@@ -1,6 +1,6 @@
 #lang racket
 
-;;; magicsh - floating panels and pure screen composition
+;;; rebuild/magicsh/ui/panel.rkt - floating panels and pure screen composition
 ;;;
 ;;; Responsibility:
 ;;;   * panel = rect + depth + optional borders + semantic border face + content

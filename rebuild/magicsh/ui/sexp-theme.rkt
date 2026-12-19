@@ -1,6 +1,6 @@
 #lang racket
 
-;;; magicsh - semantic theme for s-expression input mode
+;;; rebuild/magicsh/ui/sexp-theme.rkt - semantic theme for s-expression input mode
 ;;;
 ;;; Roles come from editor/sexp-scan.rkt (no ANSI):
 ;;;   bracket-depth-N           content background

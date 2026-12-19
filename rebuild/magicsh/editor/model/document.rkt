@@ -1,6 +1,6 @@
 #lang racket
 
-;;; magicsh - immutable document model, ranges, changes, spans, and edits
+;;; rebuild/magicsh/editor/model/document.rkt - immutable document model, ranges, changes, spans, and edits
 ;;;
 ;;; Responsibility: document storage and pure edits/navigation; display width
 ;;; conversion is delegated to model/text.rkt.

@@ -1,6 +1,6 @@
 #lang racket
 
-;;; magicsh - styled logical lines (text + parallel face attribute track)
+;;; rebuild/magicsh/ui/styled.rkt - styled logical lines (text + parallel face attribute track)
 ;;;
 ;;; Responsibility:
 ;;;   * face = semantic display attributes (role/colors), no ANSI bytes

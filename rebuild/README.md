@@ -1,4 +1,4 @@
-# magicsh rebuild — 双环境 + 可快照配置 + 显示面骨架
+# magicsh rebuild — 双环境 + 可快照配置 + 函数式 UI API
 
 本目录是按 [`../DESIGN.md`](../DESIGN.md) 搭出的**新架构骨架**，目标是先把边界定死、
 把纯数据层和可执行骨架跑通，再逐步把旧的 shell 语法/REPL/UI 实现迁进来。
@@ -18,10 +18,14 @@ make run      # 运行架构演示 main.rkt
 ## 1. 分层与模块图
 
 ```text
-                     ┌──────────────────────────────┐
-                     │  ui/display-profile.rkt      │ 显示配置（纯数据，可 overlay）
-                     │  ui/surface.rkt              │ 纯状态 + update/render/layout 协议
-                     └──────────────────────────────┘
+                     ┌─────────────────────────────────────────────┐
+                     │ ui/state.rkt + ui/context.rkt                │
+                     │   不可变状态 + 注入 capability 函数          │
+                     │ ui/controller.rkt + ui/default-view.rkt      │
+                     │   领域操作 API + 纯渲染 (state, ctx)->screen │
+                     │ ui/display-profile.rkt                       │
+                     │   可 overlay 的主题/prompt/keymap/面板/命令  │
+                     └─────────────────────────────────────────────┘
                                   │
 env/（纯数据，可快照）             │
   command-spec.rkt  command-spec / sh-def-source / command-ref
@@ -29,7 +33,7 @@ env/（纯数据，可快照）             │
   default.rkt       空配置 + core builtins/external = default-config-env
   snapshot.rkt      sexpr / sha1 digest / diff / overlay / snapshot
   runtime.rkt       runtime-env（cwd / inherited env / $? / args）
-  process.rkt       进程环境边界转换（非 shell 状态）
+  process-env.rkt   进程环境边界转换（非 shell 状态）
   effective.rkt     effective-process-env（派生给子进程的环境）
   racket-context.rkt Racket namespace + requires + session 编译缓存（不快照）
 
@@ -46,9 +50,12 @@ tty/
 
 app/
   input-pump.rkt    one-shot 输入读取泵（foreground 期间不挂起 read-event）
-  effects.rkt       display effect 解释器（可注入 headless runtime）
-  tui-loop.rkt      D2 TUI host loop：事件转换/input pump/signalfd/surface/lease
-  runner.rkt        组装默认 session/profile/surface
+  lease-runtime.rkt 前台 lease 下执行 shell/s-exp 的共享适配
+  signal-support.rkt signalfd 事件汇总（TERM/HUP + SIGCHLD）
+  snapshot-ops.rkt  会话快照文件 IO（只改 config-env，不动 runtime）
+  session-capabilities.rkt 真实 ui-capabilities（lease/terminal/snapshot）
+  tui-loop.rkt      唯一 TUI host loop：直接调用 ui-* 领域 API
+  repl-runner.rkt   组装 session/profile/state 并启动 tui-loop
   boot.rkt          signal policy 前置 + terminal open/close + 退出清理
 
 jobs/（作业控制语义）
@@ -74,7 +81,7 @@ exec/（显式执行边界）
   expand.rkt        带 ctx 的运行期 word/redir 展开（cmdsub/glob/tilde）
   pipeline.rkt      管道 dispatcher：有 process-ops 走真实并发，否则顺序回退
   process-pipeline.rkt 真实 OS pipe/posix_spawn/pgroup/job 执行引擎
-  display.rkt       pipeline/command 可读描述
+  stage.rkt         stage IO/redirection/临时 assignment 共享辅助
   transform.rkt     完整 AST -> 计算值（控制流/函数/子shell/管道）
   builtins.rkt      echo/pwd/cd/export/unset/test/[/source/eval/set/
                     shift/break/continue/return/exit/help/true/false/:
@@ -87,6 +94,24 @@ sexp/
   run.rkt           sh-run / sh-run/string（通过 session hook 走显式边界）
   evaluator.rkt     s-exp 求值器：define-sh / bind-shell-command / Racket eval
   api.rkt           s-exp 侧聚合 API（也是 sh-def 编译环境需要的绑定集合）
+
+ui/
+  state.rkt         ui-state 不可变状态 + 纯状态操作
+  context.rkt       ui-capabilities + ui-context
+  controller.rkt    领域 API：key/paste/submit/colon/notice/resize/theme
+  default-view.rkt  默认纯渲染器：ui-render -> screen
+  profile-view.rkt  display-profile -> keymap / prompt / theme face
+  input-view.rkt    输入区纯视图与坐标/layout
+  display-profile.rkt 可 overlay 显示配置
+  colon-command.rkt colon 命令解析与文档
+  panels.rkt        面板规格与 help/config-diff/notice 面板
+
+syntax/
+  lexer/parser/ast/ast-io/word-expand/pattern/display  shell 语法层
+
+render/
+  host.rkt          display-host + present-screen!
+  sink.rkt          唯一 op IR -> ANSI 字节输出点
 
 session.rkt         session = config-env + runtime-env + racket-context
                                + display-profile + host + io
@@ -134,9 +159,12 @@ runner + session 负责装配；ui 只依赖自身纯数据。
    - `cd` 只更新 `runtime-env`；
    - `effective-process-env` 用 runtime cwd/previous-cwd 覆盖/派生 `PWD`/`OLDPWD`，
      再叠加 config 的 vars/exports 和 tombstone 删除。
-7. **显示配置与 shell 配置分离**
+7. **函数式 UI 核心与宿主能力分离**
    - `display-profile` 是独立纯数据，可单独 `display-profile-overlay`；
-   - `surface` 只声明 `state/update/render/layout` 纯协议，宿主才写终端。
+   - UI 核心是 `ui-state` 不可变状态 + `ui-*` 领域函数 API；
+     宿主能力通过 `ui-capabilities` 函数 bundle 注入；
+   - `ui-render` 是纯函数 `(state, context) -> screen`，宿主只负责
+     screen diff、终端写入、输入泵与信号；没有通用 event/effect 协议或解释器。
 8. **完整 shell 语法 + 原生进程/信号语义**
    - lexer/parser 覆盖引号/展开/glob/cmdsub/重定向/管道/控制流/case/函数；
    - 默认 host 用 posix_spawnp + OS pipe + pgrp + signalfd 实现真实并发管道与
@@ -237,35 +265,33 @@ runner + session 负责装配；ui 只依赖自身纯数据。
   function/source/eval/command-substitution/glob 已接通 `run-source`
 - 未知命令名会按 POSIX shell 语义走 PATH 外部程序解析；显式 unbind tombstone
   和指向缺失定义的绑定仍然报 127，不会静默 fallback 到外部程序
-- 显示面 D0（详见 [`DISPLAY.md`](DISPLAY.md)）：
-  - 移植纯渲染基元：styled/geometry/viewport/panel/frame/workspace/prompt/op/sink
-  - `display-profile` 纯 overlay（theme/prompt/keymap/input-modes/panels/commands/handlers）
-  - `theme` token -> face、`input-mode` shell/sexp、旧 `editor/keymap` layer 查找
-  - 纯 `surface` 协议：`surface-ctx` / `surface-size` / `update` / `render` / `layout`
-  - 默认 `repl-surface`：编辑/提交/取消/C-t 模式切换/incomplete 检查、notice/help/
-    config-diff 面板、自定义命令与事件 handler、无任何终端 I/O
-  - `display-host`：解释 write-ops/flush/query-cursor，`present-screen!` 做 frame diff
-    并经 `render/sink` 输出 ANSI
-  - `config-diff->lines` / `config-diff-panel-spec` / `make-config-diff-panel`
-- 显示面 D2（TUI host 集成，详见 [`DISPLAY.md`](DISPLAY.md)）：
-  - `tty/terminal.rkt` + `tty/lease.rkt`：raw/cooked 切换、paste 暂停/恢复、
-    DSR cursor query、foreground lease handoff
-  - `app/tui-loop.rkt`：tui key/paste/resize -> display-event；one-shot input pump；
-    `sync input-evt signal-monitor-evt`；SIGCHLD -> job notices；run-command 前后
-    lease release/acquire + terminal resize 同步
-  - `app/effects.rkt`：display effects 顺序解释（write-ops/flush/query-cursor/
-    run-command/run-sexp/notice/exit），可注入 fake runtime 做 headless 测试
-  - `app/runner.rkt` / `app/boot.rkt` / `repl.rkt`：默认 session + rich buoy
-    surface 的 TUI 入口；boot 在 tui resize monitor 之前安装 signalfd 信号策略
-- 显示面 D3（交互工具）：
-  - 输入 `:env` / `:diff` 打开 config-env diff 面板；`:help` 打开含 keymap 与
-    colon 命令说明的帮助面板；`:close` / `:clear` 关闭/清空面板与通知
-  - `:mode shell|sexp` 热切输入模式；`:theme default|bright|mono|solarized`
-    通过 `set-display-profile-effect` 热切主题
-  - `:snapshot-save FILE` / `:snapshot-load FILE` 导出/导入 config-env 快照
-    （host effect 执行文件 IO，不改 runtime cwd）
-  - D0 surface 与 rich buoy-surface 都支持 colon 命令
-- 74 个单元测试覆盖上述不变量、完整语法层、进程/信号/作业控制与显示面 D0-D3
+- 函数式 UI 核心（详见 [`DISPLAY.md`](DISPLAY.md)）：
+  - `ui/state.rkt`：不可变 `ui-state`（input-view + notices/panels/running/theme）
+  - `ui/context.rkt`：`ui-capabilities` 注入函数 bundle + `ui-context`
+    （session/profile/capabilities）
+  - `ui/controller.rkt`：领域 API `ui-handle-key` / `ui-handle-paste` /
+    `ui-submit` / `ui-handle-colon` / `ui-resize` / `ui-notice` / ...
+  - `ui/default-view.rkt`：纯渲染 `ui-render state ctx -> screen`，
+    含 notices/profile/help/config-diff 面板组合
+  - `ui/profile-view.rkt`：display-profile 到 keymap/prompt/theme face 解析
+  - `display-profile` 可 overlay：theme/prompt/keymap/input-modes/panels/commands
+  - profile `commands` 支持按 symbol 覆盖按键/UI 命令、按 string 覆盖 colon 命令
+  - 不存在通用 event/effect 协议或 effect 解释器
+- 纯渲染与显示工具：
+  - styled/geometry/viewport/panel/frame/workspace/prompt/op/sink
+  - `config-diff->lines` / `config-diff-panel-spec` / `help-panel-spec`
+  - colon 命令：`:env` `:diff` `:help` `:close` `:clear`
+    `:mode shell|sexp` `:theme default|bright|mono|solarized`
+    `:snapshot-save FILE` `:snapshot-load FILE`
+- TUI host 集成：
+  - `tty/terminal.rkt` + `tty/lease.rkt`：raw/cooked、paste、DSR、foreground lease
+  - `app/tui-loop.rkt`：input pump + signalfd；直接调用 ui-* 领域 API；
+    SIGCHLD -> job notices；命令后终端 resize 同步；screen diff -> sink
+  - `app/session-capabilities.rkt`：真实 capability 实现（lease/terminal/snapshot）
+  - `app/snapshot-ops.rkt`：会话快照文件 IO，加载只改 config-env
+  - `app/repl-runner.rkt` / `app/boot.rkt` / `repl.rkt`：默认 TUI 入口
+- 85 个单元测试覆盖 env/语法/进程/作业控制、UI state/controller/render/panels/
+  colon 命令/snapshot 与 headless session 执行
 
 下一阶段（对应 DESIGN.md Phase 1-4）：
 
@@ -276,13 +302,9 @@ runner + session 负责装配；ui 只依赖自身纯数据。
 3. **s-exp 求值增强**：当前已实现顶层 `define-sh` / `bind-shell-command` /
    `sh-run` 与 Racket 侧边界；后续补 `define-sh` 嵌套/宏形式、s-exp 输出显示、
    `require` 记录到 racket-context requires、动态 def 查找/capture 的更多语法。
-4. **显示面后续增强**：命令面板/过滤列表、`:env` diff 面板交互式导航、
-   显示 profile 的独立序列化/快照、更多主题/输入模式自定义，以及完整迁移旧
-   config 配置入口。
-5. **终端/REPL 集成**：把 `tty/*` lease/DSR、输入 pump、job notices 与
-   session/signal signal-monitor-evt 接到 REPL 事件循环；IO 效果与 display op
-   解释器分开。
-6. **交互环境工具**：`:env` / diff 面板、快照文件导入导出、overlay 交互命令。
+4. **UI 后续增强**：命令面板/过滤列表、`:env` diff 面板交互式导航、
+   显示 profile 的独立序列化/快照、更多主题/输入模式自定义。
+5. **终端/REPL 集成增强**：真实 TTY 交互场景下的回归测试与终端能力扩展。
 7. **可选的更纯 s-exp 子集**：按 DESIGN.md 讨论项收敛 `define-sh` 语法、
    绑定跟随/capture 规则、独立赋值是否进快照等。
 

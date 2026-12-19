@@ -1,6 +1,6 @@
 #lang racket
 
-;;; magicsh - Linux process, process-group, and waitpid FFI
+;;; rebuild/magicsh/os/linux/process.rkt - Linux process, process-group, and waitpid FFI
 ;;;
 ;;; Why this exists instead of Racket's `subprocess`:
 ;;;   Racket CS reaps children with wait4(0, ...), which only waits for children
@@ -17,7 +17,7 @@
 ;;;   * waitpid status decoding
 ;;;
 ;;; Shell foreground-wait policy (tty handoff, forwarding INT/QUIT, raising
-;;; shell-signaled) lives in shell/foreground.rkt.
+;;; shell-signaled) lives in exec/foreground.rkt.
 
 (require ffi/unsafe
          "ffi.rkt"

@@ -1,6 +1,6 @@
 #lang racket
 
-;;; magicsh - pure multi-cursor editing operations
+;;; rebuild/magicsh/editor/edit.rkt - pure multi-cursor editing operations
 
 (require racket/list
          "model.rkt"

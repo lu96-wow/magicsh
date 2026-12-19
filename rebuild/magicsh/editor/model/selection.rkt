@@ -1,6 +1,6 @@
 #lang racket
 
-;;; magicsh - editor selections and multi-cursor selection sets
+;;; rebuild/magicsh/editor/model/selection.rkt - editor selections and multi-cursor selection sets
 ;;;
 ;;; Responsibility: pure selection values, movement/extension, primary
 ;;; selection, dedupe and normalization.  No document mutation here.

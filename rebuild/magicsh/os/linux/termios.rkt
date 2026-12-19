@@ -1,6 +1,6 @@
 #lang racket
 
-;;; magicsh - minimal Linux termios FFI
+;;; rebuild/magicsh/os/linux/termios.rkt - minimal Linux termios FFI
 ;;;
 ;;; Responsibility: snapshot and restore only the terminal fields magicsh
 ;;; changes (lflag, iflag, oflag, VMIN, VTIME), and derive the raw-mode state

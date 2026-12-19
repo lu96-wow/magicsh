@@ -1,6 +1,6 @@
 #lang racket
 
-;;; magicsh - shell lexer: words, quoting, variables, operators, redirections
+;;; rebuild/magicsh/syntax/lexer.rkt - shell lexer: words, quoting, variables, operators, redirections
 ;;;
 ;;; Lexer state machine
 ;;; -------------------
@@ -59,7 +59,7 @@
           [(char=? ch #\{)
            (let loop ([j (add1 i)])
              (cond
-               [(>= j n) (incomplete! "unterminated ${...}")]
+               [(>= j n) (raise-incomplete! "unterminated ${...}")]
                [(char=? (string-ref s j) #\})
                 (cons (substring s (add1 i) j) (add1 j))]
                [else (loop (add1 j))]))]
@@ -83,7 +83,7 @@
   ;; i points just after opening backtick. Returns (cons source next-i).
   (let loop ([j i] [acc '()])
     (cond
-      [(>= j n) (incomplete! "unterminated command substitution")]
+      [(>= j n) (raise-incomplete! "unterminated command substitution")]
       [else
        (define ch (string-ref s j))
        (cond
@@ -91,7 +91,7 @@
           (cons (list->string (reverse acc)) (add1 j))]
          [(char=? ch #\\)
           (cond
-            [(>= (add1 j) n) (incomplete! "unterminated command substitution")]
+            [(>= (add1 j) n) (raise-incomplete! "unterminated command substitution")]
             [else
              (define nx (string-ref s (add1 j)))
              (if (memv nx '(#\` #\\ #\$))
@@ -104,7 +104,7 @@
   ;; after the matching ']'. Handles nesting and quoted strings.
   (let loop ([j i] [depth 1] [quote #f] [acc '()])
     (cond
-      [(>= j n) (incomplete! "unterminated command substitution")]
+      [(>= j n) (raise-incomplete! "unterminated command substitution")]
       [else
        (define ch (string-ref s j))
        (cond
@@ -112,7 +112,7 @@
           (cond
             [(char=? ch #\\)
              (cond
-               [(>= (add1 j) n) (incomplete! "unterminated command substitution")]
+               [(>= (add1 j) n) (raise-incomplete! "unterminated command substitution")]
                [else (loop (+ j 2) depth quote (cons (string-ref s (add1 j))
                                                      (cons #\\ acc)))])]
             [(char=? ch quote)
@@ -122,7 +122,7 @@
           (loop (add1 j) depth ch (cons ch acc))]
          [(char=? ch #\\)
           (cond
-            [(>= (add1 j) n) (incomplete! "unterminated command substitution")]
+            [(>= (add1 j) n) (raise-incomplete! "unterminated command substitution")]
             [else (loop (+ j 2) depth #f (cons (string-ref s (add1 j))
                                                (cons #\\ acc)))])]
          [(char=? ch #\[)
@@ -200,7 +200,7 @@
   ;; Returns (values lit next-i).
   (let loop ([j i])
     (cond
-      [(>= j n) (incomplete! "unterminated single quote")]
+      [(>= j n) (raise-incomplete! "unterminated single quote")]
       [(char=? (string-ref s j) #\')
        (values (lit (substring s i j) #t) (add1 j))]
       [else (loop (add1 j))])))
@@ -210,14 +210,14 @@
   ;; Returns (values pieces next-i), pieces in source order.
   (let loop ([j i] [rev-pieces (list (lit "" #t))])
     (cond
-      [(>= j n) (incomplete! "unterminated double quote")]
+      [(>= j n) (raise-incomplete! "unterminated double quote")]
       [else
        (define ch (string-ref s j))
        (cond
          [(char=? ch #\")
           (values (reverse rev-pieces) (add1 j))]
          [(char=? ch #\\)
-          (when (>= (add1 j) n) (incomplete! "trailing backslash"))
+          (when (>= (add1 j) n) (raise-incomplete! "trailing backslash"))
           (define nx (string-ref s (add1 j)))
           (if (char=? nx #\newline)
               (loop (+ j 2) rev-pieces)
@@ -263,7 +263,7 @@
           (define-values (ps next-j) (scan-double-quote-at s (add1 j) n))
           (loop next-j #t (append (reverse ps) rev-pieces))]
          [(char=? ch #\\)
-          (when (>= (add1 j) n) (incomplete! "trailing backslash"))
+          (when (>= (add1 j) n) (raise-incomplete! "trailing backslash"))
           (define nx (string-ref s (add1 j)))
           (if (char=? nx #\newline)
               (loop (+ j 2) #t rev-pieces)

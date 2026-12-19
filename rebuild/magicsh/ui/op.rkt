@@ -1,6 +1,6 @@
 #lang racket
 
-;;; magicsh - semantic terminal operation IR
+;;; rebuild/magicsh/ui/op.rkt - semantic terminal operation IR
 ;;;
 ;;; Responsibility: describe terminal effects as plain immutable data so that
 ;;; layout/view code is pure and serialization happens only at the outer sink.

@@ -1,6 +1,6 @@
 #lang racket
 
-;;; magicsh - explicit terminal lifecycle (main screen only)
+;;; rebuild/magicsh/tty/terminal.rkt - explicit terminal lifecycle (main screen only)
 ;;;
 ;;; Responsibility:
 ;;;   * open/close a terminal session explicitly (no with-tui wrapper): save
@@ -84,8 +84,10 @@
     (define paste? (and (features-paste? f) #t))
     (when paste? (enable-bracketed-paste!))
     (define-values (r c) (get-window-size))
+    (define rows (if (and (exact-positive-integer? r)) r 24))
+    (define cols (if (and (exact-positive-integer? c)) c 80))
     (set! t
-          (terminal-state (or r 24) (or c 80) f paste? paste?
+          (terminal-state rows cols f paste? paste?
                            cooked raw old-features #t))
     (set-buffered-mode!)
     t))

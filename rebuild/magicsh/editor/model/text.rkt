@@ -1,6 +1,6 @@
 #lang racket
 
-;;; magicsh - editor text and display-width helpers
+;;; rebuild/magicsh/editor/model/text.rkt - editor text and display-width helpers
 ;;;
 ;;; Responsibility: newline normalization, string/logical-line conversion,
 ;;; and character-column <-> display-column conversion helpers.

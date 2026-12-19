@@ -44,7 +44,14 @@
 
 (define (resolve-theme-face profile role)
   (define token (display-profile-theme-ref profile role 'default))
-  (theme-token->face token))
+  ;; A `default token means "use the built-in face for this role", not the
+  ;; generic face-empty default.
+  (cond
+    [(face? token) token]
+    [(and (symbol? token) (not (eq? token 'default)))
+     (theme-token->face token)]
+    [else
+     (hash-ref default-theme role (hash-ref default-theme 'default))]))
 
 (define (resolve-theme profile)
   (for/hash ([(role _token) (in-hash (display-profile-theme profile))])
@@ -54,13 +61,7 @@
 
 (define (theme-preset name)
   (case name
-    [(default)
-     (hash 'default 'default
-           'accent 'default
-           'prompt 'default
-           'error 'default
-           'notice 'default
-           'bracket-0 'default)]
+    [(default) default-theme]
     [(bright)
      (hash 'default (make-face #:fg (rgb 230 235 245))
            'accent (make-face #:fg (rgb 120 200 255) #:attrs '(bold))
@@ -68,7 +69,7 @@
            'error (make-face #:fg (rgb 255 110 110) #:attrs '(bold))
            'notice (make-face #:fg (rgb 255 220 120) #:attrs '(bold))
            'selection (make-face #:bg (rgb 72 90 140))
-           'bracket-0 (make-face #:bg (rgb 48 60 96))
+           'bracket-depth-0 (make-face #:bg (rgb 48 60 96))
            'syntax-comment (make-face #:fg (rgb 150 160 180) #:attrs '(italic))
            'syntax-string (make-face #:fg (rgb 200 240 150))
            'syntax-number (make-face #:fg (rgb 220 180 255))

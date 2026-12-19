@@ -1,9 +1,9 @@
 #lang racket
 
-;;; magicsh - Linux fd and pipe helpers
+;;; rebuild/magicsh/os/linux/fd.rkt - Linux fd and pipe helpers
 ;;;
 ;;; Responsibility: fd flags, pipe2(O_CLOEXEC), close, and tty checks.
-;;; Process spawning and job control live in process.rkt / shell/foreground.rkt.
+;;; Process spawning and job control live in process.rkt / exec/foreground.rkt.
 
 (require ffi/unsafe
          ffi/unsafe/port

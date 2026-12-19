@@ -22,119 +22,12 @@
          "expand.rkt"
          "host.rkt"
          "process-ops.rkt"
-         "process-pipeline.rkt")
+         "process-pipeline.rkt"
+         "stage.rkt")
 
 (provide
  run-pipeline!
  run-comp-with-redirs)
-
-;; ── small helpers ─────────────────────────────────────────────────────
-
-(define (bytes-reader bv)
-  (define n (bytes-length bv))
-  (define pos 0)
-  (λ ()
-    (if (>= pos n)
-        eof
-        (let ([end (min n (+ pos 65536))])
-          (begin0 (subbytes bv pos end)
-            (set! pos end))))))
-
-(define (resolve-path ctx p)
-  (define cwd (runtime-env-cwd (sh-ctx-runtime ctx)))
-  (if (absolute-path? p) p (path->complete-path p cwd)))
-
-(define (close-port/noerr p)
-  (when (port? p)
-    (with-handlers ([exn? void])
-      (cond
-        [(input-port? p) (close-input-port p)]
-        [(output-port? p) (close-output-port p)]))))
-
-;; Build a stage IO by applying expanded redirections left-to-right over base
-;; callbacks.  Opened ports are flushed/closed after thunk returns.
-(define (call-with-redirected-io ctx expanded-redirs
-                                 base-read base-write base-err top-io thunk)
-  (define rfun base-read)
-  (define wfun base-write)
-  (define efun base-err)
-  (define opened '())
-  (define stdout-redirected? #f)
-  (define (remember p) (set! opened (cons p opened)) p)
-  (for ([r (in-list expanded-redirs)])
-    (define kind (car r))
-    (define fd (cadr r))
-    (define val (caddr r))
-    (case kind
-      [(in)
-       (unless (= fd 0) (error 'magicsh "unsupported input fd ~a" fd))
-       (define p (remember (open-input-file (resolve-path ctx val))))
-       (set! rfun (λ () (read-bytes 65536 p)))]
-      [(inout)
-       (define-values (pin pout)
-         (open-input-output-file (resolve-path ctx val) #:exists 'can-update))
-       (remember pin)
-       (remember pout)
-       (cond
-         [(= fd 0) (set! rfun (λ () (read-bytes 65536 pin)))]
-         [(= fd 1)
-          (set! wfun (λ (v) (io-write-value! pout v)))
-          (set! stdout-redirected? #t)]
-         [(= fd 2)
-          (set! efun (λ (v) (io-write-value! pout v)))]
-         [else (error 'magicsh "unsupported inout fd ~a" fd)])]
-      [(out append)
-       (define p
-         (remember
-          (open-output-file (resolve-path ctx val)
-                            #:exists (if (eq? kind 'append) 'append 'truncate))))
-       (define wf (λ (v) (io-write-value! p v)))
-       (cond
-         [(= fd 1)
-          (set! wfun wf)
-          (set! stdout-redirected? #t)]
-         [(= fd 2) (set! efun wf)]
-         [else (error 'magicsh "unsupported output fd ~a" fd)])]
-      [(dup)
-       (cond
-         [(= val -1)
-          (cond
-            [(= fd 0) (set! rfun (λ () eof))]
-            [(= fd 1)
-             (set! wfun (λ (v) (void)))
-             (set! stdout-redirected? #t)]
-            [(= fd 2) (set! efun (λ (v) (void)))]
-            [else (error 'magicsh "unsupported fd close ~a" fd)])]
-         [(memv val '(0 1 2))
-          (define target-fn
-            (case val
-              [(0) rfun]
-              [(1) wfun]
-              [(2) efun]))
-          (cond
-            [(= fd 0) (set! rfun target-fn)]
-            [(= fd 1)
-             (set! wfun target-fn)
-             (set! stdout-redirected? #t)]
-            [(= fd 2) (set! efun target-fn)]
-            [else (error 'magicsh "unsupported redirection fd ~a" fd)])]
-         [else
-          (error 'magicsh "unsupported fd dup target ~a" val)])]))
-  (define stage-io
-    (io rfun wfun efun
-        (λ () (io-flush top-io))
-        (λ () (void))
-        (and (io-terminal? top-io) (not stdout-redirected?))
-        #f #f #f))
-  (dynamic-wind
-    void
-    (λ () (thunk stage-io))
-    (λ ()
-      (for ([p (in-list opened)])
-        (with-handlers ([exn? void])
-          (when (output-port? p) (flush-output p))
-          (close-port/noerr p)))
-      (io-flush top-io))))
 
 ;; ── stage planning/execution ──────────────────────────────────────────
 
@@ -183,31 +76,6 @@
     [(simple-command? cmd) (simple-command-plan cmd ctx)]
     [else (error 'run-pipeline! "stage command must be lowered first: ~s" cmd)]))
 
-;; Apply prefix assignments for a command stage (exported temporarily).
-(define (apply-temp-assignments cfg assignments)
-  (for/fold ([cfg cfg]) ([a (in-list assignments)])
-    (config-env-set-exported-var cfg (car a) (cdr a))))
-
-;; Restore raw var/export entries for temporary assignments unless the command
-;; deliberately changed that variable to another value.
-(define (strip-temp-assignments base-cfg after-cfg assignments)
-  (for/fold ([cfg after-cfg]) ([a (in-list assignments)])
-    (define name (car a))
-    (define assigned (cdr a))
-    (define current (config-env-var cfg name))
-    (cond
-      [(equal? current assigned)
-       (define base-var (config-env-var-entry base-cfg name))
-       (define base-exp (config-env-export-entry base-cfg name))
-       (config-env-set-export-raw
-        (config-env-set-var-raw cfg name base-var)
-        name base-exp)]
-      [else cfg])))
-
-(define (apply-standalone-assignments cfg assignments)
-  (for/fold ([cfg cfg]) ([a (in-list assignments)])
-    (config-env-set-var cfg (car a) (cdr a))))
-
 (define (run-stage plan i n stderr-pipes ctx prev-bytes)
   (define top-io (sh-ctx-io ctx))
   (define last? (= i (sub1 n)))
@@ -231,7 +99,7 @@
   (define assignments (stage-plan-assignments plan))
   (define base-cfg (sh-ctx-config ctx))
   (define-values (ctx* status)
-    (call-with-redirected-io
+    (call-with-stage-io
      ctx (stage-plan-redirs plan) base-read base-write base-err top-io
      (λ (stage-io)
        (define stage-base-ctx (sh-ctx-with-io ctx stage-io))
@@ -270,7 +138,7 @@
       [last? #f]
       [else
        (define b (string->bytes/utf-8 (get-output-string capture)))
-       (close-port/noerr capture)
+       (close-port-silently! capture)
        b]))
   (values ctx-final effective-status out-bytes))
 
@@ -312,7 +180,7 @@
 (define (run-comp-with-redirs comp redirs ctx)
   (define expanded (expand-redirs/ctx redirs ctx))
   (define top-io (sh-ctx-io ctx))
-  (call-with-redirected-io
+  (call-with-stage-io
    ctx expanded
    (λ () (io-read top-io))
    (λ (v) (io-write top-io v))

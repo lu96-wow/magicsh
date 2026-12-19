@@ -1,6 +1,6 @@
 #lang racket
 
-;;; magicsh - shared Linux libc FFI helpers
+;;; rebuild/magicsh/os/linux/ffi.rkt - shared Linux libc FFI helpers
 ;;;
 ;;; Responsibility: load the process libc and provide only generic FFI
 ;;; plumbing shared by the Linux OS modules (termios, fd, process, signal).

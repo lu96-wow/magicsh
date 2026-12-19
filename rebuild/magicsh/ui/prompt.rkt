@@ -1,6 +1,6 @@
 #lang racket
 
-;;; magicsh - configurable prompt values and style normalization
+;;; rebuild/magicsh/ui/prompt.rkt - configurable prompt values and style normalization
 ;;;
 ;;; Responsibility:
 ;;;   * hold the prompt configuration (shell + s-exp mode)

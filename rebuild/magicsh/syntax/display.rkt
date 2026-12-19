@@ -1,10 +1,10 @@
 #lang racket
 
-;;; magicsh - readable display strings for shell surface syntax / pipelines
+;;; rebuild/magicsh/syntax/display.rkt - readable display strings for shell surface syntax / pipelines
 
 (require racket/list
          racket/string
-         "../syntax/ast.rkt")
+         "ast.rkt")
 
 (provide
  stage-command->display

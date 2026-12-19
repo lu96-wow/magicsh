@@ -130,7 +130,6 @@
                      (hash 'custom 'custom-mode)
                      (list 'my-panel)
                      (hash 'env 'display-env)
-                     (hash 'resize 'handler)
                      (hash 'profile 'custom)))
   (define p (display-profile-overlay default-display-profile custom))
   (check-equal? (display-profile-theme-ref p 'accent) 'bright)

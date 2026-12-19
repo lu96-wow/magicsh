@@ -1,10 +1,9 @@
 #lang racket
 
-;;; rebuild/magicsh - job selection, formatting, and pruning (read-mostly)
+;;; rebuild/magicsh/jobs/select.rkt - job selection, formatting, and pruning (read-mostly)
 
 (require racket/list
          racket/string
-         racket/format
          "table.rkt")
 
 (provide
@@ -21,18 +20,18 @@
 
 ;; ── selection / formatting ────────────────────────────────────────────
 
-(define (runtime-current-job-id rt)
-  (define js (runtime-jobs-list rt))
+(define (runtime-current-job-id jr)
+  (define js (runtime-jobs-list jr))
   (define active (filter (λ (j) (not (eq? (job-state j) 'done))) js))
   (define pool (if (null? active) js active))
   (and (pair? pool) (job-id (last pool))))
 
-(define (runtime-select-job rt spec)
-  (define js (runtime-jobs-list rt))
+(define (runtime-select-job jr spec)
+  (define js (runtime-jobs-list jr))
   (define active (filter (λ (j) (not (eq? (job-state j) 'done))) js))
-  (define current-id (runtime-current-job-id rt))
+  (define current-id (runtime-current-job-id jr))
   (define (job-by-id id)
-    (and id (runtime-job rt id)))
+    (and id (runtime-job jr id)))
   (cond
     [(or (not spec) (string=? spec "%") (string=? spec "%%")
          (string=? spec "%+"))
@@ -53,8 +52,8 @@
             j))]
     [else #f]))
 
-(define (runtime-job-lines rt)
-  (define js (sort (runtime-jobs-list rt) < #:key job-id))
+(define (runtime-job-lines jr)
+  (define js (sort (runtime-jobs-list jr) < #:key job-id))
   (define n (length js))
   (for/list ([j (in-list js)] [i (in-naturals)])
     (define marker
@@ -66,8 +65,8 @@
             (job-id j) marker (job-state->label (job-state j))
             (job-command j))))
 
-(define (runtime-prune-done! rt)
-  (for ([j (in-list (runtime-jobs-list rt))]
+(define (runtime-prune-done! jr)
+  (for ([j (in-list (runtime-jobs-list jr))]
         #:when (eq? (job-state j) 'done))
-    (runtime-remove-job! rt (job-id j)))
+    (runtime-remove-job! jr (job-id j)))
   (void))

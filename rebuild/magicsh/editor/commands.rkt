@@ -1,6 +1,6 @@
 #lang racket
 
-;;; magicsh - built-in editor commands and default keymap
+;;; rebuild/magicsh/editor/commands.rkt - built-in editor commands and default keymap
 
 (require racket/list
          (only-in tui mods no-mods key-event? key-event-key)

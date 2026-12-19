@@ -1,6 +1,6 @@
 #lang racket
 
-;;; magicsh - pure s-expression input scanner (mode, brackets, roles)
+;;; rebuild/magicsh/editor/sexp-scan.rkt - pure s-expression input scanner (mode, brackets, roles)
 ;;;
 ;;; Responsibility:
 ;;;   * detect text-derived input mode: first non-whitespace char '(' => 'sexp

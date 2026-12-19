@@ -1,6 +1,6 @@
 #lang racket
 
-;;; magicsh - public editor model API
+;;; rebuild/magicsh/editor/model.rkt - public editor model API
 ;;;
 ;;; Aggregates text/width helpers, points, documents, and selections.
 

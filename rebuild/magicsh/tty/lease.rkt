@@ -1,6 +1,6 @@
 #lang racket
 
-;;; magicsh - terminal lease for foreground process handoff
+;;; rebuild/magicsh/tty/lease.rkt - terminal lease for foreground process handoff
 ;;;
 ;;; Responsibility:
 ;;;   * release: flush output, pause interactive terminal features, restore the
@@ -10,7 +10,7 @@
 ;;;     before re-raising)
 ;;;   * lease-query-cursor!: ask the terminal for the real cursor position with a
 ;;;     DSR query (CSI 6n) via racket-tui's update-cursor!, returning 0-based
-;;;     (row, col) so the buoy can reclaim the prompt position after a program.
+;;;     (row, col) so the UI can reclaim the prompt position after a program.
 
 (require (only-in tui update-cursor! flush!)
          "../os/linux/termios.rkt"

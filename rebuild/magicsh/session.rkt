@@ -16,7 +16,6 @@
          "exec/host.rkt"
          "exec/io.rkt"
          "exec/runner.rkt"
-         "exec/host.rkt"
          "exec/process-ops.rkt"
          "jobs/table.rkt"
          "jobs/operations.rkt"

@@ -9,7 +9,7 @@
 (require "../tty/terminal.rkt"
          "../os/linux/signal.rkt"
          "../exec/signals.rkt"
-         "runner.rkt")
+         "repl-runner.rkt")
 
 (provide run!)
 

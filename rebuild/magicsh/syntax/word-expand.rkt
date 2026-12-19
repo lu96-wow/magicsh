@@ -1,6 +1,6 @@
 #lang racket
 
-;;; magicsh - shell word expansion and field splitting
+;;; rebuild/magicsh/syntax/word-expand.rkt - shell word expansion and field splitting
 ;;;
 ;;; Functional core: quote removal, parameter/command substitution, field
 ;;; splitting, and optional glob expansion via injected callbacks.  Expansion

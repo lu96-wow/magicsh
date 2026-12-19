@@ -15,7 +15,7 @@
          racket/string
          "../env/config.rkt"
          "../env/runtime.rkt"
-         "../env/process.rkt"
+         "../env/process-env.rkt"
          "../env/effective.rkt"
          "context.rkt"
          "io.rkt"

@@ -8,7 +8,10 @@
 (provide resolve-executable resolve-arg-path)
 
 (define (executable-file? p)
-  (and (file-exists? p) (not (directory-exists? p))))
+  (and (file-exists? p)
+       (not (directory-exists? p))
+       (with-handlers ([exn? (λ (e) #f)])
+         (and (member 'execute (file-or-directory-permissions p)) #t))))
 
 (define (resolve-executable program env cwd)
   (cond

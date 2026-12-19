@@ -11,7 +11,7 @@
          "../os/linux/fd.rkt"
          "../os/linux/process.rkt"
          "../os/linux/signal.rkt"
-         "../env/process.rkt"
+         "../env/process-env.rkt"
          "io.rkt"
          "process-ops.rkt"
          "foreground.rkt"
@@ -84,6 +84,38 @@
 (define (spawn-external-resolved resolved argv env cwd io)
   (define program (or (and (pair? argv) (car argv)) resolved))
   (install-signal-policy!)
+  ;; On a real terminal, let the child inherit stdin/stdout/stderr directly so
+  ;; interactive full-screen programs can query/configure the tty.  The shell
+  ;; lease has already switched the terminal to cooked mode and the foreground
+  ;; wait hands the controlling tty to the child's process group.
+  (define (run-terminal-inherited)
+    (define fa (new-file-actions))
+    (dynamic-wind
+      void
+      (λ ()
+        (file-actions-addchdir! fa cwd)
+        (define envp
+          (append
+           (for/list ([(name value) (in-hash env)])
+             (string-append name "=" (if (string? value) value (format "~a" value))))
+           (list #f)))
+        (define pid (spawn-process! resolved (append argv (list #f)) envp fa 0))
+        (define-values (statuses _stopped)
+          (wait-pids-foreground! (list pid) pid))
+        (define status (hash-ref statuses pid 1))
+        (if (exact-integer? status) status 1))
+      (λ () (destroy-file-actions! fa))))
+  (cond
+    [(io-terminal? io)
+     (with-handlers
+         ([exn? (λ (e)
+                  (io-write-err io (format "~a: ~a\n" program (exn-message e)))
+                  126)])
+       (run-terminal-inherited))]
+    [else
+     (spawn-external-piped resolved program argv env cwd io)]))
+
+(define (spawn-external-piped resolved program argv env cwd io)
   (define in-r #f)
   (define in-w #f)
   (define out-r #f)

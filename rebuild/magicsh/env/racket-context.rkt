@@ -12,7 +12,7 @@
  make-racket-context
  racket-context-cache-ref
  racket-context-cache-set!
- racket-context-add-require)
+ racket-context-with-require)
 
 ;; cache and generation are session-local mutable registers; they never enter
 ;; config snapshots.
@@ -40,9 +40,13 @@
 
 ;; Adding a Racket-side dependency advances the generation so compiled
 ;; command-spec caches keyed by generation are rebuilt.
-(define (racket-context-add-require rctx dep)
+;; Pure update: returns a context with the dependency recorded and the cache
+;; generation bumped so compiled handlers are rebuilt.  The mutable compile
+;; cache object is shared with the original context.
+(define (racket-context-with-require rctx dep)
   (define rctx*
     (struct-copy racket-context rctx
                  [requires (append (racket-context-requires rctx) (list dep))]))
-  (set-racket-context-generation! rctx* (add1 (racket-context-generation rctx*)))
+  (set-racket-context-generation! rctx*
+                                  (add1 (racket-context-generation rctx*)))
   rctx*)

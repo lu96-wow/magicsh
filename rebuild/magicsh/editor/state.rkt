@@ -1,6 +1,6 @@
 #lang racket
 
-;;; magicsh - immutable editor state, hooks, and state transitions
+;;; rebuild/magicsh/editor/state.rkt - immutable editor state, hooks, and state transitions
 
 (require racket/list
          "model.rkt"

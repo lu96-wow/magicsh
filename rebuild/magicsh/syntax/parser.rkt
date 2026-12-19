@@ -1,6 +1,6 @@
 #lang racket
 
-;;; magicsh - shell parser: tokens -> command-line AST
+;;; rebuild/magicsh/syntax/parser.rkt - shell parser: tokens -> command-line AST
 ;;;
 ;;; Functional recursive descent: every parse function takes an immutable
 ;;; token list and returns (values result remaining-tokens).  No mutable
@@ -25,7 +25,7 @@
 (require "ast.rkt"
          "lexer.rkt")
 
-(provide parse-shell parse-shell-line)
+(provide parse-shell parse-shell-line shell-incomplete-source?)
 
 ;; ── word helpers ──────────────────────────────────────────────────────
 
@@ -162,13 +162,13 @@
 (define (consume-op toks op msg)
   (cond
     [(op-is? (car toks) op) (cdr toks)]
-    [(eof-token? (car toks)) (incomplete! msg)]
+    [(eof-token? (car toks)) (raise-incomplete! msg)]
     [else (parse-error msg)]))
 
 (define (consume-keyword toks kw msg)
   (cond
     [(reserved? (car toks) kw) (cdr toks)]
-    [(eof-token? (car toks)) (incomplete! msg)]
+    [(eof-token? (car toks)) (raise-incomplete! msg)]
     [else (parse-error msg)]))
 
 ;; ── redirections ──────────────────────────────────────────────────────
@@ -205,7 +205,7 @@
        (unless m (parse-error (format "bad redirection operator: ~a" op)))
        (values (string->number (cadr m)) (caddr m))]))
   (define t (car toks))
-  (when (eof-token? t) (incomplete! "missing redirection target"))
+  (when (eof-token? t) (raise-incomplete! "missing redirection target"))
   (unless (word-token-t? t) (parse-error "expected redirection target"))
   (define wt (token-value t))
   (define rest (cdr toks))
@@ -233,7 +233,7 @@
     (define t (car toks))
     (cond
       [(stop? t) (values (reverse acc) toks)]
-      [(eof-token? t) (incomplete! desc)]
+      [(eof-token? t) (raise-incomplete! desc)]
       [(op-is? t ";") (loop (skip-newlines (cdr toks)) acc)]
       [(op-is? t "&") (parse-error "unexpected &")]
       [(closing-token? t) (unexpected-closing-error t)]
@@ -261,7 +261,7 @@
        (define conn (if (op-is? t "&&") 'and 'or))
        (define next-toks (skip-newlines (cdr toks)))
        (when (eof-token? (car next-toks))
-         (incomplete! (format "expected command after ~a" (token-value t))))
+         (raise-incomplete! (format "expected command after ~a" (token-value t))))
        (define-values (pl rest*) (parse-pipeline next-toks))
        (loop rest* (cons (cons conn pl) items))]
       [else (values (reverse items) toks)])))
@@ -275,7 +275,7 @@
        (define pipe-stderr? (op-is? (car rest) "|&"))
        (define next-toks (skip-newlines (cdr rest)))
        (when (eof-token? (car next-toks))
-         (incomplete! "expected command after |"))
+         (raise-incomplete! "expected command after |"))
        (loop next-toks cmds* (cons pipe-stderr? stderr-pipes))]
       [else
        (values (pipeline (reverse cmds*) (reverse stderr-pipes)) rest)])))
@@ -406,7 +406,7 @@
        (define-values (redirs end) (parse-trailing-redirs (cdr toks)))
        (values (if-command (reverse branches) else-lines redirs negated?) end)]
       [(eof-token? t)
-       (incomplete! "unterminated if command (expected fi)")]
+       (raise-incomplete! "unterminated if command (expected fi)")]
       [else (parse-error "if: expected elif, else, or fi")])))
 
 (define (parse-for-words toks)
@@ -419,7 +419,7 @@
          [(or (eq? (token-kind t) 'newline) (op-is? t ";"))
           (values (reverse acc) (cdr toks))]
          [(eof-token? t)
-          (incomplete! "unterminated for command (expected do)")]
+          (raise-incomplete! "unterminated for command (expected do)")]
          [(word-token-t? t)
           (loop (cdr toks) (cons (token-value t) acc))]
          [else
@@ -430,7 +430,7 @@
     [(eq? (token-kind t) 'newline)
      (values 'default toks)]
     [(eof-token? t)
-     (incomplete! "unterminated for command (expected do)")]
+     (raise-incomplete! "unterminated for command (expected do)")]
     [else (parse-error "for: expected in or do")]))
 
 (define (parse-for toks negated?)
@@ -438,7 +438,7 @@
   (define var (and (word-token-t? t) (plain-name (token-value t))))
   (unless var
     (if (eof-token? t)
-        (incomplete! "unterminated for command (expected variable name)")
+        (raise-incomplete! "unterminated for command (expected variable name)")
         (parse-error "for: expected variable name")))
   (define-values (words rest) (parse-for-words (skip-newlines (cdr toks))))
   (define rest* (consume-keyword (skip-newlines rest) 'do "for: expected do"))
@@ -468,7 +468,7 @@
      (parse-case-patterns (cdr toks) acc #t)]
     [(word-token-t? t)
      (parse-case-patterns (cdr toks) (cons (token-value t) acc) #f)]
-    [(eof-token? t) (incomplete! "unterminated case pattern")]
+    [(eof-token? t) (raise-incomplete! "unterminated case pattern")]
     [else
      (parse-error (format "unexpected token in case pattern: ~a"
                           (token-value t)))]))
@@ -477,7 +477,7 @@
   (define t (car toks))
   (unless (word-token-t? t)
     (if (eof-token? t)
-        (incomplete! "unterminated case command (expected word)")
+        (raise-incomplete! "unterminated case command (expected word)")
         (parse-error "case: expected word")))
   (define subject (token-value t))
   (define rest
@@ -486,7 +486,7 @@
     (define t (car toks))
     (cond
       [(eof-token? t)
-       (incomplete! "unterminated case command (expected esac)")]
+       (raise-incomplete! "unterminated case command (expected esac)")]
       [(reserved? t 'esac)
        (define-values (redirs rest*) (parse-trailing-redirs (cdr toks)))
        (values (case-command subject (reverse clauses) redirs negated?) rest*)]
@@ -503,7 +503,7 @@
            [(op-is? t2 ";;") (cdr after-body)]
            [(reserved? t2 'esac) after-body]
            [(eof-token? t2)
-            (incomplete! "unterminated case command (expected esac)")]
+            (raise-incomplete! "unterminated case command (expected esac)")]
            [else (parse-error "case: expected ;; or esac")]))
        (loop next-toks (cons (cons patterns body) clauses))])))
 
@@ -521,7 +521,7 @@
 (define (parse-function-body toks name)
   (define toks* (skip-newlines toks))
   (when (eof-token? (car toks*))
-    (incomplete! (format "unterminated function definition: ~a" name)))
+    (raise-incomplete! (format "unterminated function definition: ~a" name)))
   (define-values (body rest) (parse-command toks*))
   (values (function-def name body) rest))
 
@@ -532,7 +532,7 @@
   (define name (and (word-token-t? t) (function-name (token-value t))))
   (unless name
     (if (eof-token? t)
-        (incomplete! "unterminated function definition (expected name)")
+        (raise-incomplete! "unterminated function definition (expected name)")
         (parse-error "function: expected name")))
   (define rest (cdr toks))
   (define rest*
@@ -550,3 +550,12 @@
 
 (define (parse-shell-line source)
   (parse-shell source))
+
+;; Convenience predicate for interactive submit policy: #t only when the
+;; parser reports an incomplete (continuable) source, #f for complete input
+;; or an ordinary syntax error (which submits and is reported on execution).
+(define (shell-incomplete-source? source)
+  (with-handlers ([shell-incomplete? (λ (e) #t)]
+                  [exn? (λ (e) #f)])
+    (parse-shell source)
+    #f))

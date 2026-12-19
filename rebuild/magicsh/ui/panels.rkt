@@ -7,10 +7,9 @@
 (require racket/list
          racket/string
          (only-in tui/base-char/screen/width char-width)
-         "display-command.rkt"
+         "colon-command.rkt"
          "../env/snapshot.rkt"
          "display-profile.rkt"
-         "surface.rkt"
          "styled.rkt"
          "geometry.rkt"
          "panel.rkt")
@@ -23,7 +22,7 @@
  make-panel-placement
  placement-float placement-bottom placement-absolute
  place-panel-placement
- panel-spec->
+ panel-spec->panel
  plain-lines->screen
  notice-panel-spec
  help-panel-spec
@@ -55,23 +54,23 @@
   (make-panel-placement 'absolute #:x x #:y y #:width width #:height height #:deep deep))
 
 (struct panel-spec
-  (id placement render keymap events meta)
+  (id placement render meta)
   #:transparent)
 
 (struct panel-ctx
-  (surface-ctx state width height notice-lines config-diff)
+  (context state width height notice-lines config-diff)
   #:transparent)
 
 (define (make-panel-spec id placement render
-                         #:keymap [keymap #f]
-                         #:events [events #f]
                          #:meta [meta (hash)])
   (unless (symbol? id) (error 'make-panel-spec "panel id must be symbol"))
   (unless (panel-placement? placement)
     (error 'make-panel-spec "placement must be panel-placement"))
   (unless (procedure? render)
     (error 'make-panel-spec "render must be procedure"))
-  (panel-spec id placement render keymap events meta))
+  (unless (hash? meta)
+    (error 'make-panel-spec "meta must be a hash"))
+  (panel-spec id placement render meta))
 
 (define (clamp v lo hi) (max lo (min hi v)))
 
@@ -116,7 +115,7 @@
   (make-screen width height rows '() '()))
 
 ;; Convert a panel-spec to a concrete ui/panel panel for the given base size.
-(define (panel-spec-> spec pctx rows cols)
+(define (panel-spec->panel spec pctx rows cols)
   (define placement (panel-spec-placement spec))
   (define rect (place-panel-placement placement rows cols))
   (define borders (panel-placement-borders placement))
@@ -126,7 +125,7 @@
   (define content-h (max 1 (- (rect-h rect)
                               (if (memq 'up borders) 1 0)
                               (if (memq 'down borders) 1 0))))
-  (define pctx* (panel-ctx (panel-ctx-surface-ctx pctx)
+  (define pctx* (panel-ctx (panel-ctx-context pctx)
                            (panel-ctx-state pctx)
                            content-w content-h
                            (panel-ctx-notice-lines pctx)
@@ -161,7 +160,7 @@
      "C-l        clear notices"
      "Backspace  delete char"
      "")
-   (map display-command-help-line display-command-docs)))
+   (map colon-command-help-line colon-command-docs)))
 
 (define (help-panel-spec #:width [width 64] #:height [height 18])
   (make-panel-spec

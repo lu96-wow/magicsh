@@ -1,7 +1,7 @@
 #lang racket
 
-;;; Headless tests for D2 TUI host pieces: event conversion, one-shot input
-;;; pump, explicit job-notice tracker, and the display effect interpreter.
+;;; Headless tests for TUI host pieces and end-to-end headless UI controller
+;;; flows using real session execution without a terminal.
 
 (require rackunit
          racket/list
@@ -12,41 +12,29 @@
          "../magicsh/env/default.rkt"
          "../magicsh/env/runtime.rkt"
          "../magicsh/env/racket-context.rkt"
-         "../magicsh/editor/state.rkt"
-         "../magicsh/ui/buoy/state.rkt"
+         "../magicsh/env/snapshot.rkt"
+         "../magicsh/exec/host.rkt"
+         "../magicsh/exec/io.rkt"
+         "../magicsh/exec/effect.rkt"
+         "../magicsh/session.rkt"
          "../magicsh/ui/display-profile.rkt"
-         "../magicsh/ui/display-event.rkt"
-         "../magicsh/ui/display-effect.rkt"
-         "../magicsh/ui/surface.rkt"
-         "../magicsh/ui/display-host.rkt"
-         "../magicsh/ui/repl-surface.rkt"
-         "../magicsh/ui/buoy-surface.rkt"
-         "../magicsh/repl/state.rkt"
+         "../magicsh/ui/context.rkt"
+         "../magicsh/ui/controller.rkt"
+         "../magicsh/ui/default-view.rkt"
+         "../magicsh/ui/input-view.rkt"
+         "../magicsh/ui/state.rkt"
          "../magicsh/jobs/table.rkt"
          "../magicsh/jobs/notices.rkt"
-         "../magicsh/exec/io.rkt"
-         "../magicsh/exec/host.rkt"
-         "../magicsh/session.rkt"
          "../magicsh/app/input-pump.rkt"
-         "../magicsh/app/effects.rkt"
-         "../magicsh/app/tui-loop.rkt")
+         "../magicsh/app/snapshot-ops.rkt"
+         "ui-helpers.rkt")
 
-(test-case "tui events convert to display events"
-  (define kev (tui:key-event #\a (tui:mods #t #f #f)))
-  (define dev (tui-event->display-event kev))
-  (check-true (key-press? dev))
-  (check-equal? (key-press-key dev) #\a)
-  (check-true (equal? (key-press-mods dev) (tui:mods #t #f #f)))
-  (define pev (tui:paste-event #"hello" "hello"))
-  (define pdev (tui-event->display-event pev))
-  (check-true (text-input? pdev))
-  (check-equal? (text-input-text pdev) "hello")
-  (define rev (tui:resize-event 30 100))
-  (define rdev (tui-event->display-event rev))
-  (check-true (resize-event? rdev))
-  (check-equal? (resize-event-rows rdev) 30)
-  (check-equal? (resize-event-cols rdev) 100)
-  (check-false (tui-event->display-event (tui:null-event))))
+(define no-mods (tui:mods #f #f #f))
+
+(define (type-text st ctx text)
+  (for/fold ([s st]) ([ch (in-string text)])
+    (define-values (s* _c _e) (ui-handle-key s ctx ch no-mods))
+    s*))
 
 (test-case "one-shot input pump arms and consumes"
   (define count 0)
@@ -72,155 +60,96 @@
   (check-equal? (runtime-jobs-list jr) '())
   (check-equal? (job-notice-tracker-poll! tr jr) '()))
 
-(define (make-memory-io)
+(define (make-real-test-ui profile)
+  (define values-log (box '()))
   (define out (open-output-string))
   (define err (open-output-string))
-  (values (io-ports (open-input-string "") out err) out err))
+  (define io (io-ports (open-input-string "") out err))
+  (define cfg0 (config-env-set-exported-var default-config-env "BASE" "1"))
+  (define sess0
+    (make-session
+     #:config-env cfg0
+     #:runtime-env (initial-runtime-env #:cwd "/work" #:env (hash "PATH" "/bin"))
+     #:racket-context (make-racket-context)
+     #:display-profile profile
+     #:host (make-host (λ (_argv _env _cwd _io) 0))
+     #:io io))
+  (define (run-source* sess source)
+    (define-values (s st fx)
+      (session-run-source sess source #:io io))
+    (values s st (effects-shell-exit-code fx)))
+  (define (run-sexp* sess source)
+    (define-values (s st vals fx)
+      (session-eval-sexp sess source #:io io))
+    (values s st vals (effects-shell-exit-code fx)))
+  (define caps
+    (make-ui-capabilities
+     #:run-source run-source*
+     #:run-sexp run-sexp*
+     #:print-values! (λ (vs) (set-box! values-log
+                                       (cons vs (unbox values-log))))
+     #:query-cursor (λ () (values #t 0 0))
+     #:commit-line! (λ () (void))
+     #:scroll-up! (λ (n) (void))
+     #:save-snapshot! save-session-snapshot!
+     #:load-snapshot! load-session-snapshot!))
+  (define ctx (make-ui-context sess0 profile caps))
+  (define st0 (make-default-ui-state profile #:rows 12 #:cols 60 #:cwd "/work"))
+  (values st0 ctx out err values-log))
 
-(test-case "headless rich surface executes shell command effects"
-  (define tmp (path->string (make-temporary-file "magicsh-tui-~a" 'directory)))
-  (dynamic-wind
-    void
-    (λ ()
-      (define-values (io cmd-out cmd-err) (make-memory-io))
-      (define profile default-display-profile)
-      (define sess0
-        (make-session
-         #:config-env default-config-env
-         #:runtime-env (initial-runtime-env
-                        #:cwd tmp
-                        #:env (hash "PATH" "/usr/bin:/bin" "HOME" tmp))
-         #:racket-context (make-racket-context)
-         #:display-profile profile
-         #:host (make-host (λ (_argv _env _cwd _io) 127))
-         #:io io))
-      (define ops-port (open-output-string))
-      (define dhost (default-display-host ops-port))
-      (define query-count 0)
-      (define runtime
-        (make-ui-runtime
-         #:run-command (λ (sess source mode)
-                         (define-values (s st _fx) (session-run-source sess source))
-                         (values s st))
-         #:run-sexp (λ (sess source)
-                      (define-values (s st vals _fx) (session-eval-sexp sess source))
-                      (values s st vals))
-         #:write-ops (λ (ops) ((display-host-write-ops! dhost) ops))
-         #:flush (λ () ((display-host-flush! dhost)))
-         #:query-cursor (λ ()
-                          (set! query-count (add1 query-count))
-                          (values #t 0 0))))
-      (define surface
-        (make-buoy-surface
-         #:state (make-buoy-surface-state #:profile profile #:rows 12 #:cols 60)
-         #:profile profile))
-      (define state0 (make-buoy-surface-state #:profile profile #:rows 12 #:cols 60))
-      (define-values (st1 sess1 exit1 wrote1)
-        (apply-ui-event runtime surface state0 sess0 (text-input "echo hi")))
-      (check-false exit1)
-      (define-values (st2 sess2 exit2 wrote2)
-        (apply-ui-event runtime surface st1 sess1 (key-press/spec "enter")))
-      (check-false exit2)
-      (check-equal? (get-output-string cmd-out) "hi\n")
-      (check-equal? (get-output-string cmd-err) "")
-      (check-true (> query-count 0))
-      ;; command-finished -> query-cursor -> cursor-result resets input
-      (define input
-        (editor-text (buoy-editor (repl-state-buoy
-                                   (buoy-surface-state-repl st2)))))
-      (check-equal? input ""))
-    (λ () (delete-directory/files tmp))))
+(test-case "headless UI executes shell commands through real session"
+  (define-values (st0 ctx out err _vl)
+    (make-real-test-ui default-display-profile))
+  (define st1 (type-text st0 ctx "echo hi"))
+  (define-values (st2 ctx2 exit2) (ui-submit st1 ctx))
+  (check-false exit2)
+  (check-equal? (get-output-string out) "hi\n")
+  (check-equal? (get-output-string err) "")
+  (check-equal? (input-view-text (ui-state-input st2)) "")
+  (check-equal? (runtime-env-cwd (session-runtime-env (ui-context-session ctx2)))
+                "/work"))
 
-(test-case "headless rich surface executes s-exp effects and updates session"
-  (define tmp (path->string (make-temporary-file "magicsh-tui-sexp-~a" 'directory)))
-  (dynamic-wind
-    void
-    (λ ()
-      (define-values (io _out err) (make-memory-io))
-      (define profile default-display-profile)
-      (define sess0
-        (make-session
-         #:config-env default-config-env
-         #:runtime-env (initial-runtime-env
-                        #:cwd tmp
-                        #:env (hash "PATH" "/usr/bin:/bin" "HOME" tmp))
-         #:racket-context (make-racket-context)
-         #:display-profile profile
-         #:host (make-host (λ (_argv _env _cwd _io) 127))
-         #:io io))
-      (define ops-port (open-output-string))
-      (define dhost (default-display-host ops-port))
-      (define runtime
-        (make-ui-runtime
-         #:run-command (λ (sess source mode)
-                         (define-values (s st _fx) (session-run-source sess source))
-                         (values s st))
-         #:run-sexp (λ (sess source)
-                      (define-values (s st vals _fx) (session-eval-sexp sess source))
-                      (values s st vals))
-         #:write-ops (λ (ops) ((display-host-write-ops! dhost) ops))
-         #:flush (λ () ((display-host-flush! dhost)))
-         #:query-cursor (λ () (values #t 0 0))))
-      (define surface
-        (make-buoy-surface
-         #:state (make-buoy-surface-state #:profile profile #:rows 12 #:cols 60)
-         #:profile profile))
-      (define state0 (make-buoy-surface-state #:profile profile #:rows 12 #:cols 60))
-      (define-values (st1 sess1 _e1 _w1)
-        (apply-ui-event runtime surface state0 sess0 (toggle-mode-event)))
-      (check-equal? (buoy-input-mode (repl-state-buoy (buoy-surface-state-repl st1)))
-                    'sexp)
-      (define-values (st2 sess2 _e2 _w2)
-        (apply-ui-event runtime surface st1 sess1
-                        (text-input "(sh-run (sh-cmd \"export\" \"X=1\"))")))
-      (define-values (st3 sess3 exit3 _w3)
-        (parameterize ([current-output-port (open-output-string)])
-          (apply-ui-event runtime surface st2 sess2 (key-press/spec "enter"))))
-      (check-false exit3)
-      (check-equal? (config-env-var (session-config-env sess3) "X") "1")
-      (check-true (config-env-exported? (session-config-env sess3) "X"))
-      (check-equal? (editor-text (buoy-editor (repl-state-buoy
-                                               (buoy-surface-state-repl st3))))
-                    ""))
-    (λ () (delete-directory/files tmp))))
+(test-case "headless UI export changes config-env and :diff sees it"
+  (define-values (st0 ctx _out _err _vl)
+    (make-real-test-ui default-display-profile))
+  (define-values (st1 ctx1 _e1)
+    (ui-submit (type-text st0 ctx "export X=1") ctx))
+  (check-equal? (config-env-var (session-config-env (ui-context-session ctx1)) "X")
+                "1")
+  (check-true (config-env-exported? (session-config-env (ui-context-session ctx1))
+                                   "X"))
+  (define-values (st2 _ctx2 _e2)
+    (ui-submit (type-text st1 ctx1 ":diff") ctx1))
+  (check-true (config-diff? (ui-state-config-diff st2)))
+  (define text (screen-text (ui-render st2 ctx1)))
+  (check-true (regexp-match? #rx"added-vars.*X" text)))
 
-(test-case "display effect interpreter handles notice/exit effects"
-  (define tmp (path->string (make-temporary-file "magicsh-tui-fx-~a" 'directory)))
-  (dynamic-wind
-    void
-    (λ ()
-      (define-values (io _out _err) (make-memory-io))
-      (define profile default-display-profile)
-      (define sess0
-        (make-session
-         #:config-env default-config-env
-         #:runtime-env (initial-runtime-env
-                        #:cwd tmp
-                        #:env (hash "PATH" "/usr/bin:/bin" "HOME" tmp))
-         #:racket-context (make-racket-context)
-         #:display-profile profile
-         #:host (make-host (λ (_argv _env _cwd _io) 127))
-         #:io io))
-      (define ops-port (open-output-string))
-      (define dhost (default-display-host ops-port))
-      (define runtime
-        (make-ui-runtime
-         #:run-command (λ (sess _source _mode) (values sess 0))
-         #:run-sexp (λ (sess _source) (values sess 0 '()))
-         #:write-ops (λ (ops) ((display-host-write-ops! dhost) ops))
-         #:flush (λ () ((display-host-flush! dhost)))
-         #:query-cursor (λ () (values #t 0 0))))
-      (define surface
-        (make-buoy-surface
-         #:state (make-buoy-surface-state #:profile profile #:rows 12 #:cols 60)
-         #:profile profile))
-      (define state0 (make-buoy-surface-state #:profile profile #:rows 12 #:cols 60))
-      (define-values (st1 sess1 exit1 wrote1)
-        (interpret-ui-effects runtime surface state0 sess0
-                              (list (notice-effect '("HELLO-NOTICE"))
-                                    (exit-effect 7))))
-      (check-equal? exit1 7)
-      (check-true wrote1)
-      (check-true (regexp-match? #rx"HELLO-NOTICE"
-                                 (get-output-string ops-port))))
-    (λ () (delete-directory/files tmp))))
+(test-case "headless s-exp submit threads config/runtime through session"
+  (define-values (st0 ctx _out _err vl)
+    (make-real-test-ui default-display-profile))
+  (define-values (st1 ctx1 _e1)
+    (ui-handle-key st0 ctx #\t (tui:mods #t #f #f)))
+  (check-equal? (input-view-mode (ui-state-input st1)) 'sexp)
+  (define st2 (type-text st1 ctx1 "(sh-run (sh-cmd \"export\" \"Y=2\"))"))
+  (define-values (st3 ctx3 exit3) (ui-submit st2 ctx1))
+  (check-false exit3)
+  (check-equal? (config-env-var (session-config-env (ui-context-session ctx3)) "Y")
+                "2")
+  (check-true (config-env-exported? (session-config-env (ui-context-session ctx3))
+                                   "Y"))
+  (check-equal? (input-view-text (ui-state-input st3)) "")
+  (check-true (pair? (unbox vl))))
+
+(test-case "headless UI shell exit returns exit code"
+  (define-values (st0 ctx _out _err _vl)
+    (make-real-test-ui default-display-profile))
+  (define-values (_st _ctx exit2)
+    (ui-submit (type-text st0 ctx "exit 7") ctx))
+  (check-equal? exit2 7))
+
+(test-case "headless UI notice appears in rendered screen"
+  (define-values (st0 ctx _out _err _vl)
+    (make-real-test-ui default-display-profile))
+  (define st1 (ui-notice st0 '("Done sleep 1")))
+  (check-true (regexp-match? #rx"Done sleep 1"
+                             (screen-text (ui-render st1 ctx)))))

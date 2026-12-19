@@ -1,6 +1,6 @@
 #lang racket
 
-;;; magicsh - virtual viewports over styled logical lines
+;;; rebuild/magicsh/ui/viewport.rkt - virtual viewports over styled logical lines
 ;;;
 ;;; Responsibility:
 ;;;   * logical styled-line -> visual rows (vrow) via clip or wrap
@@ -145,9 +145,9 @@
                      (<= (+ local w) width))
             (set! cells (cons (list local ch (styled-line-face line i)) cells)))
           (set! col (+ col w)))
-        (cells->runs (reverse cells))])]))
+        (projected-cells->runs (reverse cells))])]))
 
-(define (cells->runs cells)
+(define (projected-cells->runs cells)
   (let loop ([cells cells] [start #f] [face #f] [width 0]
              [chars '()] [acc '()])
     (cond

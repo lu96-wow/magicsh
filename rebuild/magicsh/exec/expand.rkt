@@ -11,7 +11,7 @@
          racket/port
          file/glob
          "../syntax/ast.rkt"
-         "../syntax/expand.rkt"
+         "../syntax/word-expand.rkt"
          "../env/config.rkt"
          "../env/runtime.rkt"
          "../env/effective.rkt"

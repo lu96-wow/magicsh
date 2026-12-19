@@ -1,6 +1,6 @@
 #lang racket
 
-;;; magicsh - pure shell input scanner (brackets, quotes, variables, keywords)
+;;; rebuild/magicsh/editor/shell-scan.rkt - pure shell input scanner (brackets, quotes, variables, keywords)
 ;;;
 ;;; Mirrors editor/sexp-scan.rkt for shell input mode.  Produces semantic role
 ;;; layers only (no colors / ANSI):
@@ -12,7 +12,7 @@
 ;;;
 ;;; The scanner is tolerant: unterminated quotes/command substitutions are a
 ;;; display state (they still color) and never raise.  Shell completeness for
-;;; Enter remains the parser's job (repl/state.rkt incomplete-source?).
+;;; Enter remains the parser's job (syntax/parser.rkt shell-incomplete-source?).
 ;;;
 ;;; Brackets inside quotes, comments, escapes, variables, and command
 ;;; substitutions do not affect the bracket stack.  Bracket pairing is strict

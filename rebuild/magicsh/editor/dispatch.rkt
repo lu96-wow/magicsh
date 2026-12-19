@@ -1,6 +1,6 @@
 #lang racket
 
-;;; magicsh - editor event dispatch and command result normalization
+;;; rebuild/magicsh/editor/dispatch.rkt - editor event dispatch and command result normalization
 
 (require (only-in tui
                   mods-ctrl? mods-alt?

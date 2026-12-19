@@ -21,7 +21,7 @@
          "control.rkt"
          "expand.rkt"
          "pipeline.rkt"
-         "display.rkt")
+         "../syntax/display.rkt")
 
 (provide
  program->computation

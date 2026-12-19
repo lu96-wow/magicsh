@@ -17,10 +17,11 @@
          "../env/runtime.rkt"
          "../env/effective.rkt"
          "../env/racket-context.rkt"
-         "../env/process.rkt"
+         "../env/process-env.rkt"
          "../sexp/api.rkt"
          "builtins.rkt"
          "computation.rkt"
+         "transform.rkt"
          "context.rkt"
          "host.rkt"
          "io.rkt"
@@ -44,7 +45,7 @@
 (define-runtime-path command-spec-path "../env/command-spec.rkt")
 (define-runtime-path runtime-path "../env/runtime.rkt")
 (define-runtime-path racket-context-path "../env/racket-context.rkt")
-(define-runtime-path process-path "../env/process.rkt")
+(define-runtime-path process-path "../env/process-env.rkt")
 
 (define (path->module-spec p)
   `(file ,(path->string (simplify-path p))))
@@ -177,6 +178,7 @@
                [(builtin) (builtin-handler-for spec)]
                [(external) (external-handler spec)]
                [(sh-def) (sh-def-handler spec rctx)]
+               [(shell-function) (shell-function-spec->handler spec)]
                [(alias) (alias-handler spec rctx)]
                [(composition)
                 (error 'compile-command-spec

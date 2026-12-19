@@ -2,7 +2,7 @@
 
 ;;; rebuild/magicsh/exec/io.rkt
 ;;;
-;;; Capability object for command IO.  Commands and surfaces do not touch
+;;; Capability object for command IO.  Commands and UI actions do not touch
 ;;; ambient Racket ports directly; the runner/host supplies this value.
 
 (provide

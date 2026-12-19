@@ -279,3 +279,17 @@
   (check-equal? status 127)
   (check-equal? out "")
   (check-true (regexp-match? #rx"alias target is missing" err)))
+
+(test-case "explicit shell exit is recorded as a shell/exit effect"
+  (define rt0 (initial-runtime-env #:cwd "/tmp" #:env (hash)))
+  (define rctx (make-racket-context))
+  (define-values (_cfg _rt status effects _out err)
+    (capture-run default-config-env rt0 rctx "exit 7"))
+  (check-equal? status 7)
+  (check-equal? err "")
+  (check-equal? (effects-shell-exit-code effects) 7)
+  ;; Ordinary command status 1 must not be mistaken for shell exit.
+  (define-values (_cfg2 _rt2 status2 effects2 _out2 _err2)
+    (capture-run default-config-env rt0 rctx "false"))
+  (check-equal? status2 1)
+  (check-false (effects-shell-exit-code effects2)))

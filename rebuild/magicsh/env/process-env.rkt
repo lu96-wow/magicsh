@@ -1,10 +1,10 @@
 #lang racket
 
-;;; rebuild/magicsh/env/process.rkt
+;;; rebuild/magicsh/env/process-env.rkt
 ;;;
-;;; Boundary helpers for inspecting/building process environment values.
-;;; These are only used by the host/startup adapter; config-env and
-;;; runtime-env remain plain data.
+;;; Boundary helpers for inspecting/building process environment values at
+;;; session startup and in the Linux spawn backend.  config-env and
+;;; runtime-env remain plain data and never read Racket process globals.
 
 (provide
  clean-path-string

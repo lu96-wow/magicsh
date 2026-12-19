@@ -1,6 +1,6 @@
 #lang racket
 
-;;; magicsh - semantic input theme: roles -> faces (pure)
+;;; rebuild/magicsh/ui/syntax-theme.rkt - semantic input theme: roles -> faces (pure)
 ;;;
 ;;; Design follows edit-tui/config/theme.rkt + plugins/color-common.rkt:
 ;;; scanners produce semantic role layers, this module maps each layer to a
@@ -118,10 +118,12 @@
 ;; Layered face for one character: bracket (bg/glyph/match) then word then
 ;; syntax.  Any layer may be #f.
 (define (compose-input-face bracket-role word-role syntax-role)
+  ;; Go through input-role->face so a display-profile theme override applies
+  ;; to every layer (bracket background, word color, syntax foreground).
   (compose-face
-   (compose-face (bracket-role->face bracket-role)
-                 (word-role->face word-role))
-   (syntax-role->face syntax-role)))
+   (compose-face (input-role->face bracket-role)
+                 (input-role->face word-role))
+   (input-role->face syntax-role)))
 
 ;; ── cursor helpers ────────────────────────────────────────────────────
 

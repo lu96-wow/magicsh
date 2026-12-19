@@ -1,6 +1,6 @@
 #lang racket
 
-;;; magicsh - input-time workspace geometry
+;;; rebuild/magicsh/ui/workspace.rkt - input-time workspace geometry
 ;;;
 ;;; Coordinate frames (all 0-based):
 ;;;   * terminal visible screen: (rows, cols), physical main screen only
@@ -62,7 +62,6 @@
 
 (define (workspace-terminal-size ws)
   (values (workspace-terminal-rows ws) (workspace-terminal-cols ws)))
-
 
 (define (workspace-available-size ws)
   (define r (workspace-input-window-rect ws))

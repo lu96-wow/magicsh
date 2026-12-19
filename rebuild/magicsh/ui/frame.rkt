@@ -1,6 +1,6 @@
 #lang racket
 
-;;; magicsh - line-based frame refresh (screen -> row patches -> semantic ops)
+;;; rebuild/magicsh/ui/frame.rkt - line-based frame refresh (screen -> row patches -> semantic ops)
 ;;;
 ;;; Responsibility:
 ;;;   * compare old/new input-time screen frames row by row

@@ -1,6 +1,6 @@
 #lang racket
 
-;;; magicsh - shared bracket depth / pair role vocabulary (pure)
+;;; rebuild/magicsh/editor/syntax/bracket-roles.rkt - shared bracket depth / pair role vocabulary (pure)
 ;;;
 ;;; Roles are semantic symbols, not colors:
 ;;;   bracket-depth-N           content background at nesting depth N

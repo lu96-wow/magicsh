@@ -507,7 +507,7 @@ io/host          ports、终端、信号、进程 spawn、线程等副作用
 
 - 宿主 runtime 解释 `write-ops-effect` / `flush-effect` /
   `query-cursor-effect` 等；surface 不直接写终端。
-- 当前 `buoy + repl/state + prompt + theme + keymap` = 默认 surface/profile。
+- 当前 `buoy + repl/repl-state + prompt + theme + keymap` = 默认 surface/profile。
 - 现有 `magicsh/ui/{styled,geometry,viewport,panel,frame}.rkt`、
   `render/sink.rkt`、`editor/keymap.rkt` 都复用，不重写渲染器。
 

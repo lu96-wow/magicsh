@@ -1,68 +1,40 @@
 #lang racket
 
-;;; Tests for D3 interactive display tools: colon commands, env/diff panel,
-;;; help panel, mode/theme hot switch, snapshot import/export effects.
+;;; Tests for interactive display tools: colon commands, env/diff panel,
+;;; help panel, mode/theme switch, snapshot IO, and profile command overrides.
 
 (require rackunit
          racket/file
          racket/list
-         racket/port
          racket/string
+         (prefix-in tui: tui)
          "../magicsh/env/config.rkt"
          "../magicsh/env/default.rkt"
          "../magicsh/env/runtime.rkt"
          "../magicsh/env/racket-context.rkt"
          "../magicsh/env/snapshot.rkt"
-         "../magicsh/editor/state.rkt"
          "../magicsh/ui/styled.rkt"
-         "../magicsh/ui/geometry.rkt"
          "../magicsh/ui/display-profile.rkt"
          "../magicsh/ui/theme.rkt"
-         "../magicsh/ui/display-command.rkt"
-         "../magicsh/ui/display-event.rkt"
-         "../magicsh/ui/display-effect.rkt"
-         "../magicsh/ui/surface.rkt"
-         "../magicsh/ui/repl-surface.rkt"
-         "../magicsh/ui/buoy/state.rkt"
-         "../magicsh/repl/state.rkt"
-         "../magicsh/ui/buoy-surface.rkt"
-         "../magicsh/ui/display-host.rkt"
-         "../magicsh/exec/io.rkt"
-         "../magicsh/exec/host.rkt"
+         "../magicsh/ui/colon-command.rkt"
+         "../magicsh/ui/state.rkt"
+         "../magicsh/ui/context.rkt"
+         "../magicsh/ui/controller.rkt"
+         "../magicsh/ui/default-view.rkt"
+         "../magicsh/ui/input-view.rkt"
          "../magicsh/session.rkt"
-         "../magicsh/app/effects.rkt")
+         "../magicsh/editor/command.rkt"
+         "../magicsh/editor/keymap.rkt"
+         "../magicsh/app/snapshot-ops.rkt"
+         "ui-helpers.rkt")
 
-(define (plain-row screen r)
-  (define runs (sort (screen-row screen r) < #:key run-column))
-  (define chars '())
-  (define col 0)
-  (for ([run (in-list runs)])
-    (define gap (max 0 (- (run-column run) col)))
-    (for ([_ (in-range gap)]) (set! chars (cons #\space chars)))
-    (for ([ch (in-string (run-text run))]) (set! chars (cons ch chars)))
-    (set! col (+ (run-column run) (run-length run))))
-  (list->string (reverse chars)))
+(define no-mods (tui:mods #f #f #f))
+(define ctrl-mods (tui:mods #t #f #f))
 
-(define (screen-text screen)
-  (string-join (for/list ([r (in-range (screen-height screen))])
-                 (plain-row screen r))
-               "\n"))
-
-(define (make-test-ctx #:profile [profile default-display-profile]
-                       #:config [cfg default-config-env])
-  (make-surface-ctx cfg
-                    (initial-runtime-env #:cwd "/work" #:env (hash "PATH" "/bin"))
-                    (make-racket-context)
-                    profile))
-
-(define (run-update surf st ev ctx)
-  ((surface-update surf) st ev ctx))
-
-(define (run-render surf st rows cols ctx)
-  ((surface-render surf) st (surface-size rows cols) ctx))
-
-(define (buoy-input st)
-  (editor-text (buoy-editor (repl-state-buoy (buoy-surface-state-repl st)))))
+(define (type-text st ctx text)
+  (for/fold ([s st]) ([ch (in-string text)])
+    (define-values (s* _c _e) (ui-handle-key s ctx ch no-mods))
+    s*))
 
 (test-case "colon command parser and docs"
   (check-true (colon-command? ":env"))
@@ -74,209 +46,136 @@
   (define-values (n2 a2) (parse-colon-command ":snapshot-save"))
   (check-equal? n2 "snapshot-save")
   (check-equal? a2 '())
-  (check-true (pair? display-command-docs)))
+  (check-true (pair? colon-command-docs)))
 
-(test-case "D0 surface colon commands: env/help/mode/close"
+(test-case "colon :env/:help/:close/:mode work through submit"
   (define cfg1
     (config-env-bind-shell-command
      (config-env-define-sh default-config-env '(greet who)
                            '(sh-cmd "echo" who))
      "greet-who" 'greet))
-  (define ctx (make-test-ctx #:config cfg1))
-  (define surf default-repl-surface)
-  (define st0 (initial-repl-state #:input ":env" #:cursor 4))
-  (define-values (st1 fx1)
-    (run-update surf st0 (key-press/spec "enter") ctx))
-  (check-equal? (repl-surface-state-input st1) "")
-  (check-true (config-diff? (repl-surface-state-config-diff st1)))
-  (define scr1 (run-render surf st1 16 70 ctx))
-  (check-true (regexp-match? #rx"config-env diff" (screen-text scr1)))
-  (check-true (regexp-match? #rx"added-defs.*greet" (screen-text scr1)))
-  ;; :help
-  (define-values (st2 fx-st2)
-    (run-update surf (initial-repl-state #:input ":help" #:cursor 5)
-                (key-press/spec "enter") ctx))
-  (check-true (repl-surface-state-show-help? st2))
-  (define scr2 (run-render surf st2 20 70 ctx))
-  (check-true (regexp-match? #rx":snapshot-save" (screen-text scr2)))
-  ;; :close
-  (define-values (st3 fx-st3)
-    (run-update surf st2 (key-press/spec "enter") ctx))
-  ;; input is empty now; submit blank does not close; use :close explicitly
-  (define-values (st3b fx-st3b)
-    (run-update surf (initial-repl-state #:input ":close" #:cursor 6)
-                (key-press/spec "enter") ctx))
-  (check-false (repl-surface-state-show-help? st3b))
-  ;; :mode sexp
-  (define-values (st4 fx-st4)
-    (run-update surf (initial-repl-state #:input ":mode sexp" #:cursor 10)
-                (key-press/spec "enter") ctx))
-  (check-equal? (repl-surface-state-mode st4) 'sexp)
-  (check-true (repl-surface-state-locked? st4))
-  (check-equal? (plain-row (run-render surf st4 8 60 ctx) 0)
-                "magicsh(sexp)> "))
+  (define-values (st0 ctx _log)
+    (make-test-ui default-display-profile #:cfg cfg1 #:rows 16 #:cols 70))
+  (define-values (st1 _ctx1 _e1) (ui-submit (type-text st0 ctx ":env") ctx))
+  (check-equal? (input-view-text (ui-state-input st1)) "")
+  (check-true (config-diff? (ui-state-config-diff st1)))
+  (define text1 (screen-text (ui-render st1 ctx)))
+  (check-true (regexp-match? #rx"config-env diff" text1))
+  (check-true (regexp-match? #rx"added-defs.*greet" text1))
 
-(test-case "D0 surface theme/snapshot colon effects"
-  (define ctx (make-test-ctx))
-  (define surf default-repl-surface)
-  (define-values (_st1 fx1)
-    (run-update surf (initial-repl-state #:input ":theme mono" #:cursor 11)
-                (key-press/spec "enter") ctx))
-  (define theme-fx (for/first ([fx (in-list fx1)]
-                               #:when (set-display-profile-effect? fx))
-                   fx))
-  (check-true (set-display-profile-effect? theme-fx))
-  (define p* (set-display-profile-effect-profile theme-fx))
-  (check-true (face? (hash-ref (display-profile-theme p*) 'accent)))
-  (define-values (_st2 fx2)
-    (run-update surf (initial-repl-state #:input ":snapshot-save /tmp/x.snap"
-                                         #:cursor 26)
-                (key-press/spec "enter") ctx))
-  (check-true (ormap save-config-snapshot-effect? fx2))
-  (check-equal? (save-config-snapshot-effect-path
-                 (for/first ([fx (in-list fx2)]
-                             #:when (save-config-snapshot-effect? fx))
-                   fx))
-                "/tmp/x.snap")
-  (define-values (_st3 fx3)
-    (run-update surf (initial-repl-state #:input ":snapshot-load /tmp/x.snap"
-                                         #:cursor 26)
-                (key-press/spec "enter") ctx))
-  (check-true (ormap load-config-snapshot-effect? fx3))
-  ;; unknown command -> notice effect
-  (define-values (st4 fx4)
-    (run-update surf (initial-repl-state #:input ":bogus" #:cursor 6)
-                (key-press/spec "enter") ctx))
-  (check-equal? (repl-surface-state-input st4) "")
-  (check-true (ormap notice-effect? fx4)))
+  (define-values (st2 _c2 _e2) (ui-submit (type-text st0 ctx ":help") ctx))
+  (check-true (ui-state-show-help? st2))
+  (check-true (regexp-match? #rx":snapshot-save"
+                             (screen-text (ui-render st2 ctx))))
 
-(test-case "rich buoy surface colon commands: env/help/mode"
+  (define-values (st3 _c3 _e3) (ui-submit st2 ctx))
+  (check-true (ui-state-show-help? st3))
+  (define-values (st3b _c3b _e3b)
+    (ui-submit (type-text st0 ctx ":close") ctx))
+  (check-false (ui-state-show-help? st3b))
+
+  (define-values (st4 _c4 _e4)
+    (ui-submit (type-text st0 ctx ":mode sexp") ctx))
+  (check-equal? (input-view-mode (ui-state-input st4)) 'sexp)
+  (check-true (input-view-locked? (ui-state-input st4)))
+  (check-equal? (screen-row-text (ui-render st4 ctx) 0) "magicsh(sexp)> "))
+
+(test-case "colon :theme and :clear update state"
+  (define-values (st0 ctx _log)
+    (make-test-ui default-display-profile #:rows 8 #:cols 60))
+  (define-values (st1 _ctx1 _e1)
+    (ui-submit (type-text st0 ctx ":theme mono") ctx))
+  (check-equal? (face-attrs (hash-ref (ui-state-theme st1) 'accent))
+                '(bold underline))
+  (define st2 (ui-notice st0 '("notice")))
+  (check-equal? (ui-state-notices st2) '("notice"))
+  (define-values (st3 _c3 _e3) (ui-submit (type-text st2 ctx ":clear") ctx))
+  (check-equal? (ui-state-notices st3) '()))
+
+(test-case "snapshot colon commands call capabilities and update session"
   (define cfg1
-    (config-env-define-sh default-config-env '(greet who)
-                          '(sh-cmd "echo" who)))
-  (define ctx (make-test-ctx #:config cfg1))
-  (define surf (make-buoy-surface #:profile default-display-profile))
-  (define st0 (make-buoy-surface-state #:profile default-display-profile
-                                       #:rows 14 #:cols 70))
-  (define-values (st1 fx-st1)
-    (run-update surf st0 (text-input ":env") ctx))
-  (define-values (st2 fx2)
-    (run-update surf st1 (key-press/spec "enter") ctx))
-  (check-equal? (buoy-input st2) "")
-  (check-true (config-diff? (buoy-surface-state-config-diff st2)))
-  (check-true (ormap write-ops-effect? fx2))
-  (define scr2 (run-render surf st2 16 70 ctx))
-  (check-true (regexp-match? #rx"config-env diff" (screen-text scr2)))
-  (check-true (regexp-match? #rx"added-defs.*greet" (screen-text scr2)))
+    (config-env-set-exported-var default-config-env "FOO" "bar"))
+  (define-values (st0 ctx log)
+    (make-test-ui default-display-profile #:rows 10 #:cols 60))
+  (define-values (st1 ctx1 _e1)
+    (ui-submit (type-text st0 ctx ":snapshot-save /tmp/x.snap") ctx))
+  (check-not-false (member (list 'save-snapshot "/tmp/x.snap")
+                           (log-items log)))
+  (check-true (ormap (λ (l) (regexp-match? #rx"saved /tmp/x.snap" l))
+                     (ui-state-notices st1)))
+  (check-equal? (ui-context-session ctx1) (ui-context-session ctx))
 
-  ;; :help
-  (define-values (h1 fx-h1)
-    (run-update surf st0 (text-input ":help") ctx))
-  (define-values (h2 fxh)
-    (run-update surf h1 (key-press/spec "enter") ctx))
-  (check-true (buoy-surface-state-show-help? h2))
-  (define scrh (run-render surf h2 18 70 ctx))
-  (check-true (regexp-match? #rx"magicsh display surface" (screen-text scrh)))
-  (check-true (regexp-match? #rx":snapshot-save" (screen-text scrh)))
+  ;; load capability may replace session config-env
+  (define-values (st2 ctx2 _log2)
+    (make-test-ui
+     default-display-profile
+     #:load-snapshot (λ (sess path)
+                       (define cfg* (config-env-set-exported-var
+                                     (session-config-env sess) "LOADED" "yes"))
+                       (values (struct-copy session sess [config-env cfg*])
+                               (format "loaded ~a" path)))))
+  (define-values (st3 ctx3 _e3)
+    (ui-handle-colon st2 ctx2 ":snapshot-load /tmp/y.snap"))
+  (check-equal? (config-env-var (session-config-env (ui-context-session ctx3))
+                               "LOADED")
+                "yes")
+  (check-true (ormap (λ (l) (regexp-match? #rx"loaded /tmp/y.snap" l))
+                     (ui-state-notices st3))))
 
-  ;; :mode sexp
-  (define-values (m1 fx-m1)
-    (run-update surf st0 (text-input ":mode sexp") ctx))
-  (define-values (m2 fx-m2)
-    (run-update surf m1 (key-press/spec "enter") ctx))
-  (check-equal? (buoy-input-mode (repl-state-buoy (buoy-surface-state-repl m2)))
-                'sexp)
-  (check-equal? (plain-row (run-render surf m2 12 70 ctx) 0)
-                "magicsh(sexp)> "))
+(test-case "profile command overrides for colon and key"
+  (define calls (box '()))
+  (define (record! x) (set-box! calls (cons x (unbox calls))))
+  (define profile
+    (display-profile-overlay
+     default-display-profile
+     (display-profile
+      (hash) (hash)
+      (hash 'shell (compile-keymap
+                    (list (binding "C-k"
+                                   (make-command 'my-key (λ args (void)))))))
+      (hash) '()
+      (hash "my-colon" (λ (st ctx args)
+                         (record! (list 'colon args))
+                         (values (ui-notice st '("custom-colon")) ctx #f))
+            'my-key (λ (st ctx arg)
+                      (record! (list 'key arg))
+                      (values (ui-notice st '("custom-key")) ctx #f)))
+      (hash))))
+  (define-values (st0 ctx _log)
+    (make-test-ui profile #:rows 8 #:cols 60))
+  (define-values (st1 _c1 _e1)
+    (ui-handle-key st0 ctx #\k ctrl-mods))
+  (check-true (ormap (λ (l) (regexp-match? #rx"custom-key" l))
+                     (ui-state-notices st1)))
+  (define-values (st2 _c2 _e2)
+    (ui-submit (type-text st0 ctx ":my-colon a b") ctx))
+  (check-true (ormap (λ (l) (regexp-match? #rx"custom-colon" l))
+                     (ui-state-notices st2)))
+  (check-equal? (reverse (unbox calls))
+                (list (list 'key (cons #\k ctrl-mods))
+                      (list 'colon '("a" "b")))))
 
-(test-case "rich buoy surface colon theme/snapshot effects"
-  (define ctx (make-test-ctx))
-  (define surf (make-buoy-surface #:profile default-display-profile))
-  (define st0 (make-buoy-surface-state #:profile default-display-profile
-                                       #:rows 14 #:cols 70))
-  (define-values (t1 fx-t1)
-    (run-update surf st0 (text-input ":theme bright") ctx))
-  (define-values (t2 fxt)
-    (run-update surf t1 (key-press/spec "enter") ctx))
-  (define theme-fx
-    (for/first ([fx (in-list fxt)] #:when (set-display-profile-effect? fx)) fx))
-  (check-true (set-display-profile-effect? theme-fx))
-  (check-equal? (face-fg
-                 (hash-ref (display-profile-theme
-                            (set-display-profile-effect-profile theme-fx))
-                           'accent))
-                (rgb 120 200 255))
-  (define-values (s1 fx-s1)
-    (run-update surf st0 (text-input ":snapshot-load /tmp/foo.snap") ctx))
-  (define-values (_s2 fxs)
-    (run-update surf s1 (key-press/spec "enter") ctx))
-  (check-true (ormap load-config-snapshot-effect? fxs)))
-
-(test-case "host effect interpreter save/load snapshot and theme hot-switch"
-  (define tmp (path->string (make-temporary-file "magicsh-d3-~a" 'directory)))
-  (define snap-path (build-path tmp "cfg.snap"))
+(test-case "session snapshot file IO saves/loads config-env only"
+  (define tmp (path->string (make-temporary-file "magicsh-ui-snap-~a" 'directory)))
   (dynamic-wind
     void
     (λ ()
+      (define snap-path (build-path tmp "cfg.snap"))
       (define cfg1
         (config-env-bind-shell-command
          (config-env-define-sh default-config-env '(greet who)
                                '(sh-cmd "echo" who))
          "greet-who" 'greet))
-      (define out (open-output-string))
-      (define err (open-output-string))
-      (define io (io-ports (open-input-string "") out err))
-      (define sess0
-        (make-session
-         #:config-env cfg1
-         #:runtime-env (initial-runtime-env #:cwd tmp
-                                            #:env (hash "PATH" "/bin"))
-         #:racket-context (make-racket-context)
-         #:display-profile default-display-profile
-         #:host (make-host (λ (_argv _env _cwd _io) 127))
-         #:io io))
-      (define surface default-repl-surface)
-      (define state0 (initial-repl-state #:rows 10 #:cols 50))
-      (define ops-port (open-output-string))
-      (define dhost (default-display-host ops-port))
-      (define runtime
-        (make-ui-runtime
-         #:run-command (λ (sess _source _mode) (values sess 0))
-         #:run-sexp (λ (sess _source) (values sess 0 '()))
-         #:write-ops (λ (ops) ((display-host-write-ops! dhost) ops))
-         #:flush (λ () ((display-host-flush! dhost)))
-         #:query-cursor (λ () (values #t 0 0))))
-      ;; save config snapshot
-      (define-values (st1 sess1 exit1 _w1)
-        (interpret-ui-effects runtime surface state0 sess0
-                              (list (save-config-snapshot-effect snap-path))))
-      (check-false exit1)
+      (define sess0 (make-test-session #:cfg cfg1 #:cwd tmp))
+      (define-values (sess1 msg1) (save-session-snapshot! sess0 snap-path))
       (check-true (file-exists? snap-path))
-      (define loaded-cfg (config-env-from-snapshot
-                          (sexpr->config-snapshot
-                           (call-with-input-file snap-path read))))
-      (check-true (config-env-has-def? loaded-cfg 'greet))
-      (check-true (config-env-has-binding? loaded-cfg "greet-who"))
-      ;; load snapshot into session with default config
-      (define sess-default
-        (struct-copy session sess0 [config-env default-config-env]))
-      (define-values (st2 sess2 exit2 _w2)
-        (interpret-ui-effects runtime surface state0 sess-default
-                              (list (load-config-snapshot-effect snap-path))))
-      (check-false exit2)
+      (check-true (regexp-match? #rx"saved config snapshot" msg1))
+      (check-equal? (runtime-env-cwd (session-runtime-env sess1)) tmp)
+      (define sess-default (make-test-session #:cwd tmp))
+      (define-values (sess2 msg2)
+        (load-session-snapshot! sess-default snap-path))
+      (check-true (regexp-match? #rx"loaded config snapshot" msg2))
       (check-true (config-env-has-def? (session-config-env sess2) 'greet))
       (check-true (config-env-has-binding? (session-config-env sess2) "greet-who"))
-      ;; load leaves runtime cwd untouched
-      (check-equal? (runtime-env-cwd (session-runtime-env sess2)) tmp)
-      ;; theme hot-switch effect updates session profile
-      (define profile-mono
-        (struct-copy display-profile default-display-profile
-                     [theme (theme-preset 'mono)]))
-      (define-values (st3 sess3 _exit3 _w3)
-        (interpret-ui-effects runtime surface st2 sess2
-                              (list (set-display-profile-effect profile-mono))))
-      (check-equal? (face-attrs (hash-ref (display-profile-theme
-                                          (session-display-profile sess3))
-                                         'accent))
-                    '(bold underline)))
+      (check-equal? (runtime-env-cwd (session-runtime-env sess2)) tmp))
     (λ () (delete-directory/files tmp))))

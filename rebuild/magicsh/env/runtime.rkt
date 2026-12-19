@@ -11,7 +11,7 @@
 ;;;   * previous-cwd : OLDPWD register for `cd -`
 ;;;   * extra        : host/job runtime registers supplied by the session host
 
-(require "process.rkt")
+(require "process-env.rkt")
 
 (provide
  (struct-out runtime-env)

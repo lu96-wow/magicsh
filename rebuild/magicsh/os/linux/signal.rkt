@@ -1,6 +1,6 @@
 #lang racket
 
-;;; magicsh - Linux signal policy and signalfd monitor
+;;; rebuild/magicsh/os/linux/signal.rkt - Linux signal policy and signalfd monitor
 ;;;
 ;;; Responsibility:
 ;;;   * own shell-relevant signal numbers and dispositions
@@ -11,7 +11,7 @@
 ;;;   * drain signalfd records into plain signal-event values
 ;;;
 ;;; This module deliberately does not use Racket signal handlers or raise
-;;; exn:break?.  Shell-level interpretation is in shell/signals.rkt.
+;;; exn:break?.  Shell-level interpretation is in exec/signals.rkt.
 
 (require ffi/unsafe
          ffi/unsafe/port

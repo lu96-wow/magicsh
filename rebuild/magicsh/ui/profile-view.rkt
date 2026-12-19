@@ -1,0 +1,114 @@
+#lang racket
+
+;;; rebuild/magicsh/ui/profile-view.rkt
+;;;
+;;; Presentation helpers that resolve display-profile data into values the
+;;; default UI can use:
+;;;   * profile keymap = default editor keymap overlaid with profile layers
+;;;   * active theme face lookup with default-theme fallback
+;;;   * prompt line resolution (profile prompt spec + active theme faces)
+
+(require racket/list
+         (prefix-in tui: tui)
+         (only-in tui/base-char/screen/width char-width)
+         "display-profile.rkt"
+         "theme.rkt"
+         "prompt.rkt"
+         "styled.rkt"
+         "../editor/keymap.rkt"
+         "../editor/command.rkt"
+         "../editor/commands.rkt"
+         "../env/runtime.rkt")
+
+(provide
+ profile->keymap
+ theme-role-face
+ theme-face-override
+ profile-prompt-line
+ prompt-display-width)
+
+(define default-ui-global-keymap
+  (compile-keymap
+   (list (binding "escape" command-cancel)
+         (binding "C-l" (make-command 'clear-notices (λ args (void)))))))
+
+(define default-ui-layered-keymap
+  (layered-keymap-set-layer default-layered-keymap 'global
+                            default-ui-global-keymap))
+
+(define (profile->keymap profile)
+  (for/fold ([lkm default-ui-layered-keymap])
+            ([(layer km) (in-hash (display-profile-keymap profile))])
+    (cond
+      [(keymap? km)
+       (define existing (layered-keymap-layer lkm layer))
+       (layered-keymap-set-layer lkm layer (keymap+ existing km))]
+      [else lkm])))
+
+(define (theme-role-face theme role)
+  (define raw (and (hash? theme) (hash-ref theme role #f)))
+  (cond
+    [(face? raw) raw]
+    [(and (symbol? raw) (not (eq? raw 'default))) (theme-token->face raw)]
+    [else (hash-ref default-theme role (hash-ref default-theme 'default))]))
+
+(define (theme-face-override theme)
+  (λ (role) (theme-role-face theme role)))
+
+(define (prompt-display-width line)
+  (for/sum ([ch (in-string (styled-line-text line))])
+    (char-width ch)))
+
+(define (prompt-face theme role fallback)
+  (hash-ref (hash
+             'brand (theme-role-face theme 'accent)
+             'cwd (theme-role-face theme 'muted)
+             'shell (theme-role-face theme 'prompt)
+             'sexp (theme-role-face theme 'accent))
+            role fallback))
+
+(define (prompt-line-for-token token mode theme cwd)
+  (define cwd-str
+    (cond
+      [(string? cwd) cwd]
+      [(path? cwd) (path->string cwd)]
+      [else (format "~a" cwd)]))
+  (define brand-face (prompt-face theme 'brand #f))
+  (define cwd-face (prompt-face theme 'cwd #f))
+  (define shell-face (prompt-face theme 'shell #f))
+  (define sexp-face (prompt-face theme 'sexp #f))
+  (define (piece text face) (cons text face))
+  (define (pieces->line ps)
+    (for/fold ([line (styled-line-empty)]) ([p (in-list ps)])
+      (styled-line-append line
+                          (styled-line-from-string (car p) (cdr p)))))
+  (cond
+    [(symbol? token)
+     (case token
+       [(default-shell-prompt)
+        (pieces->line
+         (list (piece "magicsh" brand-face)
+               (piece (string-append ":" cwd-str) cwd-face)
+               (piece " $ " shell-face)))]
+       [(default-sexp-prompt)
+        (pieces->line
+         (list (piece "magicsh" brand-face)
+               (piece "(sexp)" sexp-face)
+               (piece "> " shell-face)))]
+       [else
+        (styled-line-from-string
+         (if (eq? mode 'sexp) "magicsh(sexp)> " "$ ")
+         shell-face)])]
+    [else
+     (define line (prompt-spec->styled-line token))
+     (if (styled-line-faces line)
+         line
+         (styled-line-fill (styled-line-from-string (styled-line-text line) #f)
+                           0 (styled-line-length line)
+                           (if (eq? mode 'sexp) sexp-face shell-face)))]))
+
+(define (profile-prompt-line profile mode theme [cwd (current-directory)])
+  (define token
+    (or (display-profile-prompt-ref profile mode #f)
+        (if (eq? mode 'sexp) 'default-sexp-prompt 'default-shell-prompt)))
+  (prompt-line-for-token token mode theme cwd))

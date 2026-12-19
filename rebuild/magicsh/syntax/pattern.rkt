@@ -1,6 +1,6 @@
 #lang racket
 
-;;; magicsh - shell glob patterns (case patterns, ${var#pat}, etc.)
+;;; rebuild/magicsh/syntax/pattern.rkt - shell glob patterns (case patterns, ${var#pat}, etc.)
 
 (provide shell-pattern->regexp glob-match?)
 

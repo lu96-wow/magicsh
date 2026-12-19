@@ -1,6 +1,6 @@
 #lang racket
 
-;;; magicsh - editor transition and editor-command records
+;;; rebuild/magicsh/editor/command.rkt - editor transition and editor-command records
 
 (provide
  (struct-out transition)
@@ -15,6 +15,8 @@
 (struct command (name handler) #:transparent)
 
 (define (make-command name handler)
+  (unless (symbol? name)
+    (error 'make-command "command name must be a symbol, got: ~s" name))
   (unless (procedure? handler)
     (error 'make-command "command handler must be a procedure"))
   (command name handler))

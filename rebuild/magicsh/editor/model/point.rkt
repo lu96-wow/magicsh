@@ -1,6 +1,6 @@
 #lang racket
 
-;;; magicsh - document point coordinates
+;;; rebuild/magicsh/editor/model/point.rkt - document point coordinates
 ;;;
 ;;; Responsibility: immutable (line, column) points, ordering, and clamping.
 

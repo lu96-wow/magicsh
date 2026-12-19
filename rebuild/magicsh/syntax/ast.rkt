@@ -1,6 +1,6 @@
 #lang racket
 
-;;; magicsh - shell surface syntax AST and parse errors
+;;; rebuild/magicsh/syntax/ast.rkt - shell surface syntax AST and parse errors
 ;;;
 ;;; This is parsed shell syntax only.  It is consumed by exec/transform.rkt,
 ;;; which lowers control flow/functions into first-class computations; these
@@ -19,7 +19,7 @@
  (struct-out pipeline) (struct-out command-line)
  (struct-out token)
  shell-incomplete? shell-incomplete-message
- incomplete! parse-error)
+ raise-incomplete! parse-error)
 
 (struct word-token (pieces) #:transparent)
 (struct lit (text quoted?) #:transparent)
@@ -59,7 +59,7 @@
 
 (struct token (kind value) #:transparent)
 
-(define (incomplete! msg)
+(define (raise-incomplete! msg)
   (raise (shell-incomplete msg (current-continuation-marks))))
 
 (define (parse-error msg)

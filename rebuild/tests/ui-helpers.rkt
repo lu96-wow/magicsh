@@ -1,0 +1,123 @@
+#lang racket
+
+;;; Shared headless helpers for UI tests: fake sessions, capabilities, context.
+
+(require racket/list
+         "../magicsh/env/config.rkt"
+         "../magicsh/env/default.rkt"
+         "../magicsh/env/runtime.rkt"
+         "../magicsh/env/racket-context.rkt"
+         "../magicsh/exec/host.rkt"
+         "../magicsh/exec/io.rkt"
+         "../magicsh/session.rkt"
+         "../magicsh/ui/display-profile.rkt"
+         "../magicsh/ui/context.rkt"
+         "../magicsh/ui/controller.rkt"
+         "../magicsh/ui/state.rkt"
+         "../magicsh/ui/input-view.rkt"
+         "../magicsh/ui/geometry.rkt"
+         "../magicsh/ui/styled.rkt")
+
+(provide
+ make-memory-io
+ make-test-session
+ make-test-ui
+ log-items
+ screen-text
+ screen-row-text)
+
+(define (make-memory-io)
+  (define out (open-output-string))
+  (define err (open-output-string))
+  (values (io-ports (open-input-string "") out err) out err))
+
+(define (make-test-session
+         #:cfg [cfg default-config-env]
+         #:profile [profile default-display-profile]
+         #:cwd [cwd "/work"]
+         #:env [env (hash "PATH" "/bin" "HOME" "/work")])
+  (define-values (io _out _err) (make-memory-io))
+  (make-session
+   #:config-env cfg
+   #:runtime-env (initial-runtime-env #:cwd cwd #:env env)
+   #:racket-context (make-racket-context)
+   #:display-profile profile
+   #:host (make-host (λ (_argv _env _cwd _io) 0))
+   #:io io))
+
+;; Returns (values state context log-box).  log is a list in reverse
+;; chronological order via log-items.
+(define (make-test-ui profile
+                      #:cfg [cfg default-config-env]
+                      #:cwd [cwd "/work"]
+                      #:rows [rows 12]
+                      #:cols [cols 60]
+                      #:anchor-row [anchor-row 0]
+                      #:anchor-col [anchor-col 0]
+                      #:cursor-results [cursor-results (list (list #t 0 0))]
+                      #:run-source [run-source #f]
+                      #:run-sexp [run-sexp #f]
+                      #:save-snapshot [save-snapshot #f]
+                      #:load-snapshot [load-snapshot #f])
+  (define log (box '()))
+  (define (record! x) (set-box! log (cons x (unbox log))))
+  (define cursor-queue (box cursor-results))
+  (define (next-cursor!)
+    (define q (unbox cursor-queue))
+    (if (pair? q)
+        (begin (set-box! cursor-queue (cdr q))
+               (apply values (car q)))
+        (values #t 0 0)))
+  (define caps
+    (make-ui-capabilities
+     #:run-source
+     (or run-source
+         (λ (sess source)
+           (record! (list 'run-source source))
+           (values sess 0 #f)))
+     #:run-sexp
+     (or run-sexp
+         (λ (sess source)
+           (record! (list 'run-sexp source))
+           (values sess 0 '(42) #f)))
+     #:print-values! (λ (vs) (record! (list 'print-values vs)))
+     #:query-cursor next-cursor!
+     #:commit-line! (λ () (record! 'commit-line))
+     #:scroll-up! (λ (n) (record! (list 'scroll-up n)))
+     #:save-snapshot!
+     (or save-snapshot
+         (λ (sess path)
+           (record! (list 'save-snapshot path))
+           (values sess (format "saved ~a" path))))
+     #:load-snapshot!
+     (or load-snapshot
+         (λ (sess path)
+           (record! (list 'load-snapshot path))
+           (values sess (format "loaded ~a" path))))))
+  (define sess (make-test-session #:cfg cfg #:profile profile #:cwd cwd))
+  (define ctx (make-ui-context sess profile caps))
+  (define st (make-default-ui-state
+              profile
+              #:rows rows #:cols cols
+              #:cwd cwd
+              #:anchor-row anchor-row #:anchor-col anchor-col))
+  (values st ctx log))
+
+(define (log-items log)
+  (reverse (unbox log)))
+
+(define (screen-row-text screen r)
+  (define runs (sort (screen-row screen r) < #:key run-column))
+  (define chars '())
+  (define col 0)
+  (for ([run (in-list runs)])
+    (define gap (max 0 (- (run-column run) col)))
+    (for ([_ (in-range gap)]) (set! chars (cons #\space chars)))
+    (for ([ch (in-string (run-text run))]) (set! chars (cons ch chars)))
+    (set! col (+ (run-column run) (run-length run))))
+  (list->string (reverse chars)))
+
+(define (screen-text screen)
+  (string-join (for/list ([r (in-range (screen-height screen))])
+                 (screen-row-text screen r))
+               "\n"))

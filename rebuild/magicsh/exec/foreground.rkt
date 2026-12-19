@@ -1,6 +1,6 @@
 #lang racket
 
-;;; magicsh - shell foreground process-group waiting policy
+;;; rebuild/magicsh/exec/foreground.rkt - shell foreground process-group waiting policy
 ;;;
 ;;; Responsibility:
 ;;;   * give the controlling tty to the foreground job's process group

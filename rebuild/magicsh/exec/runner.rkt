@@ -77,23 +77,10 @@
         (define ctx1
           (sh-ctx-add-effect ctx 'command/invoke
                              (list name (command-spec-kind spec))))
-        ;; command handlers receive arguments excluding the command name
-        (cond
-          [(eq? (command-spec-kind spec) 'shell-function)
-           (define handler
-             (shell-function-handler spec rctx))
-           (handler (cdr argv) ctx1)]
-          [else
-           (define handler (compile-command-spec spec rctx))
-           (handler (cdr argv) ctx1)])])]))
-
-(define (shell-function-handler spec rctx)
-  (define cache-key
-    (list 'shell-function-handler spec (racket-context-generation rctx)))
-  (or (racket-context-cache-ref rctx cache-key #f)
-      (let ([handler (shell-function-spec->handler spec)])
-        (racket-context-cache-set! rctx cache-key handler)
-        handler)))
+        ;; Command handlers receive arguments excluding the command name.
+        ;; Every command-spec kind compiles through compile-command-spec.
+        (define handler (compile-command-spec spec rctx))
+        (handler (cdr argv) ctx1)])]))
 
 (define (eval-source-in-ctx ctx source)
   (run-comp (source->computation source) ctx))
@@ -116,10 +103,12 @@
       ([shell-exit?
         (λ (e)
           (define c (shell-exit-ctx e))
+          (define code (shell-exit-code e))
           (values (sh-ctx-config c)
                   (sh-ctx-runtime c)
-                  (shell-exit-code e)
-                  (sh-ctx-effects c)))]
+                  code
+                  (append (sh-ctx-effects c)
+                          (list (effect 'shell/exit code)))))]
        [shell-interrupted?
         (λ (e)
           (values cfg rt (+ 128 (shell-interrupted-signal e)) '()))])

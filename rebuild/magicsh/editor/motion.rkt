@@ -1,6 +1,6 @@
 #lang racket
 
-;;; magicsh - pure cursor movement operations
+;;; rebuild/magicsh/editor/motion.rkt - pure cursor movement operations
 
 (require "model.rkt"
          "state.rkt")

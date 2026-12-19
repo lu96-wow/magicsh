@@ -1,6 +1,6 @@
 #lang racket
 
-;;; magicsh - physical view geometry: rects, runs, cursors, regions, screens
+;;; rebuild/magicsh/ui/geometry.rkt - physical view geometry: rects, runs, cursors, regions, screens
 ;;;
 ;;; Responsibility: pure screen frame data used by the input-time UI model.
 ;;; Coordinates are 0-based display cells/columns; screen rows are vectors of

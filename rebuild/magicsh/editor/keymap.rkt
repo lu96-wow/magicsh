@@ -1,6 +1,6 @@
 #lang racket
 
-;;; magicsh - declarative editor key bindings and layered keymaps
+;;; rebuild/magicsh/editor/keymap.rkt - declarative editor key bindings and layered keymaps
 ;;;
 ;;; Two keymap shapes:
 ;;;
