@@ -9,6 +9,7 @@
          "../magicsh/env/default.rkt"
          "../magicsh/env/runtime.rkt"
          "../magicsh/racket/context.rkt"
+         "../magicsh/env/diff.rkt"
          "../magicsh/env/snapshot.rkt"
          "../magicsh/exec/io.rkt"
          "../magicsh/exec/host.rkt"

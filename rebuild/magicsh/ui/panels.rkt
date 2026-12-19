@@ -8,7 +8,7 @@
          racket/string
          (only-in tui/base-char/screen/width char-width)
          "colon-command.rkt"
-         "../env/snapshot.rkt"
+         "../env/diff.rkt"
          "display-profile.rkt"
          "styled.rkt"
          "geometry.rkt"

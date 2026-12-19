@@ -33,9 +33,10 @@ ast/（最底层纯数据）               │
 
 env/（纯数据，可快照）             │
   command-spec.rkt  command-spec / sh-def-source / command-ref
-  config.rkt        config-env + tombstone + 纯配置操作
+  config.rkt        config-env + tombstone + 纯配置操作（含 config-env-overlay）
   default.rkt       空配置 + core builtins/external = default-config-env
-  snapshot.rkt      sexpr / sha1 digest / diff / overlay / snapshot
+  diff.rkt          纯 config-env diff 代数（不依赖序列化/codec）
+  snapshot.rkt      sexpr codec / sha1 digest / snapshot envelope
   runtime.rkt       runtime-env（cwd / inherited env / $? / args）
   process-env.rkt   进程环境边界转换（非 shell 状态）
   effective.rkt     effective-process-env（派生给子进程的环境）
@@ -89,9 +90,11 @@ exec/（显式执行边界）
   process-pipeline.rkt 真实 OS pipe/posix_spawn/pgroup/job 执行引擎
   stage.rkt         stage IO/redirection/临时 assignment 共享辅助
   transform.rkt     完整 AST -> 计算值（控制流/函数/子shell/管道）
-  builtins.rkt      echo/pwd/cd/export/unset/test/[/source/eval/set/
-                    shift/break/continue/return/exit/help/true/false/:
-                    jobs/fg/bg/wait/kill
+  builtins.rkt      builtin 协议 + 核心 handlers + 注册表
+                    （echo/pwd/cd/export/unset/source/eval/set/shift/
+                    break/continue/return/exit/help/true/false/:）
+  builtin-test.rkt  test / [ 谓词表达式求值器
+  builtin-jobs.rkt  jobs/fg/bg/wait/kill 作业控制适配
   compile.rkt       command-spec -> handler；sh-def 在 racket-context 中编译并缓存
   forms.rkt         sh-cmd / sh-seq / sh-and / sh-or / sh-not / sh-subshell
   run.rkt           sh-run / sh-run/string（通过 session hook 走显式边界）

@@ -10,6 +10,7 @@
          "magicsh/env/default.rkt"
          "magicsh/env/runtime.rkt"
          "magicsh/env/snapshot.rkt"
+         "magicsh/env/diff.rkt"
          "magicsh/env/effective.rkt"
          "magicsh/exec/runner.rkt")
 

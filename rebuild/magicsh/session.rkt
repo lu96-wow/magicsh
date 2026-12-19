@@ -12,7 +12,7 @@
 (require "env/config.rkt"
          "env/default.rkt"
          "env/runtime.rkt"
-         "env/snapshot.rkt"
+         "env/diff.rkt"
          "racket/context.rkt"
          "exec/host.rkt"
          "exec/io.rkt"

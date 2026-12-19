@@ -53,7 +53,8 @@
 
  ;; options / meta
  config-env-option config-env-set-option config-env-unset-option
- config-env-options config-env-meta config-env-with-meta)
+ config-env-options config-env-meta config-env-with-meta
+ config-env-overlay)
 
 ;; ── tombstones ────────────────────────────────────────────────────────
 
@@ -364,3 +365,29 @@
   (unless (hash? meta)
     (error 'config-env-with-meta "meta must be a hash, got: ~s" meta))
   (struct-copy config-env cfg [metadata meta]))
+
+
+;; ── overlay ───────────────────────────────────────────────────────────
+
+(define (hash-overlay base overlay)
+  (for/fold ([acc base]) ([(k v) (in-hash overlay)])
+    (hash-set acc k v)))
+
+;; Right-biased overlay: overlay entries (including tombstones) win; base is
+;; never mutated.
+(define (config-env-overlay base overlay)
+  (assert-config-env 'config-env-overlay base)
+  (assert-config-env 'config-env-overlay overlay)
+  (config-env
+   (hash-overlay (config-env-command-defs base)
+                 (config-env-command-defs overlay))
+   (hash-overlay (config-env-shell-bindings base)
+                 (config-env-shell-bindings overlay))
+   (hash-overlay (config-env-var-table base)
+                 (config-env-var-table overlay))
+   (hash-overlay (config-env-export-table base)
+                 (config-env-export-table overlay))
+   (hash-overlay (config-env-option-table base)
+                 (config-env-option-table overlay))
+   (hash-overlay (config-env-metadata base)
+                 (config-env-metadata overlay))))

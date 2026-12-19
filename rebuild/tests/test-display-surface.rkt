@@ -9,7 +9,7 @@
          (prefix-in tui: tui)
          "../magicsh/env/config.rkt"
          "../magicsh/env/default.rkt"
-         "../magicsh/env/snapshot.rkt"
+         "../magicsh/env/diff.rkt"
          "../magicsh/ui/styled.rkt"
          "../magicsh/ui/geometry.rkt"
          "../magicsh/ui/viewport.rkt"
