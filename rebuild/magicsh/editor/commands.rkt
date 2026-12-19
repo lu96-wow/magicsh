@@ -54,7 +54,7 @@
            (define k (key-event-key arg))
            (if (char? k) (string k) "")]
           [else ""]))
-      (outcome-transition (editor-insert st text) 'handled))))
+      (outcome-transition (editor-insert-typed st text) 'handled))))
 
 (define command-insert-newline
   (command-from-pure 'insert-newline

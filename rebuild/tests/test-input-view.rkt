@@ -15,6 +15,7 @@
          "../magicsh/ui/geometry.rkt"
          "../magicsh/ui/styled.rkt"
          "../magicsh/ui/display-profile.rkt"
+         "../magicsh/ui/profile-view.rkt"
          "../magicsh/editor/model.rkt"
          "../magicsh/editor/indent.rkt"
          "ui-helpers.rkt")
@@ -189,7 +190,7 @@
 
 (test-case "shell incomplete input inserts continuation newline"
   (define-values (st0 ctx log) (make-test-ui default-display-profile))
-  (define st1 (type-text st0 ctx "echo \"abc"))
+  (define-values (st1 _ctx-p _e-p) (ui-handle-paste st0 ctx "echo \"abc"))
   (define-values (st2 _ctx2 exit2) (ui-submit st1 ctx))
   (check-false exit2)
   (check-false (ormap (λ (x) (and (pair? x) (eq? (car x) 'run-source)))
@@ -227,7 +228,7 @@
   (define-values (st0 ctx log)
     (make-test-ui default-display-profile
                   #:rows 8 #:cols 40 #:anchor-row 6))
-  (define st1 (type-text st0 ctx "echo \"a"))
+  (define-values (st1 _ctx-p _e-p) (ui-handle-paste st0 ctx "echo \"a"))
   (define-values (st2 ctx2 _e2) (ui-submit st1 ctx))
   (check-equal? (input-view-text (ui-state-input st2)) "echo \"a\n")
   (define st3 (type-text st2 ctx2 "b"))
@@ -235,3 +236,60 @@
   (check-true (ormap (λ (x)
                        (and (pair? x) (eq? (car x) 'scroll-up)))
                      (log-items log))))
+
+(test-case "default UI theme does not mask scanner word/syntax colors in sexp mode"
+  (define-values (st0 ctx _log) (make-test-ui default-display-profile
+                                              #:rows 8 #:cols 50))
+  (define st1 (type-text st0 ctx "(hello world)"))
+  (check-equal? (input-view-mode (ui-state-input st1)) 'sexp)
+  (define iv (ui-state-input st1))
+  (define lines (input-styled-lines iv))
+  (define line0 (vector-ref lines 0))
+  (define prompt-w (prompt-display-width (input-view-prompt-line iv)))
+  ;; '(' at 0 gets a bracket face; 'hello' starts at 1 and must keep word color.
+  (define h-face (styled-line-face line0 (+ prompt-w 1)))
+  (check-true (face? h-face))
+  (check-not-false (face-fg h-face)))
+
+(test-case "typed brackets and quotes auto-pair, skip over close and delete pairs"
+  (define-values (st0 ctx _log) (make-test-ui default-display-profile))
+  ;; Opening bracket inserts its partner and keeps the caret between them.
+  (define st1 (type-text st0 ctx "("))
+  (check-equal? (input-view-text (ui-state-input st1)) "()")
+  (check-equal? (input-view-cursor-point (ui-state-input st1)) (make-point 0 1))
+  ;; Typing the closing bracket skips over the auto-inserted partner.
+  (define st2 (type-text st1 ctx ")"))
+  (check-equal? (input-view-text (ui-state-input st2)) "()")
+  (check-equal? (input-view-cursor-point (ui-state-input st2)) (make-point 0 2))
+  ;; Backspace between an empty pair deletes both characters.
+  (define-values (st4 _c4 _e4) (ui-handle-key st1 ctx 'backspace no-mods))
+  (check-equal? (input-view-text (ui-state-input st4)) "")
+  ;; Delete on an empty pair deletes both characters.
+  (define-values (st5 _c5 _e5) (ui-handle-key st2 ctx 'home no-mods))
+  (define values-del (call-with-values (λ () (ui-handle-key st5 ctx 'del no-mods)) list))
+  (check-equal? (input-view-text (ui-state-input (car values-del))) "")
+
+  ;; Next close already owned by an enclosing opener -> insert a fresh pair.
+  (define-values (st6 _c6 _e6) (ui-handle-key st1 ctx #\( no-mods))
+  (check-equal? (input-view-text (ui-state-input st6)) "(())")
+  (check-equal? (input-view-cursor-point (ui-state-input st6)) (make-point 0 2))
+
+  ;; Orphan close on the right is reused instead of duplicating it.
+  (define-values (st7 _c7 _e7) (ui-handle-paste st0 ctx ")"))
+  (define-values (st8 _c8 _e8) (ui-handle-key st7 ctx 'home no-mods))
+  (define st9 (type-text st8 ctx "("))
+  (check-equal? (input-view-text (ui-state-input st9)) "()")
+  (check-equal? (input-view-cursor-point (ui-state-input st9)) (make-point 0 1))
+
+  ;; Quotes auto-pair in shell mode; single quotes pair there but not in sexp.
+  (define st10 (type-text st0 ctx "\""))
+  (check-equal? (input-view-text (ui-state-input st10)) "\"\"")
+  (check-equal? (input-view-cursor-point (ui-state-input st10)) (make-point 0 1))
+  (define st11 (type-text st0 ctx "'"))
+  (check-equal? (input-view-text (ui-state-input st11)) "''")
+  (define-values (st12 _c12 _e12) (press st0 ctx #\t ctrl-mods))
+  (check-equal? (input-view-mode (ui-state-input st12)) 'sexp)
+  (define st13 (type-text st12 ctx "\""))
+  (check-equal? (input-view-text (ui-state-input st13)) "\"\"")
+  (define st14 (type-text st12 ctx "'"))
+  (check-equal? (input-view-text (ui-state-input st14)) "'"))

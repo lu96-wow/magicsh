@@ -52,8 +52,18 @@
     [(and (symbol? raw) (not (eq? raw 'default))) (theme-token->face raw)]
     [else (hash-ref default-theme role (hash-ref default-theme 'default))]))
 
+;; Scanner role override for the active display-profile theme.  Only roles
+;; explicitly defined by the theme produce a face; #f tells ui/syntax-theme.rkt
+;; to fall back to its built-in scanner palette (word-color-N, depth-N brackets,
+;; detailed syntax roles).  Returning a generic face here would mask every
+;; unspecified role with face-empty and erase scanner coloring.
 (define (theme-face-override theme)
-  (λ (role) (theme-role-face theme role)))
+  (λ (role)
+    (define raw (and (hash? theme) (hash-ref theme role #f)))
+    (cond
+      [(face? raw) raw]
+      [(and (symbol? raw) (not (eq? raw 'default))) (theme-token->face raw)]
+      [else #f])))
 
 (define (prompt-display-width line)
   (for/sum ([ch (in-string (styled-line-text line))])

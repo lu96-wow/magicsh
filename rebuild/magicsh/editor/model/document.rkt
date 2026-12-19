@@ -18,7 +18,9 @@
  document-range-text document-change-text
  make-point point-clamp point<? point=? point<=?
  point-left point-right point-home point-end
+ char-left-at char-right-at
  point-word-left point-word-right
+ doc-ref
  (struct-out text-range) make-range range? range-start range-end
  range-normalize range-empty? range=? range-text
  (struct-out change) make-change change-empty? change-kind change-post-range

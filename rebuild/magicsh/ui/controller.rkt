@@ -207,16 +207,16 @@
         (cond
           [builtin (builtin st ctx (cons key mods))]
           [else
-           (handle-editor-transition
-            st ctx
-            (editor-run-command ed cmd tui-ev)
-            old-text)])])]
+           (define tr
+             (parameterize ([current-input-mode mode])
+               (editor-run-command ed cmd tui-ev)))
+           (handle-editor-transition st ctx tr old-text)])])]
     [(and (char? key)
           (not (tui:mods-ctrl? mods))
           (not (tui:mods-alt? mods)))
      (handle-editor-transition
       st ctx
-      (outcome-transition (editor-insert ed (string key)) 'handled)
+      (outcome-transition (editor-insert-typed ed (string key) mode) 'handled)
       old-text)]
     [else (values st ctx #f)]))
 

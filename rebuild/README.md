@@ -122,6 +122,7 @@ syntax/
 
 editor/
   model/ command/ commands/ dispatch/ edit/ keymap/ state/ motion/ indent
+  pair.rkt         输入符号自动配对（括号/引号、skip-over、成对删除；specs 可覆盖）
   shell-scan.rkt / sexp-scan.rkt   编辑器高亮扫描
   highlight/        bracket roles / word color / racket keywords
 

@@ -45,17 +45,17 @@
      (define mods (key-event-mods ev))
      (define raw-key (key-event-key ev))
      (define key (normalize-key raw-key mods))
+     (define mode-sym (input-mode-symbol input-mode-or-layers))
      (define cmd (keymap-lookup (editor-state-keymap st)
                                 key mods input-mode-or-layers))
-     (cond
-       [cmd (parameterize ([current-input-mode
-                            (input-mode-symbol input-mode-or-layers)])
-              (editor-run-command st cmd ev))]
-       [(and (char? key)
-             (not (mods-ctrl? mods))
-             (not (mods-alt? mods)))
-        (outcome-transition (editor-insert st (string key)) 'handled)]
-       [else (outcome-transition st 'unhandled)])]
+     (parameterize ([current-input-mode mode-sym])
+       (cond
+         [cmd (editor-run-command st cmd ev)]
+         [(and (char? key)
+               (not (mods-ctrl? mods))
+               (not (mods-alt? mods)))
+          (outcome-transition (editor-insert-typed st (string key) mode-sym) 'handled)]
+         [else (outcome-transition st 'unhandled)]))]
     [(paste-event? ev)
      (define bytes (paste-event-bytes ev))
      (define text (paste-event-text ev))
