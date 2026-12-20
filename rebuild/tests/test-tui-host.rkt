@@ -109,7 +109,7 @@
   (check-equal? (runtime-env-cwd (session-runtime-env (ui-context-session ctx2)))
                 "/work"))
 
-(test-case "headless UI export changes config-env and :diff sees it"
+(test-case "headless UI export changes config-env"
   (define-values (st0 ctx _out _err _vl)
     (make-real-test-ui default-display-profile))
   (define-values (st1 ctx1 _e1)
@@ -118,11 +118,8 @@
                 "1")
   (check-true (config-env-exported? (session-config-env (ui-context-session ctx1))
                                    "X"))
-  (define-values (st2 _ctx2 _e2)
-    (ui-submit (type-text st1 ctx1 ":diff") ctx1))
-  (check-true (config-diff? (ui-state-config-diff st2)))
-  (define text (screen-text (ui-render st2 ctx1)))
-  (check-true (regexp-match? #rx"added-vars.*X" text)))
+  (define diff (session-config-diff (ui-context-session ctx1)))
+  (check-not-false (member "X" (config-diff-added-vars diff))))
 
 (test-case "headless s-exp submit threads config/runtime through session"
   (define-values (st0 ctx _out _err vl)
@@ -147,9 +144,10 @@
     (ui-submit (type-text st0 ctx "exit 7") ctx))
   (check-equal? exit2 7))
 
-(test-case "headless UI notice appears in rendered screen"
+(test-case "headless UI notice updates state"
   (define-values (st0 ctx _out _err _vl)
     (make-real-test-ui default-display-profile))
   (define st1 (ui-notice st0 '("Done sleep 1")))
-  (check-true (regexp-match? #rx"Done sleep 1"
-                             (screen-text (ui-render st1 ctx)))))
+  (check-equal? (ui-state-notices st1) '("Done sleep 1"))
+  ;; notices are state-only until the tiled window model is defined
+  (check-not-false (ui-render st1 ctx)))

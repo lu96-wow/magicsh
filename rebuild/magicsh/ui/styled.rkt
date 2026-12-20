@@ -9,7 +9,7 @@
 ;;;   * character coordinates match text.rkt; display columns are computed only
 ;;;     when projecting into a viewport/screen.
 ;;;
-;;; This model is used by magicsh's input-time UI (live input/prompt/panels),
+;;; This model is used by magicsh's input-time UI (live input/prompt),
 ;;; not by shell command output (which remains a raw zsh-style stream).
 
 (require racket/string)

@@ -33,7 +33,12 @@
    'syntax-keyword (make-face #:fg (rgb 230 150 180))
    'syntax-variable (make-face #:fg (rgb 150 196 236))
    'syntax-operator (make-face #:fg (rgb 166 182 236))
-   'syntax-function (make-face #:fg (rgb 190 220 140))))
+   'syntax-function (make-face #:fg (rgb 190 220 140))
+   'window-border (make-face #:fg (rgb 120 120 130))
+   'completion (make-face #:fg (rgb 200 200 210))
+   'completion-selected (make-face #:fg (rgb 10 10 10)
+                                  #:bg (rgb 120 180 240)
+                                  #:attrs '(bold))))
 
 (define (theme-token->face token)
   (cond

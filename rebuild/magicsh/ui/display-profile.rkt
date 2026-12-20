@@ -4,9 +4,8 @@
 ;;;
 ;;; Display configuration is modeled as pure, overlayable data, separately
 ;;; from config-env.  Theme/prompt/keymap/input-mode tokens are resolved by the
-;;; display runtime; panels and commands are pure specs or function values.
-;;; Named commands may be overridden by the user (symbol keys for key/UI
-;;; commands, string keys for colon commands).
+;;; display runtime; commands are pure specs or function values.
+;;; Named key/UI commands may be overridden by the user with symbol keys.
 
 (require racket/list
          "../editor/command.rkt"
@@ -28,13 +27,12 @@
    prompt         ; hash mode -> prompt-spec | prompt-token
    keymap         ; hash layer -> keymap
    input-modes    ; hash mode-name -> input-mode | mode-token
-   panels         ; listof panel-spec
-   commands       ; hash name -> procedure (UI/colon command overrides)
+   commands       ; hash name -> procedure (key/UI command overrides)
    meta)          ; provenance / version
   #:transparent)
 
 (define empty-display-profile
-  (display-profile (hash) (hash) (hash) (hash) '() (hash) (hash)))
+  (display-profile (hash) (hash) (hash) (hash) (hash) (hash)))
 
 (define default-display-profile
   (display-profile
@@ -47,7 +45,6 @@
    (hash)
    (hash 'shell 'shell-mode
          'sexp 'sexp-mode)
-   '()
    (hash)
    (hash 'profile 'default)))
 
@@ -75,7 +72,6 @@
                          (display-profile-keymap overlay))
    (hash-overlay (display-profile-input-modes base)
                  (display-profile-input-modes overlay))
-   (append (display-profile-panels base) (display-profile-panels overlay))
    (hash-overlay (display-profile-commands base)
                  (display-profile-commands overlay))
    (hash-overlay (display-profile-meta base) (display-profile-meta overlay))))

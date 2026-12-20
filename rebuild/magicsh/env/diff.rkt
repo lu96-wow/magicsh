@@ -4,7 +4,7 @@
 ;;;
 ;;; Pure diff algebra over two config-env values (defs/bindings/vars/exports/
 ;;; options/meta).  Independent of serialization/codec so consumers such as
-;;; session-config-diff or UI panels do not pull snapshot codecs.
+;;; session-config-diff or UI views do not pull snapshot codecs.
 
 (require racket/list
          racket/set

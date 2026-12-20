@@ -27,14 +27,37 @@
  profile-prompt-line
  prompt-display-width)
 
+(define (ui-command name)
+  (make-command name (λ args (void))))
+
 (define default-ui-global-keymap
   (compile-keymap
    (list (binding "escape" command-cancel)
-         (binding "C-l" (make-command 'clear-notices (λ args (void)))))))
+         (binding "C-l" (ui-command 'clear-notices))
+         (binding "C-o" (ui-command 'focus-completion))
+         (binding "F6" (ui-command 'focus-next-window))
+         (binding "M-up" (ui-command 'focus-up))
+         (binding "M-down" (ui-command 'focus-down))
+         (binding "M-left" (ui-command 'focus-left))
+         (binding "M-right" (ui-command 'focus-right)))))
+
+;; Keymap layer active when the completion window owns focus.  The controller
+;; maps these command names to the completion-state operations; global stays
+;; available underneath (C-o / F6 / C-l ...).
+(define default-ui-completion-keymap
+  (compile-keymap
+   (list (binding "up" (ui-command 'completion-up))
+         (binding "down" (ui-command 'completion-down))
+         (binding "tab" (ui-command 'completion-next))
+         (binding "enter" (ui-command 'completion-accept))
+         (binding "escape" (ui-command 'completion-close))
+         (binding "C-g" (ui-command 'completion-close)))))
 
 (define default-ui-layered-keymap
-  (layered-keymap-set-layer default-layered-keymap 'global
-                            default-ui-global-keymap))
+  (layered-keymap-set-layer
+   (layered-keymap-set-layer default-layered-keymap
+                             'global default-ui-global-keymap)
+   'completion default-ui-completion-keymap))
 
 (define profile-keymap-cache (make-ephemeron-hasheq))
 

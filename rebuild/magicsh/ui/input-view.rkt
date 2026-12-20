@@ -42,8 +42,8 @@
  input-view-set-editor input-view-set-document input-view-set-text
  input-view-set-selections input-view-set-prompt-line
  input-view-set-mode input-view-set-anchor input-view-set-workspace
- input-view-resize input-view-set-reserve input-view-set-face-override
- input-view-reset
+ input-view-resize input-view-set-reserve input-view-set-bottom-dock
+ input-view-set-face-override input-view-reset
 
  ;; content / layout
  input-styled-lines
@@ -170,10 +170,8 @@
 
 (define (input-view-resize v rows cols)
   (define ws (input-view-workspace v))
-  (define reserve
-    (max 0 (- (rect-h (workspace-usable-rect ws))
-              (rect-h (workspace-input-window-rect ws)))))
-  (define ws* (make-workspace rows cols #:reserve (min reserve (sub1 rows))))
+  (define reserve (min (workspace-reserve ws) (sub1 rows)))
+  (define ws* (make-workspace rows cols #:reserve reserve))
   (define v* (struct-copy input-view v [workspace ws*]))
   (define tr (workspace-terminal-rows ws*))
   (define tc (workspace-terminal-cols ws*))
@@ -184,6 +182,12 @@
 (define (input-view-set-reserve v reserve)
   (define-values (rows cols) (input-view-terminal-size v))
   (define ws* (make-workspace rows cols #:reserve reserve))
+  (input-view-set-workspace v ws*))
+
+;; Reserve bottom rows for a sibling dock window (e.g. completion document).
+;; The input window shrinks upward; it never sits under/behind the dock.
+(define (input-view-set-bottom-dock v dock-height)
+  (define ws* (workspace-with-bottom-dock (input-view-workspace v) dock-height))
   (input-view-set-workspace v ws*))
 
 (define (input-view-set-face-override v override)

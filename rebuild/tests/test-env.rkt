@@ -129,7 +129,6 @@
                      (hash 'shell 'my-shell)
                      (hash 'shell 'my-keymap)
                      (hash 'custom 'custom-mode)
-                     (list 'my-panel)
                      (hash 'env 'display-env)
                      (hash 'profile 'custom)))
   (define p (display-profile-overlay default-display-profile custom))
@@ -137,7 +136,6 @@
   (check-equal? (display-profile-theme-ref p 'error) 'default)
   (check-equal? (display-profile-prompt-ref p 'shell) 'my-shell)
   (check-equal? (display-profile-prompt-ref p 'sexp) 'default-sexp-prompt)
-  (check-equal? (display-profile-panels p) '(my-panel))
   (check-equal? (display-profile-input-mode-ref p 'custom) 'custom-mode)
   ;; base untouched
   (check-equal? (display-profile-theme-ref default-display-profile 'accent)

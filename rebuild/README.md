@@ -106,17 +106,17 @@ sexp/
   evaluator.rkt     s-exp 求值器：define-sh / bind-shell-command / Racket eval
 
 ui/
-  state.rkt         ui-state 不可变状态 + 纯状态操作
+  state.rkt         ui-state 不可变状态 + 纯状态操作 + 窗口/补全同步
   context.rkt       ui-capabilities + ui-context
-  controller.rkt    领域 API：key/paste/submit/colon/notice/resize/theme
-  colon-builtins.rkt 内置 colon 命令实现（:env/:mode/:theme/snapshot）
+  controller.rkt    领域 API：key/paste/submit/notice/resize/theme/focus
   prompt-sync.rkt   prompt / face 与 mode/cwd/theme 同步的纯辅助
-  default-view.rkt  默认纯渲染器：ui-render -> screen
+  default-view.rkt  默认纯渲染器：ui-render -> screen（输入区 + 窗口组合）
   profile-view.rkt  display-profile -> keymap / prompt / theme face
   input-view.rkt    输入区纯视图与坐标/layout
+  window.rkt        多窗口逻辑状态（几何/可见/聚焦/堆叠）
+  focus.rkt         焦点逻辑（命中/方向导航/循环）
+  completion.rkt    底部补全文档（前缀/候选/滚动窗口/布局）
   display-profile.rkt 可 overlay 显示配置
-  colon-command.rkt colon 命令解析与文档
-  panels.rkt        面板规格与 help/config-diff/notice 面板
 
 syntax/
   lexer/parser/word-expand/pattern/display  shell 语法层
@@ -312,25 +312,30 @@ app/ 是唯一组合根：组装 session/profile/ui-context/capabilities
 - 未知命令名会按 POSIX shell 语义走 PATH 外部程序解析；显式 unbind tombstone
   和指向缺失定义的绑定仍然报 127，不会静默 fallback 到外部程序
 - 函数式 UI 核心（详见 [`DISPLAY.md`](DISPLAY.md)）：
-  - `ui/state.rkt`：不可变 `ui-state`（input-view + notices/panels/running/theme）
+  - `ui/state.rkt`：不可变 `ui-state`（input-view + notices/running/theme +
+    `window-state` 多窗口逻辑状态：窗口列表 + 焦点窗口 id）
+  - `ui/window.rkt` / `ui/focus.rkt`：窗口几何/堆叠/可见/聚焦，命中测试、
+    方向焦点导航与循环切换；焦点只落在可见且可聚焦窗口
+  - `ui/completion.rkt`：底部补全文档纯模型（当前词前缀、候选过滤、滚动窗口、
+    文档布局）；候选池来自 config-env shell 绑定/变量或 s-expr 定义/关键词
   - `ui/context.rkt`：`ui-capabilities` 注入函数 bundle + `ui-context`
     （session/profile/capabilities）
   - `ui/controller.rkt`：领域 API `ui-handle-key` / `ui-handle-paste` /
-    `ui-submit` / `ui-handle-colon` / `ui-resize` / `ui-notice` / ...；
-    `ui/colon-builtins.rkt` 承载内置 colon 命令，`ui/prompt-sync.rkt` 承载
-    prompt/theme 同步
-  - `ui/default-view.rkt`：纯渲染 `ui-render state ctx -> screen`，
-    含 notices/profile/help/config-diff 面板组合
+    `ui-submit` / `ui-resize` / `ui-notice` / `ui-focus-window` /
+    `ui-focus-move` / `ui-focus-cycle` / ...；`ui-handle-key` 按焦点窗口 kind
+    选择 keymap layer；补全文档打开时拥有 Up/Down/Tab/Enter/Esc 交互键，
+    `C-o` 聚焦补全、`F6` 循环焦点、`M-方向` 移动焦点；`ui/prompt-sync.rkt`
+    承载 prompt/theme 同步
+  - `ui/default-view.rkt`：纯渲染 `ui-render state ctx -> screen`，组合平铺的
+    输入区与可见窗口（底部补全文档带边框/选中样式/焦点光标，不覆盖输入行或
+    历史；打开 dock 时通过 `scroll-up!` 把终端内容上推）；notices 仅保留状态
   - `ui/profile-view.rkt`：display-profile 到 keymap/prompt/theme face 解析
-  - `display-profile` 可 overlay：theme/prompt/keymap/input-modes/panels/commands
-  - profile `commands` 支持按 symbol 覆盖按键/UI 命令、按 string 覆盖 colon 命令
+  - `display-profile` 可 overlay：theme/prompt/keymap/input-modes/commands
+  - profile `commands` 支持按 symbol 覆盖按键/UI 命令
   - 不存在通用 event/effect 协议或 effect 解释器
 - 纯渲染与显示工具：
-  - styled/geometry/viewport/panel/frame/workspace/prompt/op/sink
-  - `config-diff->lines` / `config-diff-panel-spec` / `help-panel-spec`
-  - colon 命令：`:env` `:diff` `:help` `:close` `:clear`
-    `:mode shell|sexp` `:theme default|bright|mono|solarized`
-    `:snapshot-save FILE` `:snapshot-load FILE`
+  - styled/geometry/viewport/frame/workspace/prompt/op/sink
+  - 没有 `:命令` 形式的命令语言；冒号前缀输入按普通 shell 输入处理
 - TUI host 集成：
   - `tty/terminal.rkt` + `tty/lease.rkt`：raw/cooked、paste、DSR、foreground lease
   - `app/tui-loop.rkt`：input pump + signalfd；直接调用 ui-* 领域 API；
@@ -338,8 +343,8 @@ app/ 是唯一组合根：组装 session/profile/ui-context/capabilities
   - `app/session-capabilities.rkt`：真实 capability 实现（lease/terminal/snapshot）
   - `app/snapshot-ops.rkt`：会话快照文件 IO，加载只改 config-env
   - `app/repl-runner.rkt` / `app/boot.rkt` / `repl.rkt`：默认 TUI 入口
-- 85 个单元测试覆盖 env/语法/进程/作业控制、UI state/controller/render/panels/
-  colon 命令/snapshot 与 headless session 执行
+- 102 个单元测试覆盖 env/语法/进程/作业控制、UI 状态/窗口/焦点/补全/渲染/
+  snapshot 与 headless session 执行
 
 下一阶段（对应 DESIGN.md Phase 1-4）：
 
@@ -350,7 +355,7 @@ app/ 是唯一组合根：组装 session/profile/ui-context/capabilities
 3. **s-exp 求值增强**：当前已实现顶层 `define-sh` / `bind-shell-command` /
    `sh-run` 与 Racket 侧边界；后续补 `define-sh` 嵌套/宏形式、s-exp 输出显示、
    `require` 记录到 racket-context requires、动态 def 查找/capture 的更多语法。
-4. **UI 后续增强**：命令面板/过滤列表、`:env` diff 面板交互式导航、
+4. **UI 后续增强**：先确定平铺窗口模型，再实现窗口功能/布局；
    显示 profile 的独立序列化/快照、更多主题/输入模式自定义。
 5. **终端/REPL 集成增强**：真实 TTY 交互场景下的回归测试与终端能力扩展。
 7. **可选的更纯 s-exp 子集**：按 DESIGN.md 讨论项收敛 `define-sh` 语法、

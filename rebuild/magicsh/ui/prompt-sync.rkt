@@ -3,7 +3,7 @@
 ;;; rebuild/magicsh/ui/prompt-sync.rkt
 ;;;
 ;;; Pure UI state helpers that keep the prompt line and face override in sync
-;;; when mode / cwd / theme changes.  Shared by controller and colon builtins.
+;;; when mode / cwd / theme changes.  Shared by controller and UI commands.
 
 (require "../env/runtime.rkt"
          "../session.rkt"
