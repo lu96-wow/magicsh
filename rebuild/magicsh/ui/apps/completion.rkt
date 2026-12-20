@@ -1,0 +1,355 @@
+#lang racket
+
+;;; magicsh/ui/apps/completion.rkt - completion application
+;;;
+;;; Completion is an application built on the generic core:
+;;;   * pure completion model: prefix extraction / candidate filter / state move
+;;;   * projection of that state onto one unified bottom window:
+;;;       window.meta['completion] = completion-state
+;;;       window.editor document   = candidate lines
+;;;       window.editor cursor     = selected candidate line
+;;;       window.top-line          = scroll-start
+;;;       window.preferred-height  = outer dock height
+;;;       window.meta['line-faces] = selected/normal line roles
+;;;   * controller-facing actions (refresh/move/accept/close/key owner)
+;;;
+;;; Core state/window/stack/render know nothing about completion.
+
+(require racket/list
+         racket/string
+         (prefix-in tui: tui)
+         "../../env/config.rkt"
+         "../../session.rkt"
+         "../../editor/model.rkt"
+         "../../editor/state.rkt"
+         "../../editor/edit.rkt"
+         "../core/state.rkt"
+         "../core/context.rkt"
+         "../core/input-view.rkt"
+         "../core/window.rkt"
+         "../core/stack.rkt")
+
+(provide
+ ;; pure model
+ (struct-out completion-state)
+ empty-completion-state
+ completion-closed-state
+ completion-prefix-at
+ completion-filter
+ completion-has-other?
+ completion-update-state
+ completion-move-state
+ completion-max-rows
+ completion-preferred-height
+ completion-line-faces
+ completion-visible-window
+ ;; projection onto unified bottom window / state
+ ui-state-install-completion
+ ui-state-completion
+ ui-state-set-completion
+ ;; controller actions / key owner
+ ui-completion-refresh
+ ui-completion-open?
+ ui-completion-close
+ ui-completion-move
+ ui-completion-accept
+ ui-completion-open-and-focus
+ ui-completion-key-command)
+
+;; open?          : boolean
+;; candidates     : listof string
+;; index          : selected candidate index
+;; prefix         : current word prefix before cursor
+;; prefix-start   : char column where prefix starts on current line
+;; target-line    : cursor logical line
+;; target-col     : cursor char column
+;; scroll-start   : first visible candidate index
+;; meta           : provenance / extension data
+(struct completion-state
+  (open? candidates index prefix prefix-start
+   target-line target-col scroll-start meta)
+  #:transparent)
+
+(define completion-max-rows 6)
+
+(define empty-completion-state
+  (completion-state #f '() 0 "" 0 0 0 0 (hash)))
+
+(define (completion-closed-state [meta (hash)])
+  (completion-state #f '() 0 "" 0 0 0 0 meta))
+
+;; ── pure model ────────────────────────────────────────────────────────
+
+(define shell-delimiters
+  (list #\space #\tab #\newline #\return
+        #\; #\| #\& #\< #\> #\( #\) #\{ #\}
+        #\[ #\] #\' #\" #\` #\=))
+
+(define sexp-delimiters
+  (list #\space #\tab #\newline #\return
+        #\( #\) #\[ #\] #\{ #\}
+        #\' #\" #\` #\, #\;))
+
+(define (delimiter? mode ch)
+  (if (eq? mode 'sexp)
+      (and (memv ch sexp-delimiters) #t)
+      (and (memv ch shell-delimiters) #t)))
+
+;; Current word prefix ending at cursor char column `col` on `line`.
+;; -> (values prefix start-column)
+(define (completion-prefix-at line col mode)
+  (define n (min (max 0 col) (string-length line)))
+  (let loop ([i n])
+    (cond
+      [(zero? i) (values (substring line 0 n) 0)]
+      [else
+       (define ch (string-ref line (sub1 i)))
+       (if (delimiter? mode ch)
+           (values (substring line i n) i)
+           (loop (sub1 i)))])))
+
+(define (string-prefix? s prefix)
+  (and (>= (string-length s) (string-length prefix))
+       (string=? (substring s 0 (string-length prefix)) prefix)))
+
+(define (completion-filter pool prefix)
+  (define cleaned
+    (remove-duplicates
+     (filter (λ (s) (and (string? s) (string-prefix? s prefix))) pool)))
+  (sort cleaned string<?))
+
+(define (completion-has-other? candidates prefix)
+  (for/or ([c (in-list candidates)]) (not (string=? c prefix))))
+
+;; Build next completion state from current prefix + filtered candidates.
+;; Menu opens only for a non-empty prefix with at least one candidate that
+;; differs from the typed prefix (otherwise it would just echo the word).
+(define (completion-update-state old candidates prefix prefix-start line col)
+  (define cands (if (list? candidates) candidates '()))
+  (define open? (and (positive? (string-length prefix))
+                     (pair? cands)
+                     (completion-has-other? cands prefix)))
+  (cond
+    [(not open?) (completion-closed-state)]
+    [else
+     (define same-prefix?
+       (and (completion-state? old)
+            (equal? (completion-state-prefix old) prefix)))
+     (define old-index (if same-prefix? (completion-state-index old) 0))
+     (define old-scroll (if same-prefix? (completion-state-scroll-start old) 0))
+     (define idx (max 0 (min old-index (sub1 (length cands)))))
+     (completion-state #t cands idx prefix prefix-start line col
+                       (max 0 old-scroll) (hash))]))
+
+;; Pure scroll window: keep selected item inside [start, start+height).
+(define (completion-visible-window count index height scroll-start)
+  (define h (max 1 height))
+  (cond
+    [(<= count 0) (values 0 0)]
+    [(<= count h) (values 0 count)]
+    [else
+     (define idx (max 0 (min index (sub1 count))))
+     (define max-start (- count h))
+     (define start0 (max 0 (min scroll-start max-start)))
+     (define start
+       (cond
+         [(< idx start0) idx]
+         [(>= idx (+ start0 h)) (min max-start (add1 (- idx h)))]
+         [else start0]))
+     (values start (min count (+ start h)))]))
+
+(define (completion-move-state cs step height)
+  (cond
+    [(or (not (completion-state? cs))
+         (not (completion-state-open? cs))
+         (null? (completion-state-candidates cs)))
+     cs]
+    [else
+     (define cands (completion-state-candidates cs))
+     (define n (length cands))
+     (define idx (modulo (+ (completion-state-index cs) step) n))
+     (define-values (start _end)
+       (completion-visible-window n idx (max 1 height)
+                       (completion-state-scroll-start cs)))
+     (struct-copy completion-state cs [index idx] [scroll-start start])]))
+
+;; App projection hints for the generic window renderer.
+(define (completion-preferred-height cs)
+  (define count (length (completion-state-candidates cs)))
+  (if (and (completion-state-open? cs) (positive? count))
+      (+ 2 (max 1 (min count completion-max-rows)))
+      3))
+
+(define (completion-line-faces cs)
+  (define cands (completion-state-candidates cs))
+  (define idx (completion-state-index cs))
+  (for/list ([i (in-range (length cands))])
+    (if (= i idx) 'completion-selected 'completion)))
+
+;; ── projection onto unified bottom window / state ─────────────────────
+
+(define (completion-window-for w cs)
+  (define open? (and (completion-state-open? cs)
+                     (pair? (completion-state-candidates cs))))
+  (define cands (completion-state-candidates cs))
+  (define count (length cands))
+  (define idx (if (positive? count)
+                  (max 0 (min (completion-state-index cs) (sub1 count)))
+                  0))
+  ;; Completion is a picker with selected-line faces: never show a window
+  ;; cursor (and hide the terminal cursor while completion owns focus).
+  (define w0 (window-set-show-cursor w #f))
+  (define w1 (window-set-text w0 (string-join cands "\n")))
+  (define w2 (window-set-point w1 (if (positive? count) idx 0) 0))
+  (define w3 (window-set-top-line
+              w2 (if open? (completion-state-scroll-start cs) 0)))
+  (define w4 (window-set-left-column w3 0))
+  (define w5 (window-set-visible w4 (and open? #t)))
+  (define w6 (window-set-preferred-height w5 (completion-preferred-height cs)))
+  (define line-faces (if open? (completion-line-faces cs) '()))
+  (window-set-meta w6
+                   (hash-set (hash-set (window-meta w6) 'completion cs)
+                             'line-faces line-faces)))
+
+(define (completion-default-window)
+  (completion-window-for
+   (make-window 'completion 'completion
+                #:text "" #:top-line 0 #:left-column 0
+                #:visible? #f #:focusable? #t #:show-cursor? #f
+                #:preferred-height 3
+                #:borders '(up right down left)
+                #:face 'window-border
+                #:meta (hash))
+   empty-completion-state))
+
+(define (stack-completion stack)
+  (define w (bottom-stack-ref stack 'completion))
+  (define c (and w (hash-ref (window-meta w) 'completion #f)))
+  (if (completion-state? c) c empty-completion-state))
+
+(define (ui-state-completion st)
+  (stack-completion (ui-state-stack st)))
+
+;; Install the hidden default completion window into a fresh state.  Existing
+;; stacks with a completion window are left untouched.
+(define (ui-state-install-completion st)
+  (define stack (ui-state-stack st))
+  (if (bottom-stack-ref stack 'completion)
+      st
+      (ui-state-set-stack
+       st
+       (bottom-stack-add-layer
+        stack
+        (make-bottom-layer 'completion-layer (list (completion-default-window)))
+        #:position 'bottom))))
+
+(define (ui-state-set-completion st cs)
+  (unless (completion-state? cs)
+    (error 'ui-state-set-completion "expected completion-state, got: ~s" cs))
+  (define stack (ui-state-stack st))
+  (define stack*
+    (if (bottom-stack-ref stack 'completion)
+        (bottom-stack-update-window stack 'completion
+                                    (λ (w) (completion-window-for w cs)))
+        (bottom-stack-add-layer
+         stack
+         (make-bottom-layer 'completion-layer
+                            (list (completion-window-for
+                                   (completion-default-window) cs)))
+         #:position 'bottom)))
+  (ui-state-set-stack st stack*))
+
+;; ── controller-facing actions ─────────────────────────────────────────
+
+(define sexp-completion-keywords
+  '("begin" "bind-shell-command" "cond" "define" "define-sh" "filter"
+    "format" "if" "lambda" "let" "let*" "map" "require" "sh-cmd"
+    "sh-pipe" "sh-run" "sh-seq" "string-append"))
+
+(define (completion-pool-for ctx mode)
+  (define cfg (session-config-env (ui-context-session ctx)))
+  (case mode
+    [(shell)
+     (append (config-env-binding-keys cfg)
+             (config-env-var-keys cfg))]
+    [(sexp)
+     (append (map symbol->string (config-env-def-keys cfg))
+             sexp-completion-keywords)]
+    [else '()]))
+
+(define (ui-completion-refresh st ctx)
+  (define iv (ui-state-input st))
+  (define mode (input-view-mode iv))
+  (define p (input-view-cursor-point iv))
+  (define line (point-line p))
+  (define col (point-column p))
+  (define line-text (input-view-line-text iv line))
+  (define-values (prefix prefix-start)
+    (completion-prefix-at line-text col mode))
+  (define candidates
+    (completion-filter (completion-pool-for ctx mode) prefix))
+  (define cs
+    (completion-update-state (ui-state-completion st)
+                             candidates prefix prefix-start line col))
+  (ui-state-set-completion st cs))
+
+(define (ui-completion-open? st)
+  (completion-state-open? (ui-state-completion st)))
+
+(define (ui-completion-close st)
+  (ui-state-set-completion st (completion-closed-state)))
+
+(define (ui-completion-move st step)
+  (define cs (ui-state-completion st))
+  (define height
+    (max 1 (min (length (completion-state-candidates cs)) completion-max-rows)))
+  (if (not (completion-state-open? cs))
+      st
+      (ui-state-set-completion st (completion-move-state cs step height))))
+
+(define (ui-completion-accept st)
+  (define cs (ui-state-completion st))
+  (cond
+    [(not (completion-state-open? cs)) st]
+    [else
+     (define cands (completion-state-candidates cs))
+     (define idx (max 0 (min (completion-state-index cs)
+                             (sub1 (length cands)))))
+     (define cand (list-ref cands idx))
+     (define prefix (completion-state-prefix cs))
+     (define suffix
+       (if (string-prefix? cand prefix)
+           (substring cand (string-length prefix))
+           ""))
+     (define st1 (ui-completion-close st))
+     (define iv (ui-state-input st1))
+     (define ed* (if (string=? suffix "")
+                     (input-view-editor iv)
+                     (editor-insert (input-view-editor iv) suffix)))
+     (define st2 (ui-state-set-input st1 (input-view-set-editor iv ed*)))
+     (ui-state-set-focus st2 'input)]))
+
+(define (ui-completion-open-and-focus st ctx)
+  (define st1 (ui-completion-refresh st ctx))
+  (if (ui-completion-open? st1)
+      (ui-state-set-focus st1 'completion)
+      st1))
+
+;; Completion owns navigation/accept/close keys while its window is open,
+;; even when editing focus stays in the input area.
+(define (ui-completion-key-command key mods)
+  (define ctrl? (tui:mods-ctrl? mods))
+  (define alt? (tui:mods-alt? mods))
+  (cond
+    [(and (not ctrl?) (not alt?))
+     (case key
+       [(up) 'completion-up]
+       [(down) 'completion-down]
+       [(tab) 'completion-next]
+       [(enter) 'completion-accept]
+       [(escape) 'completion-close]
+       [else #f])]
+    [(and ctrl? (not alt?) (char? key)
+          (char=? (char-downcase key) #\g))
+     'completion-close]
+    [else #f]))

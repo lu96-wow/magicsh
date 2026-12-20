@@ -15,7 +15,8 @@
          "io.rkt"
          "../os/process-ops.rkt"
          "foreground.rkt"
-         "resolve.rkt")
+         "resolve.rkt"
+         "../os/linux/child-manager.rkt")
 
 (provide linux-process-ops linux-spawn-external)
 
@@ -31,9 +32,13 @@
                file-actions-addopen!
                file-actions-addclose!
                file-actions-addchdir!
-               spawn-process!
+               (λ (path argv envp fa pgroup)
+                 (child-manager-spawn! default-child-manager
+                                       path argv envp fa pgroup
+                                       #:kind 'shell))
                wait-pids-foreground!
-               wait-signal-events!
+               (λ () (wait-signal-events/timeout!
+                      shell-watchdog-interval-ms))
                drain-signal-events!
                current-pgrp
                tcsetpgrp!
@@ -99,7 +104,10 @@
            (for/list ([(name value) (in-hash env)])
              (string-append name "=" (if (string? value) value (format "~a" value))))
            (list #f)))
-        (define pid (spawn-process! resolved (append argv (list #f)) envp fa 0))
+        (define pid
+          (child-manager-spawn! default-child-manager
+                                resolved (append argv (list #f)) envp fa 0
+                                #:kind 'shell))
         (define-values (statuses _stopped)
           (wait-pids-foreground! (list pid) pid))
         (define status (hash-ref statuses pid 1))
@@ -149,7 +157,10 @@
          (string-append name "=" (if (string? value) value (format "~a" value))))
        (list #f)))
     ;; pgroup 0 => child gets its own process group led by its pid.
-    (define pid (spawn-process! resolved (append argv (list #f)) envp fa 0))
+    (define pid
+      (child-manager-spawn! default-child-manager
+                            resolved (append argv (list #f)) envp fa 0
+                            #:kind 'shell))
     (destroy-file-actions! fa)
     (set! fa #f)
     ;; Parent keeps in-w / out-r / err-r.

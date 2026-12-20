@@ -7,15 +7,15 @@
          racket/list
          racket/string
          (prefix-in tui: tui)
-         "../magicsh/ui/input-view.rkt"
-         "../magicsh/ui/state.rkt"
-         "../magicsh/ui/context.rkt"
-         "../magicsh/ui/controller.rkt"
-         "../magicsh/ui/default-view.rkt"
-         "../magicsh/ui/geometry.rkt"
-         "../magicsh/ui/styled.rkt"
-         "../magicsh/ui/display-profile.rkt"
-         "../magicsh/ui/profile-view.rkt"
+         "../magicsh/ui/core/input-view.rkt"
+         "../magicsh/ui/core/state.rkt"
+         "../magicsh/ui/core/context.rkt"
+         "../magicsh/ui/core/controller.rkt"
+         "../magicsh/ui/render/default-view.rkt"
+         "../magicsh/ui/render/geometry.rkt"
+         "../magicsh/ui/render/styled.rkt"
+         "../magicsh/ui/profile/display-profile.rkt"
+         "../magicsh/ui/profile/profile-view.rkt"
          "../magicsh/editor/model.rkt"
          "../magicsh/editor/indent.rkt"
          "ui-helpers.rkt")

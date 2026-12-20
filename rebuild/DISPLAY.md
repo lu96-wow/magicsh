@@ -26,21 +26,44 @@
 
 ```text
 ui/
-  state.rkt           ui-state + 纯状态操作（不依赖宿主能力）
-  context.rkt         ui-capabilities + ui-context
-  controller.rkt      默认 REPL 领域 API（key/paste/submit/notice/resize/theme）
-  prompt-sync.rkt     prompt/face 同步辅助
-  default-view.rkt    默认纯渲染器：ui-render -> screen
-  profile-view.rkt    display-profile -> keymap / prompt / theme face
-  input-view.rkt      输入区纯视图（editor + prompt + mode + workspace + layout）
-  window.rkt          多窗口逻辑状态：window / window-state / 几何/可见/聚焦元数据
-  focus.rkt           纯焦点逻辑：可聚焦窗口、命中、方向导航、循环切换
-  completion.rkt      底部补全文档：前缀/候选/滚动窗口/文档布局（纯）
-  display-profile.rkt 可 overlay 的显示配置（theme/prompt/keymap/modes/commands）
-  theme.rkt           role -> face、主题预设
-  prompt.rkt          prompt-spec -> styled-line（ANSI/ops 解析）
-  styled/geometry/viewport/workspace/frame/op  纯渲染模型
-  syntax-theme.rkt    syntax role -> face（尊重 profile theme override）
+  core/                    核心状态、输入区、窗口/堆叠/焦点、领域 controller
+    state.rkt              ui-state + 纯状态操作（不依赖宿主能力/应用）
+    context.rkt            ui-capabilities + ui-context
+    controller.rkt         默认 REPL 领域 API（key/paste/submit/notice/resize/theme/focus）
+    window.rkt             统一窗口模型：view + 无限 edit 世界（editor-state + 视口偏移）
+    stack.rkt              底部窗口堆叠：layer 上下堆叠、同层左右拆分、weight/ratio、平铺布局
+    focus.rkt              焦点顺序/循环：input -> 底部 stack 顺序
+    input-view.rkt         输入区纯视图（editor + prompt + mode + workspace + layout）
+    input-mode.rkt         shell / sexp 输入模式定义
+    workspace.rkt          终端/可用区/输入区几何与底部 dock reserve
+    prompt-sync.rkt        prompt/face 与 mode/cwd/theme 同步辅助
+  render/                  纯渲染模型与默认渲染器
+    default-view.rkt       默认纯渲染器：ui-render -> screen
+    geometry.rkt           rect / run / cursor / screen
+    styled.rkt             styled-line / face / rgb
+    viewport.rkt           vrow / viewport 投影
+    frame.rkt              screen diff -> op IR
+    op.rkt                 语义终端操作 IR
+    prompt.rkt             prompt-spec -> styled-line（ANSI/ops 解析）
+    theme.rkt              role -> face、主题预设
+    syntax-theme.rkt       syntax role -> face（尊重 profile theme override）
+    sexp-theme.rkt / shell-theme.rkt  输入模式语义 layer 合成
+  profile/                 可 overlay 的显示配置与解析
+    display-profile.rkt    theme / prompt / keymap / input-modes / commands
+    profile-view.rkt       profile -> keymap / prompt / theme face 解析
+  apps/                    基于核心结构的应用窗口/行为
+    completion.rkt         补全应用：纯模型 + 投影到统一底部窗口 + 交互动作
+    docs.rkt               文档窗口应用：docs 状态投影 + C-d 切换 + C-x d 查询 + 异步结果
+
+docs/                      文档领域（目标解析、模型、man、Racket 文档、协议/helper）
+  model.rkt / target.rkt / command-docs.rkt
+  man.rkt / racket-docs.rkt / doc-html.rkt
+  service.rkt / protocol.rkt / async.rkt / helper-main.rkt
+
+os/linux/
+  child-manager.rkt        统一子进程登记/等待/回收（单 owner waitpid）
+  helper-process.rkt       独立 helper 进程 supervisor（pipe 协议、独立 pgroup）
+  process.rkt / signal.rkt / fd.rkt / ffi.rkt / termios.rkt
 
 output/
   host.rkt            display-host + present-screen!（screen diff -> sink）
@@ -48,7 +71,8 @@ output/
 
 app/
   tui-loop.rkt        唯一 TUI host loop：input pump + signal + 领域 API 调用
-  session-capabilities.rkt  真实 ui-capabilities 实现（lease、terminal、snapshot）
+  session-capabilities.rkt  真实 ui-capabilities 实现（lease、terminal、snapshot、docs）
+  docs-runtime.rkt    懒启动 docs helper 进程 + supervisor/mailbox
   lease-runtime.rkt   前台 lease 下执行 shell/s-exp
   snapshot-ops.rkt    会话快照文件 IO（只换 config-env，不动 runtime）
   signal-support.rkt  signalfd 事件汇总（TERM/HUP + SIGCHLD）
@@ -61,47 +85,76 @@ app/
 
 ## 3. 核心 API
 
-### 3.1 状态 `ui/state.rkt`
+### 3.1 状态 `ui/core/state.rkt`
 
 ```racket
 (struct ui-state
-  (input                 ; input-view
+  (input                 ; input-view：live 输入区
    notices               ; listof string (state only for now)
    running?              ; boolean
    theme                 ; hash role -> face
-   windows)              ; window-state: 窗口列表 + 焦点窗口 id
+   stack                 ; bottom-stack：底部窗口层 + 焦点 id
+   key-prefix)           ; #f | 'c-x：两键命令前缀（如 C-x d）
   #:transparent)
 ```
 
-纯状态操作：
+输入时状态窗口只有**底部窗口**一种：`input` 是独立输入区，不属于底部窗口
+列表；所有状态窗口放在 `stack` 中。`bottom-stack`：
+
+```racket
+(struct bottom-slot  (window weight))      ; 同层宽度按 weight/ratio 分配
+(struct bottom-layer (id slots height))    ; 一层横向 band；height #f=自动
+(struct bottom-stack (layers focus))       ; layers 从上到下；focus='input|window-id
+```
+
+- 每一层上下堆叠；同一层可放多个窗口左右拆分，宽度按正数 weight 归一化分配。
+- 层高：固定 `height` 优先；否则取可见窗口 `preferred-height` 最大值；
+  都没有默认 3。
+- 空间不足时从底部层往上分配，输入区永远至少保留 1 行，上层放不下会被裁掉。
+- 所有底部窗口统一为 `window = editor-state(view + 无限 edit 世界) +
+  top-line/left-column 视口偏移 + 可见/可聚焦/是否显示光标/边框/meta`。
+  `show-cursor? = #f` 的窗口在聚焦时不产生窗口光标，终端光标随之隐藏。
+  窗口不存 rect，rect 由 `layout-bottom-stack` 派生。
+- `focus` 是 `'input` 或某个可见可聚焦窗口 id；隐藏/移除/不可聚焦自动回退 `'input`。
+- 核心不实现窗口业务编辑/输入策略；应用更新 window 的 document/selection/meta，
+  核心提供布局、焦点、view 滚动和通用渲染。
+
+核心状态 API：
 
 ```racket
 ui-state-set-input / ui-state-set-notices / ui-state-set-theme
 ui-state-clear-notices
 ui-state-resize / ui-state-set-mode / ui-state-toggle-mode
 ui-state-reset-input / ui-state-set-input-view-text
-ui-state-windows / ui-state-set-windows / ui-state-focus-id / ui-state-focus-window
-ui-state-set-focus / ui-state-completion / ui-state-set-completion
-ui-state-sync-windows
+
+ui-state-stack / ui-state-set-stack / ui-state-layout
+ui-state-add-bottom-window / ui-state-add-bottom-layer
+ui-state-split-window / ui-state-remove-window / ui-state-remove-layer
+ui-state-update-window / ui-state-set-window-text / ui-state-set-window-visible
+ui-state-set-window-weight / ui-state-set-layer-height
+
+ui-state-focus-id / ui-state-focus-window / ui-state-set-focus
+ui-state-completion / ui-state-set-completion
 ```
 
-默认窗口：`input`（输入区，depth 0）与 `completion`（底部补全文档，depth 10）。
-两者是**平铺**关系：补全窗口出现时，输入窗口底部向上收缩（workspace dock
-reserve），输入区不会落在补全窗口下面；补全窗口占终端底部行。补全文档窗口
-可见/可聚焦但默认不抢焦点；隐藏/移除聚焦窗口时焦点自动回退到下一个可见
-可聚焦窗口。
-
-补全 dock 高度变化会改变输入区 `layout-input` 的 `scroll-origin`；controller
-在完成补全刷新后比较新旧 origin，需要时调用 `scroll-up!` capability，把真实
-终端内容向上滚动/送入 scrollback，从而给底部窗口腾出空间而不覆盖历史。
-发生上滚后 controller 会把输入视图的 anchor 稳定到新的物理 top-row，后续
-收起 dock / 输入变短不会把输入行再弹回旧底部锚点，避免在历史和输入之间留下
-空行、以及反复开合补全时把空行不断推进 scrollback。
+stack 总高度会作为 input-view 的 bottom dock reserve，输入区始终平铺在底部
+窗口上方；高度变化导致 `layout-input` 的 `scroll-origin` 上移时，controller
+调用 `scroll-up!` capability 把真实终端内容向上滚动，且滚动后把 input anchor
+稳定到新的物理 top-row，避免在历史与输入之间留下空行或反复滚动空行。
 
 `input-view` 自己持有：editor document/selection、prompt-line、mode/locked?、
 workspace（terminal/usable/input-window 几何）、anchor、face override。
 
-### 3.2 上下文与能力 `ui/context.rkt`
+底部布局结果：
+
+```racket
+(struct bottom-layout
+  (input-rect stack-rect layer-rects window-rects total-height))
+```
+
+`ui-state-layout` 从 state 纯计算得到当前 input rect、各层 rect、各窗口 rect。
+
+### 3.2 上下文与能力 `ui/core/context.rkt`
 
 ```racket
 (struct ui-capabilities
@@ -121,7 +174,7 @@ workspace（terminal/usable/input-window 几何）、anchor、face override。
 `make-ui-capabilities` 接受全部 keyword 参数并校验为 procedure。测试注入 fake，
 真实运行由 `app/session-capabilities.rkt` 提供 lease/terminal/snapshot 实现。
 
-### 3.3 领域 API `ui/controller.rkt`
+### 3.3 领域 API `ui/core/controller.rkt`
 
 ```racket
 ;; 构造默认状态
@@ -135,9 +188,8 @@ workspace（terminal/usable/input-window 几何）、anchor、face override。
 (ui-cancel        state context)
 (ui-toggle-mode   state context)
 (ui-set-theme     state context theme)
-(ui-focus-window  state context id)        ; 焦点切换（隐藏/不可聚焦目标 no-op）
-(ui-focus-move    state context dir)       ; up/down/left/right 几何最近
-(ui-focus-cycle   state context [step])    ; 按窗口序循环
+(ui-focus-window  state context id)        ; 焦点切换（'input | window-id；不可聚焦 no-op）
+(ui-focus-cycle   state context [step])    ; 按 input -> 底部 stack 顺序循环
 
 ;; 纯状态/CSS 更新
 (ui-resize state rows cols) -> state'
@@ -158,19 +210,26 @@ submit-plan
                   + 更新 session + reclaim/reset
 ```
 
-编辑输入通过 `editor` 命令体系完成：`ui-handle-key` 先按**焦点窗口 kind** 选择
-keymap layers（输入区 `mode/editor/global`，补全文档 `completion/global`）→
-自定义 profile 命令或内置 UI 命令或 editor command → 得到 `transition` outcome →
-`submit/cancel/toggle` 交给 controller，其它 outcome 更新 `input-view`、自动
-shell/sexp 模式、同步 prompt 并刷新补全。
+编辑输入通过 `editor` 命令体系完成：`ui-handle-key` 先按**焦点**选择行为
+（输入区 `mode/editor/global`、补全窗口 `completion/global`、其它底部窗口
+只走全局命令 + 核心 view 滚动）→ 自定义 profile 命令或内置 UI 命令或 editor
+command → outcome 处理。
 
-补全文档打开时（即使焦点仍在输入区）它临时拥有交互键：
-`Up/Down` 移动候选、`Tab` 下一个、`Enter` 接受候选、`Esc`/`C-g` 关闭；
-`C-o` 打开/聚焦补全文档，`F6` 循环焦点，`M-方向` 方向移动焦点。补全聚焦时
-输入普通字符会自动回到输入区继续编辑。候选池默认来自 config-env 的 shell
-绑定/变量（shell 模式）或命令定义 + 常用 s-expr 词（sexp 模式）。
+核心对普通底部窗口只提供 **view 滚动**：Up/Down/PgUp/PgDn 纵向滚动、
+Left/Right 横向滚动；文档编辑与业务键由应用自己处理。
+补全窗口是应用实例：打开时（即使焦点仍在输入区）临时拥有
+`Up/Down/Tab/Enter/Esc/C-g`；`C-o` 打开/聚焦补全。
+文档窗口是应用实例：`C-d` 唤出/关闭文档窗口，`C-x d` 始终查询输入光标处
+命令/标识符（即使补全展开也不受选中候选影响；docs 已打开时补全选中项变化会
+follow 更新文档；不抢输入焦点；全局 `C-g` 可关闭 docs）；
+聚焦文档窗口时 `C-left` / `C-right`（或 `C-p` / `C-n`）切换历史、`C-l` 锁定、`C-g` 或 `Esc` 关闭，
+其余方向键走核心 view 滚动。
+焦点切换统一用按键 `C-Up` / `C-Down`，按输入区 + 底部窗口堆叠顺序
+（input -> layers top-to-bottom / windows left-to-right）循环前进/后退。
+补全聚焦时输入普通字符会回到输入区继续输入。
+鼠标/滚轮暂不接入（开启 mouse tracking 会阻止终端原生 scrollback）。
 
-### 3.4 渲染 `ui/default-view.rkt`
+### 3.4 渲染 `ui/render/default-view.rkt`
 
 ```racket
 (ui-render state context) -> screen
@@ -180,15 +239,27 @@ shell/sexp 模式、同步 prompt 并刷新补全。
 流程：
 
 ```text
-input-view layout (tiled input rect) -> styled lines/viewport/runs -> base screen
-  + visible non-input windows by (depth, list order)
-  + completion document layout -> bottom tiled window (non-overlapping)
-  -> focus-aware cursor (input cursor or focused completion cursor)
+input-view layout (top input rect) -> styled lines/viewport/runs -> base screen
+  + bottom-stack layout:
+      每一层按 rect 平铺，层内按 weight 左右拆分
+      每个窗口从统一 editor-state document 绘制：
+        top-line / left-column 裁剪到 content rect（细实线边框）
+        可选 meta['line-faces] 逐行语义 face
+  -> focus-aware cursor（输入区光标或聚焦窗口 editor 光标）
 ```
 
-补全文档窗口固定在终端底部，高度随候选数（最多 6 行内容 + 边框）变化，
-并从输入窗口底部预留同样高度；渲染只吃 `window-state` 的几何和
-`completion-state`。notices 暂只保留状态。
+文档应用把自己的 `docs-state` 放在 window.meta['docs']，把文档行投影到
+window.editor，把 `docs-title/docs-section/docs-body/...` 行 face 放在
+meta['line-faces']；外部命令 man 与 Racket 库文档由独立 helper 进程
+异步计算，通过 `ui-capabilities` 的 docs-submit/drain/ready 与 tui-loop 的
+docs-ready 事件回灌，不阻塞输入循环。
+
+补全应用把自己的 `completion-state` 放在 window.meta['completion]，同时将
+候选写入 window.editor document、选中行写入 selection、滚动写入 top-line、
+`preferred-height = min(count, 6) + 2`，`meta['line-faces]` 标记选中行；
+补全和文档窗口都设置 `show-cursor? = #f`，聚焦时不显示窗口/终端光标。
+核心渲染器不认识 completion；文档/notice/env diff 等窗口同样只需更新
+统一 window 的 document/meta。notices 暂只保留状态。
 
 `screen`、`styled-line`、`op IR` 是渲染数据值；ANSI 只在 `output/sink.rkt` 生成。
 
@@ -210,6 +281,15 @@ loop:
 
 宿主只做：读 TUI 事件、调用领域 API、执行注入能力、screen diff 输出。
 没有任何 effect 解释器或 follow-up event 队列。
+
+> ⚠️ 信号/进程不变量：shell 主进程依赖 signalfd 接收 SIGCHLD。所有主进程
+> 子进程由 `os/linux/child-manager.rkt` 统一登记/回收；可能的阻塞或第三方
+> 异步能力（如 docs helper）必须运行在独立 helper OS 进程（
+> `os/linux/helper-process.rkt`）中。主进程不得使用 Racket `subprocess` 或
+> 任何解除 SIGCHLD 阻塞的线程；正常路径纯事件驱动，仅保留每 5 分钟一次的
+> watchdog 健康检查/超时重扫兜底。子进程 exit status 只由唯一 owner 消费
+> （前台 wait / job reaper / helper supervisor），不存在会抢走 waitpid 状态
+> 的通用 poll-all。详见 README §6。
 
 ---
 
@@ -260,6 +340,13 @@ event/effect tag。
   输入处理、snapshot 文件 IO、profile key 命令覆盖。
 - `test-tui-host.rkt`：input pump、job notice tracker、真实 session 下的
   headless UI 执行（shell export、s-expr、exit、notice）。
-- `test-window-focus.rkt`：多窗口状态/命中/焦点回退、方向导航与循环、
-  补全前缀/候选/滚动窗口/底部布局、输入时弹出补全文档、焦点绑定按键分发。
+- `test-window-focus.rkt`：统一 window(view+edit)、底部 stack 层/左右拆分/
+  weight、平铺布局与溢出裁剪、焦点顺序/循环、补全窗口投影/光标隐藏、
+  通用文档窗口 view 滚动与可选光标、输入区/底部 stack 状态 API。
+- `test-docs.rkt`：文档目标解析、状态/历史/锁定、异步请求/结果、`C-d`
+  切换、`C-x d` 查询、补全 follow 联动、宽字符渲染、helper 进程/child manager
+  与信号屏蔽字守卫。
+- `test-job-control.rkt` / `test-env.rkt` / `test-runner.rkt` /
+  `test-sexp-eval.rkt` / `test-shell-syntax.rkt`：shell 语法/执行/作业控制、
+  环境快照与 session 边界。
 - `ui-helpers.rkt`：fake capabilities/session/context 测试工具。

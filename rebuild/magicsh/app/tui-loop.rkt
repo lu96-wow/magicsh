@@ -10,6 +10,7 @@
 ;;;   * release/restore the terminal lease through injected capabilities
 
 (require racket/list
+         racket/string
          (prefix-in tui: tui)
          "../env/runtime.rkt"
          "../os/linux/signal.rkt"
@@ -18,11 +19,12 @@
          "../jobs/table.rkt"
          "../jobs/notices.rkt"
          "../session.rkt"
-         "../ui/state.rkt"
-         "../ui/context.rkt"
-         "../ui/controller.rkt"
-         "../ui/default-view.rkt"
-         "../ui/geometry.rkt"
+         "../ui/core/state.rkt"
+         "../ui/core/context.rkt"
+         "../ui/core/controller.rkt"
+         "../ui/apps/docs.rkt"
+         "../ui/render/default-view.rkt"
+         "../ui/render/geometry.rkt"
          "../output/host.rkt"
          "../os/signals.rkt"
          "input-pump.rkt"
@@ -41,7 +43,9 @@
   (define sig-wake (signal-monitor-evt))
   (define pump (make-input-pump (λ () (tui:read-event))))
   (define input-wake (input-pump-evt pump))
+  (define docs-wake ((ui-capabilities-docs-ready capabilities)))
   (define active-session (box session0))
+  (define mask-warned? (box #f))
 
   (define (session-jr sess)
     (runtime-env-job-runtime (session-runtime-env sess)))
@@ -69,6 +73,7 @@
 
   (define (finish! code sess)
     (input-pump-stop! pump)
+    (with-handlers ([exn? void]) ((ui-capabilities-docs-stop capabilities)))
     (sync-jobs! sess)
     (with-handlers ([exn? void]) (session-hup-jobs! sess))
     code)
@@ -105,8 +110,48 @@
   (define (loop state ctx rows cols need-reap? last-screen)
     (set-box! active-session (ui-context-session ctx))
     (input-pump-arm! pump)
-    (define ready (sync input-wake sig-wake))
+    ;; Normal event path is signalfd/input/docs only.  A 5-minute watchdog is
+    ;; a last-resort health check, not a periodic poll loop.  It rescans job
+    ;; pids through the job reaper (the single status owner); never use a
+    ;; generic poll-all here because reaping a child behind its owner would
+    ;; turn that owner's waitpid into ECHILD and strand the job entry.
+    (define tick-wake
+      (handle-evt
+       (alarm-evt (+ (current-milliseconds) shell-watchdog-interval-ms))
+       (λ (_) 'tick)))
+    (define ready (sync input-wake sig-wake docs-wake tick-wake))
     (cond
+      [(eq? ready 'tick)
+       ;; 5-minute watchdog: recover job state by per-job waitpid rescan if a
+       ;; SIGCHLD invariant was somehow broken, and warn once if any
+       ;; main-process thread unblocked shell signals.
+       (define lines (poll-notice-lines! (ui-context-session ctx)))
+       (define violations (shell-signal-mask-violations))
+       (define lines*
+         (if (and (pair? violations) (not (unbox mask-warned?)))
+             (begin
+               (set-box! mask-warned? #t)
+               (append lines
+                       (list (format "warning: shell signal mask invariant broken (threads: ~a)"
+                                     (string-join violations " ")))))
+             lines))
+       (define state* (if (null? lines*) state (ui-notice state lines*)))
+       (cond
+         [(null? lines*)
+          (loop state* ctx rows cols #f last-screen)]
+         [else
+          (define screen
+            (render-and-present! state* ctx rows cols last-screen #f))
+          (loop state* ctx rows cols #f screen)])]
+      [(eq? ready 'docs)
+       (define results ((ui-capabilities-docs-drain
+                         (ui-context-capabilities ctx))))
+       (define state*
+         (for/fold ([s state]) ([res (in-list results)])
+           (ui-docs-receive s res)))
+       (define screen
+         (render-and-present! state* ctx rows cols last-screen #f))
+       (loop state* ctx rows cols #f screen)]
       [(eq? ready 'signal)
        (define-values (shutdown chld?) (drain-shell-signals!))
        (cond
@@ -152,8 +197,15 @@
           (loop state ctx rows cols need-reap? last-screen)])]))
 
   (with-handlers
-      ([shell-signaled?
+      ([(λ (e) (shell-signaled? e))
         (λ (e)
           (finish! (+ 128 (shell-signaled-signal e))
-                   (unbox active-session)))])
+                   (unbox active-session)))]
+       [(λ (_) #t)
+        (λ (e)
+          ;; Unexpected host-loop exception: still stop docs helper, refresh
+          ;; jobs and HUP live jobs before boot restores the terminal.
+          (with-handlers ([exn? void])
+            (finish! 1 (unbox active-session)))
+          (raise e))])
     (loop state0 ctx0 r0 c0 #t last0)))

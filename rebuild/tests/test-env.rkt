@@ -10,7 +10,7 @@
          "../magicsh/env/effective.rkt"
          "../magicsh/env/diff.rkt"
          "../magicsh/env/snapshot.rkt")
-(require "../magicsh/ui/display-profile.rkt")
+(require "../magicsh/ui/profile/display-profile.rkt")
 
 (test-case "default config-env exposes core builtins and external commands"
   (check-true (config-env-has-def? default-config-env 'echo))

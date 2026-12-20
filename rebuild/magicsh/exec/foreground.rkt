@@ -13,6 +13,7 @@
 (require "../os/linux/fd.rkt"
          "../os/linux/signal.rkt"
          "../os/linux/process.rkt"
+         "../os/linux/child-manager.rkt"
          "../os/signals.rkt")
 
 (provide wait-pids-foreground!)
@@ -27,13 +28,14 @@
   (define tty? (tty-fd? 0))
   (when (and pgid tty?)
     (tcsetpgrp! 0 pgid))
+  (define mgr default-child-manager)
   (define statuses (make-hasheqv))
   (define stopped-rev '())
   (define (scan! remaining)
     (define still '())
     (for ([pid (in-list remaining)])
       (define-values (kind val)
-        (wait-pid-status pid (bitwise-ior WNOHANG WUNTRACED)))
+        (child-manager-wait-pid! mgr pid (bitwise-ior WNOHANG WUNTRACED)))
       (case kind
         [(running continued)
          (set! still (cons pid still))]
@@ -53,21 +55,28 @@
       (let loop ([remaining pids])
         (define still (scan! remaining))
         (unless (null? still)
-          (define events (wait-signal-events!))
-          (for ([ev (in-list events)])
-            (case (signal-event-name ev)
-              [(term hup)
-               (when pgid
-                 (send-signal-pgrp! pgid SIGHUP)
-                 (send-signal-pgrp! pgid SIGCONT))
-               (raise (shell-signaled "shell terminated by signal" (current-continuation-marks) (signal-event-number ev)))]
-              [(int quit)
-               ;; A terminal signal meant for the foreground job may race the
-               ;; tcsetpgrp handoff; forward it to the job group and keep
-               ;; waiting for the job's actual status.
-               (when pgid
-                 (send-signal-pgrp! pgid (signal-event-number ev)))]
-              [else (void)]))
+          ;; Normal path is event-driven on signalfd.  A 5-minute watchdog
+          ;; timeout is only a last-resort defense: if a SIGCHLD invariant is
+          ;; ever broken, rescan waitpid instead of hanging forever.
+          (define ready
+            (sync/timeout (/ shell-watchdog-interval-ms 1000.0)
+                          (signal-monitor-evt)))
+          (when ready
+            (define events (drain-signal-events!))
+            (for ([ev (in-list events)])
+              (case (signal-event-name ev)
+                [(term hup)
+                 (when pgid
+                   (send-signal-pgrp! pgid SIGHUP)
+                   (send-signal-pgrp! pgid SIGCONT))
+                 (raise (shell-signaled "shell terminated by signal" (current-continuation-marks) (signal-event-number ev)))]
+                [(int quit)
+                 ;; A terminal signal meant for the foreground job may race the
+                 ;; tcsetpgrp handoff; forward it to the job group and keep
+                 ;; waiting for the job's actual status.
+                 (when pgid
+                   (send-signal-pgrp! pgid (signal-event-number ev)))]
+                [else (void)])))
           (loop still))))
     (λ ()
       (when (and pgid tty?)

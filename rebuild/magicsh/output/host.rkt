@@ -8,7 +8,7 @@
 ;;;
 ;;; ANSI serialization remains exclusively in output/sink.rkt.
 
-(require "../ui/frame.rkt"
+(require "../ui/render/frame.rkt"
          "sink.rkt")
 
 (provide

@@ -3,7 +3,7 @@ RACKET ?= racket
 .PHONY: compile test test-unit run run-repl clean
 
 compile:
-	raco make demo.rkt repl.rkt
+	raco make demo.rkt repl.rkt magicsh/docs/helper-main.rkt
 
 test: compile test-unit
 

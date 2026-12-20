@@ -5,8 +5,8 @@
 ;;; Derive execution-time views from (config-env + runtime-env).
 ;;; This is a pure function: it does not mutate Racket's process cwd/env.
 
-(require "../env/config.rkt"
-         "../env/runtime.rkt")
+(require "config.rkt"
+         "runtime.rkt")
 
 (provide
  effective-process-env

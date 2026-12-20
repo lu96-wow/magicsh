@@ -10,13 +10,13 @@
          "../magicsh/exec/host.rkt"
          "../magicsh/exec/io.rkt"
          "../magicsh/session.rkt"
-         "../magicsh/ui/display-profile.rkt"
-         "../magicsh/ui/context.rkt"
-         "../magicsh/ui/controller.rkt"
-         "../magicsh/ui/state.rkt"
-         "../magicsh/ui/input-view.rkt"
-         "../magicsh/ui/geometry.rkt"
-         "../magicsh/ui/styled.rkt")
+         "../magicsh/ui/profile/display-profile.rkt"
+         "../magicsh/ui/core/context.rkt"
+         "../magicsh/ui/core/controller.rkt"
+         "../magicsh/ui/core/state.rkt"
+         "../magicsh/ui/core/input-view.rkt"
+         "../magicsh/ui/render/geometry.rkt"
+         "../magicsh/ui/render/styled.rkt")
 
 (provide
  make-memory-io
@@ -57,7 +57,11 @@
                       #:run-source [run-source #f]
                       #:run-sexp [run-sexp #f]
                       #:save-snapshot [save-snapshot #f]
-                      #:load-snapshot [load-snapshot #f])
+                      #:load-snapshot [load-snapshot #f]
+                      #:docs-submit [docs-submit #f]
+                      #:docs-drain [docs-drain #f]
+                      #:docs-ready [docs-ready #f]
+                      #:docs-stop [docs-stop #f])
   (define log (box '()))
   (define (record! x) (set-box! log (cons x (unbox log))))
   (define cursor-queue (box cursor-results))
@@ -92,7 +96,16 @@
      (or load-snapshot
          (λ (sess path)
            (record! (list 'load-snapshot path))
-           (values sess (format "loaded ~a" path))))))
+           (values sess (format "loaded ~a" path))))
+     #:docs-submit
+     (or docs-submit
+         (λ (req) (record! (list 'docs-submit req))))
+     #:docs-drain
+     (or docs-drain (λ () '()))
+     #:docs-ready
+     (or docs-ready (λ () (never-evt)))
+     #:docs-stop
+     (or docs-stop (λ () (void)))))
   (define sess (make-test-session #:cfg cfg #:profile profile #:cwd cwd))
   (define ctx (make-ui-context sess profile caps))
   (define st (make-default-ui-state

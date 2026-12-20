@@ -8,8 +8,8 @@
 
 (require racket/port
          racket/string
-         "../ui/op.rkt"
-         "../ui/styled.rkt")
+         "../ui/render/op.rkt"
+         "../ui/render/styled.rkt")
 
 (provide
  ops->bytes

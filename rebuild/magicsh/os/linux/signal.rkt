@@ -13,7 +13,10 @@
 ;;; This module deliberately does not use Racket signal handlers or raise
 ;;; exn:break?.  Shell-level interpretation is in os/signals.rkt.
 
-(require ffi/unsafe
+(require racket/file
+         racket/list
+         racket/string
+         ffi/unsafe
          ffi/unsafe/port
          "ffi.rkt")
 
@@ -21,11 +24,13 @@
  install-signal-ignores!
  install-signal-policy!
  signal-monitor-fd signal-monitor-evt
- drain-signal-events! wait-signal-events!
+ drain-signal-events! wait-signal-events! wait-signal-events/timeout!
  (struct-out signal-event)
  sigemptyset sigaddset SIGNAL-MASK-SIZE
  SIGHUP SIGINT SIGQUIT SIGPIPE SIGKILL SIGTERM SIGCONT SIGSTOP SIGTSTP
- SIGTTIN SIGTTOU SIGCHLD SIGWINCH SIGXCPU SIGXFSZ)
+ SIGTTIN SIGTTOU SIGCHLD SIGWINCH SIGXCPU SIGXFSZ
+ required-shell-signal-mask shell-signal-mask-violations shell-signal-mask-ok?
+ shell-watchdog-interval-ms)
 
 (define SIGHUP 1)
 (define SIGINT 2)
@@ -134,3 +139,52 @@
         (begin
           (sync (signal-monitor-evt))
           (loop)))))
+
+;; Poll-wait variant: returns immediately when events are pending, otherwise
+;; waits up to timeout-ms and returns '() (empty) if nothing arrived.  Callers
+;; loop and rescan waitpid so lost SIGCHLD can never deadlock the shell.
+(define (wait-signal-events/timeout! timeout-ms)
+  (define pending (drain-signal-events!))
+  (if (pair? pending)
+      pending
+      (begin
+        (sync/timeout (/ (max 0 timeout-ms) 1000.0)
+                      (signal-monitor-evt))
+        (drain-signal-events!))))
+
+;; ── runtime invariant guard ───────────────────────────────────────────
+
+;; The shell's signalfd/job-control model assumes every OS thread in the shell
+;; process blocks these termination/child signals.  Helper work that may use
+;; Racket subprocess or foreign threads belongs in a separate helper process;
+;; this guard catches accidental in-process thread creation early.
+(define required-shell-signal-mask
+  (for/fold ([m 0]) ([sig (in-list (list SIGHUP SIGINT SIGQUIT SIGTERM SIGCHLD))])
+    (bitwise-ior m (arithmetic-shift 1 (sub1 sig)))))
+
+(define (read-task-sigblk status-path)
+  (with-handlers ([exn? (λ (_) #f)])
+    (define line
+      (for/first ([l (in-list (string-split (file->string status-path) "\n"))]
+                  #:when (string-prefix? l "SigBlk:"))
+        l))
+    (and line
+         (string->number (string-trim (substring line 7)) 16))))
+
+(define (shell-signal-mask-violations)
+  (with-handlers ([exn? (λ (_) '())])
+    (for/list ([task (in-list (directory-list "/proc/self/task"))]
+               #:do [(define status (build-path "/proc/self/task" task "status"))
+                     (define mask (read-task-sigblk (path->string status)))]
+               #:when (and mask
+                           (not (= (bitwise-and mask required-shell-signal-mask)
+                                   required-shell-signal-mask))))
+      (path->string task))))
+
+(define (shell-signal-mask-ok?)
+  (null? (shell-signal-mask-violations)))
+
+;; Event-driven paths wait on signalfd with no polling.  A 5-minute timeout /
+;; watchdog is only a last-resort defense so a broken signal invariant cannot
+;; hang the shell forever.
+(define shell-watchdog-interval-ms (* 5 60 1000))

@@ -14,8 +14,8 @@
          "../racket/context.rkt"
          "../exec/host.rkt"
          "../exec/io.rkt"
-         "../ui/display-profile.rkt"
-         "../ui/controller.rkt"
+         "../ui/profile/display-profile.rkt"
+         "../ui/core/controller.rkt"
          "../session.rkt"
          "tui-loop.rkt")
 

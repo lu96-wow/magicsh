@@ -1,0 +1,538 @@
+#lang racket
+
+;;; magicsh/ui/core/controller.rkt
+;;;
+;;; Domain API for the default REPL UI.  State is immutable; capability
+;;; functions (run command/sexp, cursor query, terminal commit/scroll, snapshot
+;;; IO) are injected through ui-context.  Actions return
+;;;
+;;;   (values state' context' exit-code-or-#f)
+;;;
+;;; There is no generic event/effect ADT or interpreter loop here.
+;;;
+;;; Input is focus-bound: ui-handle-key resolves the focused window and
+;;; dispatches through that window kind's keymap layers.  When the completion
+;;; document is open it also owns navigation/accept/close keys while focus
+;;; stays in the input window (matching edit-tui's completion key owner).
+
+(require racket/list
+         racket/string
+         (prefix-in tui: tui)
+         "../../env/config.rkt"
+         "../../session.rkt"
+         "../../editor/model.rkt"
+         "../../editor/state.rkt"
+         "../../editor/keymap.rkt"
+         "../../editor/command.rkt"
+         "../../editor/commands.rkt"
+         "../../editor/dispatch.rkt"
+         "../../editor/edit.rkt"
+         "../../editor/sexp-scan.rkt"
+         "../../syntax/parser.rkt"
+         "state.rkt"
+         "context.rkt"
+         "../profile/profile-view.rkt"
+         "../profile/display-profile.rkt"
+         "prompt-sync.rkt"
+         "../render/theme.rkt"
+         "input-view.rkt"
+         "../render/geometry.rkt"
+         "window.rkt"
+         "stack.rkt"
+         "focus.rkt"
+         "../apps/completion.rkt"
+         "../apps/docs.rkt")
+
+(provide
+ make-default-ui-state
+ ui-submit-plan
+ ui-handle-key
+ ui-handle-paste
+ ui-submit
+ ui-cancel
+ ui-toggle-mode
+ ui-notice
+ ui-resize
+ ui-clear-notices
+ ui-set-theme
+ ui-focus-window
+ ui-focus-cycle)
+
+;; ── initial state / prompt sync ───────────────────────────────────────
+
+(define (make-default-ui-state profile
+                               #:rows [rows 24]
+                               #:cols [cols 80]
+                               #:reserve [reserve 0]
+                               #:anchor-row [anchor-row 0]
+                               #:anchor-col [anchor-col 0]
+                               #:cwd [cwd (current-directory)]
+                               #:theme [theme #f])
+  (define active-theme (or theme (resolve-theme profile)))
+  (define editor
+    (editor-set-keymap (default-editor) (profile->keymap profile)))
+  (define prompt (profile-prompt-line profile 'shell active-theme cwd))
+  (define iv (make-input-view
+              #:editor editor
+              #:prompt-line prompt
+              #:mode 'shell
+              #:locked? #f
+              #:rows rows #:cols cols #:reserve reserve
+              #:anchor-row anchor-row #:anchor-col anchor-col
+              #:face-override (theme-face-override active-theme)))
+  (ui-state-install-docs
+   (ui-state-install-completion (make-ui-state iv '() #f active-theme))))
+
+(define (reset-input-for-prompt st ctx)
+  (define iv (ui-state-input st))
+  (define iv* (input-view-reset iv))
+  (define iv** (if (input-view-locked? iv*)
+                   iv*
+                   (input-view-set-mode iv* 'shell #f)))
+  (define st1 (ui-completion-close st))
+  (ui-sync-input-prompt (ui-state-set-input st1 iv**) ctx))
+
+(define (sexp-editor-ready? ed)
+  (define src (editor-text ed))
+  (define scan (scan-sexp-text src))
+  (define sel (editor-primary ed))
+  (define p (selection-point sel))
+  (and (sexp-scan-complete? scan)
+       (selection-empty? sel)
+       (cursor-at-document-end? src (cons (point-line p) (point-column p)))))
+
+;; ── pure mode / state helpers ─────────────────────────────────────────
+
+(define (ui-notice st lines)
+  (ui-state-set-notices st
+                        (append (ui-state-notices st) lines)))
+
+(define (ui-resize st rows cols)
+  (ui-state-resize st rows cols))
+
+(define (ui-clear-notices st)
+  (ui-state-clear-notices st))
+
+(define (ui-cancel st ctx)
+  (values (reset-input-for-prompt st ctx) ctx #f))
+
+(define (ui-toggle-mode st ctx)
+  (define st1 (ui-completion-close (ui-state-toggle-mode st)))
+  (values (ui-sync-input-prompt st1 ctx) ctx #f))
+
+(define (ui-set-theme st ctx theme)
+  (values (ui-state-with-theme st ctx theme) ctx #f))
+
+;; ── focus actions ─────────────────────────────────────────────────────
+
+;; Completion owns Enter/Up/Down while open even if focus stays in the input
+;; area.  When focus moves to another application window (e.g. docs), close the
+;; transient completion so it cannot keep stealing Enter after focus returns to
+;; the input line.
+(define (focus-target-kind st id)
+  (and id
+       (not (eq? id 'input))
+       (not (eq? id 'completion))
+       (let ([w (bottom-stack-ref (ui-state-stack st) id)])
+         (and w (window-kind w)))))
+
+(define (prepare-focus st id)
+  (if (eq? (focus-target-kind st id) 'docs)
+      (ui-completion-close st)
+      st))
+
+(define (completion-selected-candidate st)
+  (define cs (ui-state-completion st))
+  (and (completion-state-open? cs)
+       (let ([cands (completion-state-candidates cs)])
+         (and (pair? cands)
+              (list-ref cands
+                        (min (completion-state-index cs)
+                             (sub1 (length cands))))))))
+
+;; Completion links to the docs window when it is already open: changing the
+;; selected candidate follows it in 'follow mode (locked docs stay put, failed
+;; lookups show that candidate's own diagnostic).  Never auto-opens docs.
+(define (sync-docs-with-completion st ctx)
+  (cond
+    [(not (ui-docs-open? st)) st]
+    [else
+     (define cand (completion-selected-candidate st))
+     (if cand (ui-docs-query-name st ctx cand 'follow) st)]))
+
+(define (ui-focus-window st ctx id)
+  (define st1 (prepare-focus st id))
+  (values (ui-state-set-focus st1 id) ctx #f))
+
+(define (ui-focus-cycle st ctx [step 1])
+  (define layout (ui-state-layout st))
+  (define to (focus-cycle (ui-state-stack st) layout step))
+  (cond
+    [(not to) (values st ctx #f)]
+    [else
+     (define st1 (prepare-focus st to))
+     (values (ui-state-set-focus st1 to) ctx #f)]))
+
+;; ── key / paste dispatch ──────────────────────────────────────────────
+
+(define (builtin-ui-command name)
+  (case name
+    [(clear-notices)
+     (λ (st ctx _arg) (values (ui-state-clear-notices st) ctx #f))]
+    [(completion-up)
+     (λ (st ctx _arg)
+       (values (sync-docs-with-completion (ui-completion-move st -1) ctx)
+               ctx #f))]
+    [(completion-down)
+     (λ (st ctx _arg)
+       (values (sync-docs-with-completion (ui-completion-move st 1) ctx)
+               ctx #f))]
+    [(completion-next)
+     (λ (st ctx _arg)
+       (values (sync-docs-with-completion (ui-completion-move st 1) ctx)
+               ctx #f))]
+    [(completion-accept)
+     (λ (st ctx _arg) (values (ui-completion-accept st) ctx #f))]
+    [(completion-close)
+     (λ (st ctx _arg) (values (ui-completion-close st) ctx #f))]
+    [(focus-next)
+     (λ (st ctx _arg) (ui-focus-cycle st ctx 1))]
+    [(focus-prev)
+     (λ (st ctx _arg) (ui-focus-cycle st ctx -1))]
+    [(focus-completion)
+     (λ (st ctx _arg)
+       (define st* (ui-completion-open-and-focus st ctx))
+       (define st1 (sync-docs-with-completion st* ctx))
+       (define st2 (maybe-scroll-up! (ui-context-capabilities ctx) st st1))
+       (values st2 ctx #f))]
+    [(toggle-docs)
+     (λ (st ctx _arg)
+       ;; C-d toggles the docs window.  Opening it closes transient completion
+       ;; so completion cannot keep owning Enter after docs appears.
+       (define opening? (not (ui-docs-open? st)))
+       (define st0 (if opening? (ui-completion-close st) st))
+       (define st* (ui-docs-toggle st0))
+       (define st** (maybe-scroll-up! (ui-context-capabilities ctx) st st*))
+       (values st** ctx #f))]
+    [(query-docs)
+     (λ (st ctx _arg)
+       ;; C-x d queries the word/prefix under the input cursor, even when
+       ;; completion is open: the prefix being looked up may not be one of
+       ;; the completion candidates.  Docs replaces completion's transient
+       ;; key ownership afterwards.
+       (define st0 (ui-completion-close st))
+       (define st* (ui-docs-query st0 ctx 'manual))
+       (define st** (maybe-scroll-up! (ui-context-capabilities ctx) st st*))
+       (values st** ctx #f))]
+    [(docs-close)
+     (λ (st ctx _arg) (values (ui-docs-close st) ctx #f))]
+    [(docs-history-prev)
+     (λ (st ctx _arg) (values (ui-docs-history-step st -1) ctx #f))]
+    [(docs-history-next)
+     (λ (st ctx _arg) (values (ui-docs-history-step st 1) ctx #f))]
+    [(docs-toggle-lock)
+     (λ (st ctx _arg) (values (ui-docs-toggle-lock st) ctx #f))]
+    [else #f]))
+
+(define (resolve-ui-command name ctx)
+  (define profile (ui-context-profile ctx))
+  (define override (display-profile-command-ref profile name #f))
+  (if (procedure? override)
+      override
+      (builtin-ui-command name)))
+
+(define (handle-editor-transition st ctx tr)
+  (define old-ed (input-view-editor (ui-state-input st)))
+  (define old-doc (editor-document old-ed))
+  (define ed* (transition-state tr))
+  (define outcome (transition-outcome tr))
+  (define state0
+    (ui-state-set-input st (input-view-set-editor (ui-state-input st) ed*)))
+  (define state1
+    (derive-auto-mode state0 old-doc (editor-document ed*) outcome ctx))
+  (cond
+    [(eq? outcome 'submit) (ui-submit state1 ctx)]
+    [(eq? outcome 'cancel) (ui-cancel state1 ctx)]
+    [(eq? outcome 'toggle-input-mode) (ui-toggle-mode state1 ctx)]
+    [else
+     ;; Refresh completion before comparing scroll-origin: opening/growing the
+     ;; bottom dock shrinks the input window and can push the input upward.
+     (define state2
+       (sync-docs-with-completion (ui-completion-refresh state1 ctx) ctx))
+     (define state3
+       (maybe-scroll-up! (ui-context-capabilities ctx) st state2))
+     (values state3 ctx #f)]))
+
+(define (keymap-layers-for-focus kind mode)
+  (case kind
+    [(completion) '(completion global)]
+    [(docs) '(docs global)]
+    [(input) (list mode 'editor 'global)]
+    [else '(global)]))
+
+;; Core bottom-window key behavior is view-only: applications own editing and
+;; business keys.  Up/Down/PgUp/PgDn scroll vertically, Left/Right horizontally.
+(define (scroll-bottom-window st id key)
+  (define layout (ui-state-layout st))
+  (define w (bottom-stack-ref (ui-state-stack st) id))
+  (define outer (and w (bottom-layout-window-rect layout id)))
+  (cond
+    [(or (not w) (not outer)) st]
+    [else
+     (define inner (window-content-rect w outer))
+     (define ih (max 1 (rect-h inner)))
+     (define delta
+       (case key
+         [(up) (list -1 0)]
+         [(down) (list 1 0)]
+         [(pageup) (list (- ih) 0)]
+         [(pagedown) (list ih 0)]
+         [(left) (list 0 -1)]
+         [(right) (list 0 1)]
+         [else #f]))
+     (cond
+       [(not delta) st]
+       [else
+        (ui-state-update-window
+         st id
+         (λ (win)
+           (window-clamp-view
+            (window-scroll win (car delta) (cadr delta)) ih)))])]))
+
+(define (handle-focused-key st ctx key mods)
+  (define profile (ui-context-profile ctx))
+  (define iv (ui-state-input st))
+  (define mode (input-view-mode iv))
+  (define focus-id (ui-state-focus-id st))
+  (define fw (ui-state-focus-window st))
+  (define kind (if (eq? focus-id 'input)
+                   'input
+                   (and fw (window-kind fw))))
+  ;; Keep completion navigation bound while its document is open in the input
+  ;; window too (edit-tui completion key-owner behavior).
+  (define comp-cmd
+    (and (ui-completion-key-command key mods)
+         (or (eq? kind 'input) (eq? kind 'completion))
+         (ui-completion-key-command key mods)))
+  (cond
+    [(and comp-cmd (ui-completion-open? st))
+     (define handler (resolve-ui-command comp-cmd ctx))
+     (if handler
+         (handler st ctx (cons key mods))
+         (values st ctx #f))]
+    [else
+     (define lkm (profile->keymap profile))
+     (define layers (keymap-layers-for-focus kind mode))
+     (define cmd (keymap-lookup lkm key mods layers))
+     (define ev (tui:key-event key mods))
+     (cond
+       [(command? cmd)
+        (define name (command-name cmd))
+        (define handler (resolve-ui-command name ctx))
+        (cond
+          [handler (handler st ctx (cons key mods))]
+          [(not (eq? kind 'input)) (values st ctx #f)]
+          [else
+           (define tr
+             (parameterize ([current-input-mode mode])
+               (editor-run-command (input-view-editor iv) cmd ev)))
+           (handle-editor-transition st ctx tr)])]
+       [(and (char? key)
+             (not (tui:mods-ctrl? mods))
+             (not (tui:mods-alt? mods)))
+        (cond
+          [(eq? kind 'input)
+           (handle-editor-transition
+            st ctx
+            (outcome-transition
+             (editor-insert-typed (input-view-editor iv) (string key) mode)
+             'handled))]
+          [(eq? kind 'completion)
+           ;; Typing while completion is focused returns to the input window
+           ;; and inserts normally so focus never traps text entry.
+           (define st* (ui-state-set-focus st 'input))
+           (handle-focused-key st* ctx key mods)]
+          [else (values st ctx #f)])]
+       [else
+        (cond
+          [(or (eq? kind 'input) (eq? kind 'completion))
+           (values st ctx #f)]
+          [else
+           (values (scroll-bottom-window st focus-id key) ctx #f)])])]))
+
+(define (ctrl-chord? key mods ch)
+  (and (char? key)
+       (char=? (char-downcase key) ch)
+       (tui:mods-ctrl? mods)
+       (not (tui:mods-alt? mods))
+       (not (tui:mods-shift? mods))))
+
+;; Two-key C-x prefix: C-x d queries docs, any other second key cancels the
+;; prefix and is swallowed (no accidental text insertion).
+(define (handle-prefix-key st ctx key mods)
+  (define prefix (ui-state-key-prefix st))
+  (cond
+    [(eq? prefix 'c-x)
+     (define st0 (ui-state-set-key-prefix st #f))
+     (cond
+       [(and (char? key)
+             (char=? (char-downcase key) #\d)
+             (not (tui:mods-ctrl? mods))
+             (not (tui:mods-alt? mods))
+             (not (tui:mods-shift? mods)))
+        (define handler (resolve-ui-command 'query-docs ctx))
+        (if handler (handler st0 ctx #f) (values st0 ctx #f))]
+       [else (values st0 ctx #f)])]
+    [(ctrl-chord? key mods #\x)
+     (values (ui-state-set-key-prefix st 'c-x) ctx #f)]
+    [else
+     (handle-focused-key (ui-state-set-key-prefix st #f) ctx key mods)]))
+
+(define (ui-handle-key st ctx key mods)
+  (handle-prefix-key st ctx key mods))
+
+(define (ui-handle-paste st ctx text)
+  (define iv (ui-state-input st))
+  (define ed (input-view-editor iv))
+  (define mode (input-view-mode iv))
+  (define tr (editor-dispatch-event ed (tui:paste-event #"" text) mode))
+  (handle-editor-transition st ctx tr))
+
+;; ── submit helpers ────────────────────────────────────────────────────
+
+(define (derive-auto-mode st old-doc new-doc outcome ctx)
+  (define iv (ui-state-input st))
+  (define iv0
+    (cond
+      [(eq? outcome 'toggle-input-mode) iv]
+      [(eq? old-doc new-doc) iv]
+      [(input-view-locked? iv) iv]
+      [else
+       (define desired (input-mode-of-document new-doc))
+       (if (eq? desired (input-view-mode iv))
+           iv
+           (input-view-set-mode iv desired #f))]))
+  (define st0 (ui-state-set-input st iv0))
+  ;; Prompt depends on mode/cwd/theme/profile, not on buffer text.  Avoid
+  ;; rebuilding it on every keystroke when the mode did not change.
+  (if (eq? iv0 iv)
+      st0
+      (ui-sync-input-prompt st0 ctx)))
+
+(define (state-scroll-origin st)
+  (input-layout-scroll-origin (layout-input (ui-state-input st))))
+
+;; After the physical terminal scrolls up, keep the live input view at its new
+;; physical row instead of letting a later shrink/re-layout snap it back down
+;; to the stale pre-scroll anchor.  Snapping back would leave blank rows
+;; between history and the prompt, and repeated completion open/close cycles
+;; would keep scrolling those blank rows into scrollback.
+(define (stabilize-input-anchor new-state)
+  (define iv (ui-state-input new-state))
+  (define top (input-layout-top-row (layout-input iv)))
+  (if (= top (input-view-anchor-row iv))
+      new-state
+      (ui-state-set-input
+       new-state
+       (input-view-set-anchor iv top (input-view-anchor-col iv)))))
+
+(define (maybe-scroll-up! caps old-state new-state)
+  (define old-origin (state-scroll-origin old-state))
+  (define new-origin (state-scroll-origin new-state))
+  (cond
+    [(< new-origin old-origin)
+     ((ui-capabilities-scroll-up! caps) (- old-origin new-origin))
+     (stabilize-input-anchor new-state)]
+    [else new-state]))
+
+(define (insert-indented-newline st ctx)
+  ;; Close the completion dock first (input window re-expands), then insert the
+  ;; continuation line and refresh completion.  Compare against the original
+  ;; state so any net upward viewport movement still scrolls the terminal.
+  (define st0 (ui-completion-close st))
+  (define iv (ui-state-input st0))
+  (define ed (input-view-editor iv))
+  (define old-doc (editor-document ed))
+  (define mode (input-view-mode iv))
+  (define ed* (editor-insert-newline ed mode))
+  (define iv0 (input-view-set-editor iv ed*))
+  (define state1
+    (sync-docs-with-completion
+     (ui-completion-refresh
+      (derive-auto-mode (ui-state-set-input st0 iv0)
+                        old-doc (editor-document ed*) 'handled ctx)
+      ctx)
+     ctx))
+  (maybe-scroll-up! (ui-context-capabilities ctx) st state1))
+
+;; ── submit ────────────────────────────────────────────────────────────
+
+(define (ui-submit-plan st)
+  (define iv (ui-state-input st))
+  (define ed (input-view-editor iv))
+  (define src (editor-text ed))
+  (define trimmed (string-trim src))
+  (define mode (input-view-mode iv))
+  (cond
+    [(string=? src "") (list 'empty)]
+    [(string=? trimmed "") (list 'newline)]
+    [(eq? mode 'sexp)
+     (if (sexp-editor-ready? ed)
+         (list 'run-sexp src)
+         (list 'newline))]
+    [else
+     (if (shell-incomplete-source? src)
+         (list 'newline)
+         (list 'run-shell src))]))
+
+(define (reclaim-and-reset st ctx)
+  (define caps (ui-context-capabilities ctx))
+  (define (query-and-fix!)
+    (define-values (ok? row col) ((ui-capabilities-query-cursor caps)))
+    (cond
+      [(and ok? (> col 0))
+       ((ui-capabilities-commit-line! caps))
+       ((ui-capabilities-query-cursor caps))]
+      [else (values ok? row col)]))
+  (define-values (ok? row col) (query-and-fix!))
+  (define st* (reset-input-for-prompt (ui-state-set-running st #f) ctx))
+  (if ok?
+      (ui-state-set-input st* (input-view-set-anchor (ui-state-input st*) row col))
+      st*))
+
+(define (ui-submit st ctx)
+  (define plan (ui-submit-plan st))
+  (define caps (ui-context-capabilities ctx))
+  (case (car plan)
+    [(newline)
+     (values (insert-indented-newline st ctx) ctx #f)]
+    [(empty)
+     ((ui-capabilities-commit-line! caps))
+     (values (reclaim-and-reset (ui-completion-close st) ctx) ctx #f)]
+    [(run-shell)
+     ((ui-capabilities-commit-line! caps))
+     (define state1 (ui-completion-close (ui-state-set-running st #t)))
+     (define-values (sess* status exit-code)
+       ((ui-capabilities-run-source caps)
+        (ui-context-session ctx) (cadr plan)))
+     (define ctx* (ui-context-with-session ctx sess*))
+     (cond
+       [exit-code
+        (values (ui-state-set-running state1 #f) ctx* exit-code)]
+       [else
+        (values (reclaim-and-reset state1 ctx*) ctx* #f)])]
+    [(run-sexp)
+     ((ui-capabilities-commit-line! caps))
+     (define state1 (ui-completion-close (ui-state-set-running st #t)))
+     (define-values (sess* status vals exit-code)
+       ((ui-capabilities-run-sexp caps)
+        (ui-context-session ctx) (cadr plan)))
+     (define ctx* (ui-context-with-session ctx sess*))
+     ((ui-capabilities-print-values! caps) vals)
+     (cond
+       [exit-code
+        (values (ui-state-set-running state1 #f) ctx* exit-code)]
+       [else
+        (values (reclaim-and-reset state1 ctx*) ctx* #f)])]
+    [else
+     (values st ctx #f)]))

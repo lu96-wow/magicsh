@@ -19,12 +19,18 @@ make run      # 运行架构演示 demo.rkt
 
 ```text
                      ┌─────────────────────────────────────────────┐
-                     │ ui/state.rkt + ui/context.rkt                │
+                     │ ui/core/state.rkt + ui/core/context.rkt      │
                      │   不可变状态 + 注入 capability 函数          │
-                     │ ui/controller.rkt + ui/default-view.rkt      │
-                     │   领域操作 API + 纯渲染 (state, ctx)->screen │
-                     │ ui/display-profile.rkt                       │
-                     │   可 overlay 的主题/prompt/keymap/面板/命令  │
+                     │ ui/core/controller.rkt                       │
+                     │   领域操作 API                               │
+                     │ ui/render/default-view.rkt                   │
+                     │   纯渲染 (state, ctx) -> screen              │
+                     │ ui/profile/display-profile.rkt               │
+                     │   可 overlay 的主题/prompt/keymap/命令       │
+                     │ ui/apps/completion.rkt                       │
+                     │   基于核心结构的补全应用                     │
+                     │ ui/apps/docs.rkt                             │
+                     │   文档窗口：本地/异步文档投影                │
                      └─────────────────────────────────────────────┘
                                   │
 ast/（最底层纯数据）               │
@@ -46,6 +52,8 @@ racket/（Racket 侧环境，不快照）
 
 os/（OS 能力边界 + Linux FFI，完全绕开 Racket subprocess/signal 机制）
   process-ops.rkt   spawn/pipe/fd/fa/wait/signal 能力 bundle（jobs 依赖）
+  linux/child-manager.rkt 统一子进程登记/等待/回收（前台/后台/helper/capture）
+  linux/helper-process.rkt 独立 helper 进程 supervisor（pipe 协议、独立 pgroup）
   signals.rkt       shell-interrupted / shell-signaled / signal-name
   linux/ffi.rkt     libc FFI 基础
   linux/fd.rkt      pipe2(O_CLOEXEC)/close/isatty/fd->port
@@ -62,7 +70,8 @@ app/
   lease-runtime.rkt 前台 lease 下执行 shell/s-exp 的共享适配
   signal-support.rkt signalfd 事件汇总（TERM/HUP + SIGCHLD）
   snapshot-ops.rkt  会话快照文件 IO（只改 config-env，不动 runtime）
-  session-capabilities.rkt 真实 ui-capabilities（lease/terminal/snapshot）
+  docs-runtime.rkt  懒启动 docs helper 进程 + supervisor/mailbox
+  session-capabilities.rkt 真实 ui-capabilities（lease/terminal/snapshot/docs）
   tui-loop.rkt      唯一 TUI host loop：直接调用 ui-* 领域 API
   repl-runner.rkt   组装 session/profile/state 并启动 tui-loop
   boot.rkt          signal policy 前置 + terminal open/close + 退出清理
@@ -106,17 +115,27 @@ sexp/
   evaluator.rkt     s-exp 求值器：define-sh / bind-shell-command / Racket eval
 
 ui/
-  state.rkt         ui-state 不可变状态 + 纯状态操作 + 窗口/补全同步
-  context.rkt       ui-capabilities + ui-context
-  controller.rkt    领域 API：key/paste/submit/notice/resize/theme/focus
-  prompt-sync.rkt   prompt / face 与 mode/cwd/theme 同步的纯辅助
-  default-view.rkt  默认纯渲染器：ui-render -> screen（输入区 + 窗口组合）
-  profile-view.rkt  display-profile -> keymap / prompt / theme face
-  input-view.rkt    输入区纯视图与坐标/layout
-  window.rkt        多窗口逻辑状态（几何/可见/聚焦/堆叠）
-  focus.rkt         焦点逻辑（命中/方向导航/循环）
-  completion.rkt    底部补全文档（前缀/候选/滚动窗口/布局）
-  display-profile.rkt 可 overlay 显示配置
+  core/
+    state.rkt       ui-state 不可变状态 + 纯状态操作（应用无关）
+    context.rkt     ui-capabilities + ui-context
+    controller.rkt  领域 API：key/paste/submit/notice/resize/theme/focus
+    window.rkt      统一窗口模型：view + 无限 edit 世界（editor-state + top/left）
+    stack.rkt       底部窗口堆叠：layer 上下堆叠、同层左右拆分、weight/ratio、平铺布局
+    focus.rkt       焦点顺序/循环：input -> 底部 stack 顺序
+    input-view.rkt  输入区纯视图与坐标/layout
+    input-mode.rkt  shell / sexp 输入模式定义
+    workspace.rkt   输入区/底部 dock 几何
+    prompt-sync.rkt prompt / face 与 mode/cwd/theme 同步的纯辅助
+  render/
+    default-view.rkt 默认纯渲染器：ui-render -> screen（输入区 + 底部 stack）
+    geometry.rkt / styled.rkt / viewport.rkt / frame.rkt / op.rkt
+    prompt.rkt / theme.rkt / syntax-theme.rkt / sexp-theme.rkt / shell-theme.rkt
+  profile/
+    display-profile.rkt 可 overlay 显示配置
+    profile-view.rkt    display-profile -> keymap / prompt / theme face
+  apps/
+    completion.rkt      补全应用：纯模型 + 投影到统一底部窗口 + 交互动作
+    docs.rkt            文档窗口应用：docs 状态投影 + 切换/查询/异步结果处理
 
 syntax/
   lexer/parser/word-expand/pattern/display  shell 语法层
@@ -312,24 +331,53 @@ app/ 是唯一组合根：组装 session/profile/ui-context/capabilities
 - 未知命令名会按 POSIX shell 语义走 PATH 外部程序解析；显式 unbind tombstone
   和指向缺失定义的绑定仍然报 127，不会静默 fallback 到外部程序
 - 函数式 UI 核心（详见 [`DISPLAY.md`](DISPLAY.md)）：
-  - `ui/state.rkt`：不可变 `ui-state`（input-view + notices/running/theme +
-    `window-state` 多窗口逻辑状态：窗口列表 + 焦点窗口 id）
-  - `ui/window.rkt` / `ui/focus.rkt`：窗口几何/堆叠/可见/聚焦，命中测试、
-    方向焦点导航与循环切换；焦点只落在可见且可聚焦窗口
-  - `ui/completion.rkt`：底部补全文档纯模型（当前词前缀、候选过滤、滚动窗口、
-    文档布局）；候选池来自 config-env shell 绑定/变量或 s-expr 定义/关键词
-  - `ui/context.rkt`：`ui-capabilities` 注入函数 bundle + `ui-context`
+  - `ui/core/state.rkt`：不可变 `ui-state`（input-view + notices/running/theme +
+    `bottom-stack` 底部窗口堆叠 + 焦点 id）；核心状态/API 应用无关，提供输入区/
+    底部 stack：add window/layer、split left/right、weight、layer height、
+    update/remove、`ui-state-layout`、focus 相关
+  - `ui/core/window.rkt` / `ui/core/stack.rkt`：所有底部窗口统一为
+    `view + 无限 edit 世界`（editor-state + top-line/left-column）；layer 上下
+    堆叠、同层窗口左右拆分并按 weight/ratio 分配宽度；窗口可选
+    `show-cursor?` 控制聚焦时是否显示窗口光标；自动层高取 preferred-height；
+    空间不足从底部保留、input 至少 1 行
+  - `ui/core/focus.rkt`：input 与底部窗口按堆叠顺序循环焦点；焦点只落可见可聚焦
+    窗口，隐藏/移除回退 input
+  - `ui/apps/completion.rkt`：补全应用（前缀/候选/滚动窗口 + 交互动作）；补全状态
+    挂在 window.meta['completion]，候选投影到统一 window.editor
+    document/selection，窗口不显示光标，核心 state/stack/render 不认识 completion
+  - `ui/apps/docs.rkt`：文档窗口；状态在
+    window.meta['docs]，本地 builtin/sh-def/静态 s-exp 文档同步显示，
+    外部命令 `man(1)` 与 Racket xref/bluebox/HTML 文档由独立 helper 进程
+    异步查询，结果经 docs-ready 事件回到 tui-loop；`C-d` 唤出/关闭文档窗口，
+    `C-x d` 查询输入光标处的词/前缀（即使补全展开，前缀不在候选里也照常查询）；
+    `C-Up/C-Down` 聚焦文档，`C-left/C-right`（或 `C-p/C-n`）历史、`C-l` 锁定；
+    `C-g` 全局关闭 docs（聚焦文档时 `Esc` 也可关闭）；文档窗口不显示光标；
+    docs 已打开时补全选中项变化会以 follow 模式联动文档
+  - `docs/`：`target.rkt` 目标解析、`model.rkt` 状态/历史、`command-docs.rkt`
+    本地文档、`man.rkt` man capture、`racket-docs.rkt` + `doc-html.rkt` 库文档、
+    `service.rkt` + `protocol.rkt` 查询/协议、`async.rkt` mailbox、
+    `helper-main.rkt` 独立 docs helper 进程入口
+  - `os/linux/child-manager.rkt`：统一 child registry + 显式 per-pid waitpid
+    + 超时兜底；status 只由唯一等待者消费；shell 作业、helper 进程、capture
+    子进程（含 helper 内的 man capture）统一登记回收
+  - `os/linux/helper-process.rkt`：独立 OS 进程 helper（pipe sexpr 协议、
+    独立 pgroup、stdio 不接 tty、不参与 shell job table）
+  - `app/docs-runtime.rkt`：懒启动 docs helper 进程 + supervisor、结果
+    mailbox 与 ready evt；`ui-capabilities` 注入 docs-submit/drain/ready/stop
+  - `ui/core/context.rkt`：`ui-capabilities` 注入函数 bundle + `ui-context`
     （session/profile/capabilities）
-  - `ui/controller.rkt`：领域 API `ui-handle-key` / `ui-handle-paste` /
+  - `ui/core/controller.rkt`：领域 API `ui-handle-key` / `ui-handle-paste` /
     `ui-submit` / `ui-resize` / `ui-notice` / `ui-focus-window` /
-    `ui-focus-move` / `ui-focus-cycle` / ...；`ui-handle-key` 按焦点窗口 kind
-    选择 keymap layer；补全文档打开时拥有 Up/Down/Tab/Enter/Esc 交互键，
-    `C-o` 聚焦补全、`F6` 循环焦点、`M-方向` 移动焦点；`ui/prompt-sync.rkt`
+    `ui-focus-cycle` / ...；核心对普通底部窗口只提供 view 滚动，编辑/业务键
+    由应用处理；补全窗口保留应用键；`C-o` 聚焦补全，`C-Up` / `C-Down`
+    按输入区 + 底部窗口堆叠顺序循环切换焦点；`ui/core/prompt-sync.rkt`
     承载 prompt/theme 同步
-  - `ui/default-view.rkt`：纯渲染 `ui-render state ctx -> screen`，组合平铺的
-    输入区与可见窗口（底部补全文档带边框/选中样式/焦点光标，不覆盖输入行或
-    历史；打开 dock 时通过 `scroll-up!` 把终端内容上推）；notices 仅保留状态
-  - `ui/profile-view.rkt`：display-profile 到 keymap/prompt/theme face 解析
+  - `ui/render/default-view.rkt`：纯渲染 `ui-render state ctx -> screen`，输入区与
+    底部 stack 平铺（细实线边框）；通用渲染读取 window.editor document 并按
+    top-line/left-column 裁剪，支持 meta['line-faces] 与聚焦窗口光标
+    （`show-cursor? = #f` 时窗口不显示光标并隐藏终端光标）；打开
+    stack 时通过 `scroll-up!` 上推终端内容并稳定 input anchor；notices 仅保留状态
+  - `ui/profile/profile-view.rkt`：display-profile 到 keymap/prompt/theme face 解析
   - `display-profile` 可 overlay：theme/prompt/keymap/input-modes/commands
   - profile `commands` 支持按 symbol 覆盖按键/UI 命令
   - 不存在通用 event/effect 协议或 effect 解释器
@@ -338,13 +386,19 @@ app/ 是唯一组合根：组装 session/profile/ui-context/capabilities
   - 没有 `:命令` 形式的命令语言；冒号前缀输入按普通 shell 输入处理
 - TUI host 集成：
   - `tty/terminal.rkt` + `tty/lease.rkt`：raw/cooked、paste、DSR、foreground lease
+  - 正常路径纯事件驱动（signalfd + input/docs wake）；前台/后台等待带 5 分钟
+    watchdog 超时并在超时后 `waitpid(WNOHANG)` 重扫；tui-loop 每 5 分钟通过
+    job reaper 做一次 job/信号屏蔽字健康检查，作为最后兜底（不做会抢走 owner
+    status 的通用 poll-all）
+  - 启动 helper 进程后检查 `/proc/self/task/*/status` 的 `SigBlk` 不变量：
+    主进程所有线程必须保持 shell 信号/SIGCHLD blocked
   - `app/tui-loop.rkt`：input pump + signalfd；直接调用 ui-* 领域 API；
     SIGCHLD -> job notices；命令后终端 resize 同步；screen diff -> sink
   - `app/session-capabilities.rkt`：真实 capability 实现（lease/terminal/snapshot）
   - `app/snapshot-ops.rkt`：会话快照文件 IO，加载只改 config-env
   - `app/repl-runner.rkt` / `app/boot.rkt` / `repl.rkt`：默认 TUI 入口
-- 102 个单元测试覆盖 env/语法/进程/作业控制、UI 状态/窗口/焦点/补全/渲染/
-  snapshot 与 headless session 执行
+- 129 个单元测试覆盖 env/语法/进程/作业控制、UI 状态/底部堆叠/焦点/补全/
+  文档窗口/窗口光标/两键前缀与异步结果、渲染/snapshot 与 headless session 执行
 
 下一阶段（对应 DESIGN.md Phase 1-4）：
 
@@ -355,10 +409,10 @@ app/ 是唯一组合根：组装 session/profile/ui-context/capabilities
 3. **s-exp 求值增强**：当前已实现顶层 `define-sh` / `bind-shell-command` /
    `sh-run` 与 Racket 侧边界；后续补 `define-sh` 嵌套/宏形式、s-exp 输出显示、
    `require` 记录到 racket-context requires、动态 def 查找/capture 的更多语法。
-4. **UI 后续增强**：先确定平铺窗口模型，再实现窗口功能/布局；
+4. **UI 后续增强**：补全候选/文档历史/布局的更多交互；
    显示 profile 的独立序列化/快照、更多主题/输入模式自定义。
 5. **终端/REPL 集成增强**：真实 TTY 交互场景下的回归测试与终端能力扩展。
-7. **可选的更纯 s-exp 子集**：按 DESIGN.md 讨论项收敛 `define-sh` 语法、
+6. **可选的更纯 s-exp 子集**：按 DESIGN.md 讨论项收敛 `define-sh` 语法、
    绑定跟随/capture 规则、独立赋值是否进快照等。
 
 ---
@@ -376,3 +430,93 @@ app/ 是唯一组合根：组装 session/profile/ui-context/capabilities
 - 显示 profile 与 config-env：二者独立，session 同时持有；各自可独立快照/overlay。
 - 文件边界：按 DESIGN.md §8 放在本目录 `magicsh/env/*`、`magicsh/exec/*`、
   `magicsh/sexp/*`、`magicsh/ui/*`；稳定后再决定是否回填主目录。
+
+---
+
+## 6. 踩坑记录：docs helper / 统一子进程管理
+
+> 这是一个非常隐蔽的进程/信号状态 bug，也是引入统一 child manager 和独立
+> helper 进程的直接原因。
+
+### 现象
+
+正常使用文档窗口后（打开 docs → `C-down` 聚焦文档 → `C-up` 回输入）：
+
+1. 输入区可以正常执行第一条件命令；
+2. 之后输入变成“只回显”，按 Enter 不提交；
+3. 回显字符甚至直接覆盖到文档窗口区域。
+
+看起来像输入区状态机坏了，实际 `ui-state` 完全正常。
+
+### 根因
+
+- 旧实现用 Racket `place` 跑 docs 后台任务。`place` 不是进程隔离，只是同一
+  OS 进程内的独立 Racket instance/线程。
+- 旧的 `man.rkt` 在后台任务里使用 Racket `subprocess`。
+- Racket CS 的 `subprocess` 会创建一个内部子进程回收线程，该线程**解除了
+  SIGCHLD 阻塞**：
+
+```text
+主线程          SigBlk: ... SIGCHLD blocked   ← signalfd 依赖
+place 线程      SigBlk: ... SIGCHLD blocked
+subprocess 线程 SigBlk: ... SIGCHLD unblocked ← 偷走 SIGCHLD
+```
+
+之后 shell 启动的前台子进程退出时，SIGCHLD 被送到那个未阻塞的 Racket 线程，
+`signalfd` 收不到事件：
+
+1. `wait-pids-foreground!` 永远等不到 SIGCHLD，子进程变成 zombie；
+2. `lease-run!` 已经释放终端（cooked + ECHO），但永远走不到 `lease-acquire!`；
+3. 主循环卡在 `run-source`，终端留在 cooked/echo；
+4. 用户后续输入只是内核回显，所以“只回显 / Enter 不提交”；
+5. 回显光标停在终端当前行（可能位于 docs 窗口），所以输入会覆盖文档区域。
+
+### 现在的处理方式
+
+1. **统一 child manager**（`os/linux/child-manager.rkt`）
+   - 所有 spawn 的子进程统一登记：shell 前台/后台、helper、capture（包括
+     独立 helper 进程内执行的 man capture）；
+   - 显式 per-pid `waitpid(pid, WNOHANG|WUNTRACED)`，绝不 `waitpid(-1)`；
+   - status 只由唯一等待者消费（前台 wait / job reaper / helper supervisor），
+     不提供会抢走 status 的通用 poll-all；
+   - 正常路径纯事件驱动：signalfd 收到 CHLD 后一次性回收；
+   - 仅保留 5 分钟 watchdog 超时/健康检查作为最后兜底（非周期轮询）；
+   - tui-loop 的 5 分钟 watchdog 通过 job reaper 重扫 job，并检查 SigBlk
+     不变量给出一次性 warning；
+   - exited 记录立即回收，不在长会话里累积。
+
+2. **docs 后台任务改为真正的独立 helper 进程**
+   - `docs/helper-main.rkt` 由 `os/linux/helper-process.rkt` 通过 posix_spawn
+     启动，独立 pgroup、stdio 全 pipe、不继承 tty 语义、不进入 shell job 表；
+   - 主进程完全不加载 xref/bluebox/man 相关执行逻辑；
+   - helper 内即使使用 Racket subprocess/线程，也发生在独立 OS 进程里，不会
+     影响主 shell 的 signalfd/SIGCHLD；
+   - 主进程/helper 协议仍是 plain list/hash/string（`docs/protocol.rkt`）。
+
+3. **主进程内部禁止 Racket `subprocess` 和未知线程**
+   - `man.rkt` 在 helper 进程内也通过 child manager 登记 capture 子进程
+     （posix_spawn + pipe + 显式 per-pid waitpid），不再绕过统一管理；
+   - docs helper 启动后会检查 `/proc/self/task/*/status` 的 `SigBlk`，如果主
+     进程出现未屏蔽 shell 信号/SIGCHLD 的线程就拒绝启动 docs helper；
+   - `shell-signal-mask-ok?` 也在测试中验证；
+   - tui-loop 对未预期异常也会执行 `finish!`（停 docs helper、刷新并 HUP
+     jobs），然后交由 boot 恢复终端。
+
+### 必须保持的不变量
+
+- shell 主进程依赖 signalfd 接收 SIGHUP/SIGINT/SIGQUIT/SIGTERM/SIGCHLD；
+- 所有主进程 OS 线程必须保持这些信号 blocked；
+- 不得在主进程使用 Racket `subprocess` / Racket signal handler / 任何会解除
+  SIGCHLD 阻塞的库或线程；
+- 可能阻塞或使用第三方进程/线程的异步能力（docs、未来的 indexer 等）一律
+  放到独立 helper 进程，由 child manager 统一管理生命周期。
+
+### 关联修复
+
+- 通用底部窗口渲染器 `ui/render/default-view.rkt` 原来按字符下标写 grid，
+  中文宽字符会让 run 重叠并冲掉窗口边框；现在按显示列写并标记宽字符 `tail`。
+- docs/补全键主切换：`C-d` 唤出 docs、`C-x d` 查询以及焦点切到 docs 时会关闭瞬时补全，
+  避免补全在回到输入区后继续抢 Enter。
+- 回归测试：`tests/test-docs.rkt` 覆盖宽字符渲染、焦点切换后提交、
+  补全 key owner、session/input 状态保持、man capture、helper process
+  roundtrip、docs runtime helper 进程和信号屏蔽字守卫。

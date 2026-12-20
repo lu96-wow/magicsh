@@ -11,17 +11,19 @@
 
 (require racket/list
          racket/pretty
-         "../ui/context.rkt"
-         "../ui/op.rkt"
+         "../ui/core/context.rkt"
+         "../ui/render/op.rkt"
          "../output/host.rkt"
          "../tty/lease.rkt"
          "../tty/terminal.rkt"
          "lease-runtime.rkt"
-         "snapshot-ops.rkt")
+         "snapshot-ops.rkt"
+         "docs-runtime.rkt")
 
 (provide make-session-capabilities)
 
 (define (make-session-capabilities lease term display-host redraw-box)
+  (define docs (make-docs-runtime))
   (define (write-ops! ops)
     ((display-host-write-ops! display-host) ops)
     ((display-host-flush! display-host)))
@@ -49,4 +51,8 @@
                                         (op-scroll-region-reset))))
                     (set-box! redraw-box #t)))
    #:save-snapshot! save-session-snapshot!
-   #:load-snapshot! load-session-snapshot!))
+   #:load-snapshot! load-session-snapshot!
+   #:docs-submit (λ (req) (docs-runtime-submit! docs req))
+   #:docs-drain (λ () (docs-runtime-drain! docs))
+   #:docs-ready (λ () (docs-runtime-ready-evt docs))
+   #:docs-stop (λ () (docs-runtime-stop! docs))))

@@ -4,7 +4,8 @@
 
 (require racket/list
          "table.rkt"
-         "../os/linux/process.rkt")
+         "../os/linux/process.rkt"
+         "../os/linux/child-manager.rkt")
 
 (provide poll-job! reap-jobs!)
 
@@ -34,7 +35,8 @@
             (let ()
               (define pid (car pids))
               (define-values (kind val)
-                (wait-pid-status pid (bitwise-ior WNOHANG WUNTRACED)))
+                (child-manager-wait-pid! default-child-manager pid
+                                         (bitwise-ior WNOHANG WUNTRACED)))
               (case kind
                 [(running continued)
                  (loop (cdr pids) (cons pid remaining) last-status stopped-signal)]

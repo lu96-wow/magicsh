@@ -18,12 +18,12 @@
          "../magicsh/exec/io.rkt"
          "../magicsh/exec/effect.rkt"
          "../magicsh/session.rkt"
-         "../magicsh/ui/display-profile.rkt"
-         "../magicsh/ui/context.rkt"
-         "../magicsh/ui/controller.rkt"
-         "../magicsh/ui/default-view.rkt"
-         "../magicsh/ui/input-view.rkt"
-         "../magicsh/ui/state.rkt"
+         "../magicsh/ui/profile/display-profile.rkt"
+         "../magicsh/ui/core/context.rkt"
+         "../magicsh/ui/core/controller.rkt"
+         "../magicsh/ui/render/default-view.rkt"
+         "../magicsh/ui/core/input-view.rkt"
+         "../magicsh/ui/core/state.rkt"
          "../magicsh/jobs/table.rkt"
          "../magicsh/jobs/notices.rkt"
          "../magicsh/app/input-pump.rkt"
@@ -92,7 +92,11 @@
      #:commit-line! (λ () (void))
      #:scroll-up! (λ (n) (void))
      #:save-snapshot! save-session-snapshot!
-     #:load-snapshot! load-session-snapshot!))
+     #:load-snapshot! load-session-snapshot!
+     #:docs-submit (λ (_req) (void))
+     #:docs-drain (λ () '())
+     #:docs-ready (λ () (never-evt))
+     #:docs-stop (λ () (void))))
   (define ctx (make-ui-context sess0 profile caps))
   (define st0 (make-default-ui-state profile #:rows 12 #:cols 60 #:cwd "/work"))
   (values st0 ctx out err values-log))
