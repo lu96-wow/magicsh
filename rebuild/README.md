@@ -69,7 +69,8 @@ tty/
 
 app/
   input-pump.rkt    one-shot 输入读取泵（foreground 期间不挂起 read-event）
-  lease-runtime.rkt 前台 lease 下执行 shell/s-exp 的共享适配
+  lease-runtime.rkt 前台 lease 下执行 shell/s-exp 的共享适配 + stderr/异常
+                   捕获为 notices（tee 到终端）
   signal-support.rkt signalfd 事件汇总（TERM/HUP + SIGCHLD）
   snapshot-ops.rkt  会话快照文件 IO（只改 config-env，不动 runtime）
   docs-runtime.rkt  懒启动 docs helper 进程 + supervisor/mailbox
@@ -360,6 +361,12 @@ app/ 是唯一组合根：组装 session/profile/ui-context/capabilities
     写入 notice/error 行时才显示；error/warning 类行用 `error` face，其余用
     `notice` face；窗口高度上限 6 行并优先显示最新行；清空 notices 即隐藏；
     聚焦 notices 时 `C-g` / `Esc` 也可关闭（等价于清空并隐藏）
+  - 执行错误汇入 notices：`app/lease-runtime.rkt` 为每个前台命令包装
+    `exec/io.rkt` 的 `make-error-capturing-io`，命令 stderr 仍 tee 到终端，
+    同时按行捕获为 notices；执行异常也转成 `magicsh: ...` notice；
+    `run-source` / `run-sexp` capability 在原有返回值后追加 notices 列表，
+    `ui-submit` 用 `ui-notice` 投影到 notices/error 窗口；普通非零退出状态不
+    单独弹窗（仍保存在 `$?`）；直接继承 tty 的外部程序 stderr 仍直达终端
   - `docs/`：`target.rkt` 目标解析、`model.rkt` 状态/历史、`command-docs.rkt`
     本地文档、`man.rkt` man capture、`racket-docs.rkt` + `doc-html.rkt` 库文档、
     `service.rkt` + `protocol.rkt` 查询/协议、`async.rkt` mailbox、
@@ -407,9 +414,9 @@ app/ 是唯一组合根：组装 session/profile/ui-context/capabilities
   - `app/session-capabilities.rkt`：真实 capability 实现（lease/terminal/snapshot）
   - `app/snapshot-ops.rkt`：会话快照文件 IO，加载只改 config-env
   - `app/repl-runner.rkt` / `app/boot.rkt` / `repl.rkt`：默认 TUI 入口
-- 138 个单元测试覆盖 env/语法/进程/作业控制、UI 状态/底部堆叠/焦点/补全/
-  文档窗口/notices 窗口/通用 `C-w d` 关窗/窗口光标/两键前缀与异步结果、
-  渲染/snapshot 与 headless session 执行
+- 149 个单元测试覆盖 env/语法/进程/作业控制、UI 状态/底部堆叠/焦点/补全/
+  文档窗口/notices 窗口/执行错误汇入 notices/通用 `C-w d` 关窗/窗口光标/
+  两键前缀与异步结果、渲染/snapshot 与 headless session 执行
 
 下一阶段（对应 DESIGN.md Phase 1-4）：
 

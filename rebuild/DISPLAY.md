@@ -159,8 +159,8 @@ workspace（terminal/usable/input-window 几何）、anchor、face override。
 
 ```racket
 (struct ui-capabilities
-  (run-source        ; (session source) -> (values session' status exit-code-or-#f)
-   run-sexp          ; (session source) -> (values session' status values exit-code-or-#f)
+  (run-source        ; (session source) -> (values session' status exit-code-or-#f [notices])
+   run-sexp          ; (session source) -> (values session' status values exit-code-or-#f [notices])
    print-values!     ; (listof any) -> void
    query-cursor      ; () -> (values ok? row col)
    commit-line!      ; () -> void           终端换行/scrollback 交接
@@ -174,6 +174,15 @@ workspace（terminal/usable/input-window 几何）、anchor、face override。
 
 `make-ui-capabilities` 接受全部 keyword 参数并校验为 procedure。测试注入 fake，
 真实运行由 `app/session-capabilities.rkt` 提供 lease/terminal/snapshot 实现。
+`run-source` / `run-sexp` 可在原有返回值后追加一个 `notices` 值
+（listof string；也容忍单个 string）；老 fake 只返回基础值时 controller
+视为无 notices。
+
+真实执行路径中，`app/lease-runtime.rkt` 用 `make-error-capturing-io` 包装
+session io：stderr 写入仍转发到终端，同时按行捕获；执行异常转成
+`magicsh: ...` notice；命令结束后把 notices 随 capability 返回值交回
+controller，controller 调用 `ui-notice` 打开 notices/error 窗口。普通非零退出
+状态不单独弹窗（仍写入 `$?`）。直接继承 tty 的外部程序 stderr 不受影响。
 
 ### 3.3 领域 API `ui/core/controller.rkt`
 
@@ -207,9 +216,9 @@ submit-plan
   ├─ 'empty     : commit-line! + query-cursor + reset/prompt + anchor
   ├─ 'newline   : 插入带缩进续行（incomplete shell / 未平衡 sexp）
   ├─ 'run-shell : commit-line! + run-source + 更新 session
-  │               + (非退出) query-cursor/reclaim + reset/prompt
+  │               + notices -> ui-notice + (非退出) query-cursor/reclaim + reset/prompt
   └─ 'run-sexp  : commit-line! + run-sexp + print-values!
-                  + 更新 session + reclaim/reset
+                  + 更新 session + notices -> ui-notice + reclaim/reset
 ```
 
 编辑输入通过 `editor` 命令体系完成：`ui-handle-key` 先按**焦点**选择行为
@@ -358,6 +367,9 @@ event/effect tag。
 - `test-notices.rkt`：notices/error 窗口默认隐藏/按问题显示、error/notice
   face、高度上限与最新行、关闭清空回退输入焦点、`C-w d` 通用关窗
   （notices/docs/completion/普通窗口/无窗口 no-op）与未知第二键吞掉。
+- `test-error-routing.rkt`：`make-error-capturing-io` tee/分行、真实 shell
+  command not found / builtin 失败 / s-exp read+runtime 错误捕获、
+  run-source / run-sexp capability notices 打开 notices 窗口、单 string 兼容。
 - `test-docs.rkt`：文档目标解析、状态/历史/锁定、异步请求/结果、`C-d`
   切换、`C-x d` 查询、补全 follow 联动、宽字符渲染、helper 进程/child manager
   与信号屏蔽字守卫。

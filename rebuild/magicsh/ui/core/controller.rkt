@@ -563,6 +563,27 @@
       (ui-state-set-input st* (input-view-set-anchor (ui-state-input st*) row col))
       st*))
 
+;; Capabilities return their established positional values; run-source /
+;; run-sexp may append one extra value: a list of notice strings (captured
+;; stderr / execution exceptions).  Fakes that only return the older values
+;; remain valid.
+(define (normalize-notice-value v)
+  (cond
+    [(list? v)
+     (filter (λ (x) (and (string? x) (positive? (string-length x)))) v)]
+    [(string? v)
+     (filter (λ (s) (positive? (string-length s))) (string-split v "\n"))]
+    [(not v) '()]
+    [else (list (format "~a" v))]))
+
+(define (capability-values thunk)
+  (call-with-values thunk list))
+
+(define (notices-at vals index)
+  (if (>= (length vals) (add1 index))
+      (normalize-notice-value (list-ref vals index))
+      '()))
+
 (define (ui-submit st ctx)
   (define plan (ui-submit-plan st))
   (define caps (ui-context-capabilities ctx))
@@ -575,27 +596,40 @@
     [(run-shell)
      ((ui-capabilities-commit-line! caps))
      (define state1 (ui-completion-close (ui-state-set-running st #t)))
-     (define-values (sess* status exit-code)
-       ((ui-capabilities-run-source caps)
-        (ui-context-session ctx) (cadr plan)))
+     (define cap-vals
+       (capability-values
+        (λ ()
+          ((ui-capabilities-run-source caps)
+           (ui-context-session ctx) (cadr plan)))))
+     (define sess* (list-ref cap-vals 0))
+     (define exit-code (list-ref cap-vals 2))
+     (define notices (notices-at cap-vals 3))
      (define ctx* (ui-context-with-session ctx sess*))
+     (define state1* (if (null? notices) state1 (ui-notice state1 notices)))
      (cond
        [exit-code
-        (values (ui-state-set-running state1 #f) ctx* exit-code)]
+        (values (ui-state-set-running state1* #f) ctx* exit-code)]
        [else
-        (values (reclaim-and-reset state1 ctx*) ctx* #f)])]
+        (values (reclaim-and-reset state1* ctx*) ctx* #f)])]
     [(run-sexp)
      ((ui-capabilities-commit-line! caps))
      (define state1 (ui-completion-close (ui-state-set-running st #t)))
-     (define-values (sess* status vals exit-code)
-       ((ui-capabilities-run-sexp caps)
-        (ui-context-session ctx) (cadr plan)))
+     (define cap-vals
+       (capability-values
+        (λ ()
+          ((ui-capabilities-run-sexp caps)
+           (ui-context-session ctx) (cadr plan)))))
+     (define sess* (list-ref cap-vals 0))
+     (define vals (list-ref cap-vals 2))
+     (define exit-code (list-ref cap-vals 3))
+     (define notices (notices-at cap-vals 4))
      (define ctx* (ui-context-with-session ctx sess*))
      ((ui-capabilities-print-values! caps) vals)
+     (define state1* (if (null? notices) state1 (ui-notice state1 notices)))
      (cond
        [exit-code
-        (values (ui-state-set-running state1 #f) ctx* exit-code)]
+        (values (ui-state-set-running state1* #f) ctx* exit-code)]
        [else
-        (values (reclaim-and-reset state1 ctx*) ctx* #f)])]
+        (values (reclaim-and-reset state1* ctx*) ctx* #f)])]
     [else
      (values st ctx #f)]))

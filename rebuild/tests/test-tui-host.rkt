@@ -24,6 +24,7 @@
          "../magicsh/ui/render/default-view.rkt"
          "../magicsh/ui/core/input-view.rkt"
          "../magicsh/ui/core/state.rkt"
+         "../magicsh/ui/apps/notices.rkt"
          "../magicsh/jobs/table.rkt"
          "../magicsh/jobs/notices.rkt"
          "../magicsh/app/input-pump.rkt"
@@ -75,13 +76,17 @@
      #:host (make-host (λ (_argv _env _cwd _io) 0))
      #:io io))
   (define (run-source* sess source)
+    (define-values (cap-io read-lines)
+      (make-error-capturing-io (session-io sess)))
     (define-values (s st fx)
-      (session-run-source sess source #:io io))
-    (values s st (effects-shell-exit-code fx)))
+      (session-run-source sess source #:io cap-io))
+    (values s st (effects-shell-exit-code fx) (read-lines)))
   (define (run-sexp* sess source)
+    (define-values (cap-io read-lines)
+      (make-error-capturing-io (session-io sess)))
     (define-values (s st vals fx)
-      (session-eval-sexp sess source #:io io))
-    (values s st vals (effects-shell-exit-code fx)))
+      (session-eval-sexp sess source #:io cap-io))
+    (values s st vals (effects-shell-exit-code fx) (read-lines)))
   (define caps
     (make-ui-capabilities
      #:run-source run-source*
@@ -140,6 +145,34 @@
                                    "Y"))
   (check-equal? (input-view-text (ui-state-input st3)) "")
   (check-true (pair? (unbox vl))))
+
+(test-case "headless UI shell stderr becomes notices window"
+  (define-values (st0 ctx _out err _vl)
+    (make-real-test-ui default-display-profile))
+  (define-values (st1 ctx1 exit1)
+    (ui-submit (type-text st0 ctx "cd /no/such/dir") ctx))
+  (check-false exit1)
+  (check-true (ui-notices-open? st1))
+  (define notices (ui-state-notices st1))
+  (check-equal? (length notices) 1)
+  (check-true (string-contains? (car notices) "No such directory"))
+  ;; stderr is still forwarded to the terminal error port as before
+  (check-true (regexp-match? #rx"No such directory" (get-output-string err)))
+  (check-true (string-contains? (screen-text (ui-render st1 ctx1))
+                                "No such directory")))
+
+(test-case "headless UI s-exp runtime error becomes notices window"
+  (define-values (st0 ctx _out _err _vl)
+    (make-real-test-ui default-display-profile))
+  (define-values (st1 ctx1 _e1)
+    (ui-handle-key st0 ctx #\t (tui:mods #t #f #f)))
+  (define-values (st2 ctx2 exit2)
+    (ui-submit (type-text st1 ctx1 "(error \"boom\")") ctx1))
+  (check-false exit2)
+  (check-true (ui-notices-open? st2))
+  (check-true (string-contains? (string-join (ui-state-notices st2) "\n")
+                                "boom"))
+  (check-true (string-contains? (screen-text (ui-render st2 ctx2)) "boom")))
 
 (test-case "headless UI shell exit returns exit code"
   (define-values (st0 ctx _out _err _vl)

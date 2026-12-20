@@ -19,9 +19,12 @@
  ui-context-with-session
  ui-context-with-profile)
 
+;; run-source / run-sexp may append an extra notices value (listof string) after
+;; the established values; the controller surfaces those in the notices/error
+;; window.  Older fakes that return only the base values remain valid.
 (struct ui-capabilities
-  (run-source        ; (session string) -> (values session' status exit-code-or-#f)
-   run-sexp          ; (session string) -> (values session' status values exit-code-or-#f)
+  (run-source        ; (session string) -> (values session' status exit-code-or-#f [notices])
+   run-sexp          ; (session string) -> (values session' status values exit-code-or-#f [notices])
    print-values!     ; (listof any) -> void
    query-cursor      ; () -> (values ok? row col)
    commit-line!      ; () -> void  (terminal newline / scrollback handoff)
