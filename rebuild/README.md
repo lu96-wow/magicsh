@@ -286,8 +286,13 @@ app/ 是唯一组合根：组装 session/profile/ui-context/capabilities
   - `(env-print)` / `(print-env)` / `(env->lines)` 分类打印环境：
     无参数打印当前会话（config-env/runtime-env/racket-context）；
     `(env-print env)` 打印 env 快照（带 digest，只含 vars/exports/options/
-    command-defs/shell-bindings/meta 分类）；`env-add` 覆盖同名项和
-    `env-sub` 删除不存在的项时向 stderr 输出 warning
+    command-defs/shell-bindings/meta 分类）。输出缩进分层、无前置符号，
+    类型以 `[builtin]`/`[external]`/`[sh-def]` 等文字后缀保留，颜色仅作
+    辅助；默认隐藏与定义同名的规范绑定（`#:all? #t` 可展开），导出变量
+    直接附值；`#:color?` 默认 `'auto`（仅终端上色，支持 `#t`/`#f`），
+    并支持 `#:sections`（如 `'(vars shell)`）、`#:max-width`、
+    `#:max-entries`；`env->lines` 总是纯文本并接受同样的过滤参数。
+    `env-add` 覆盖同名项和 `env-sub` 删除不存在的项时向 stderr 输出 warning
   - 环境计算 API：`env` 是可操作快照对象（config-env + snapshot/digest）。
     `(current-env)` / `(env-empty)` / `(env-default)` /
     `(env-add env1 env2 ...)`（两个及以上 env，右优先 overlay） /

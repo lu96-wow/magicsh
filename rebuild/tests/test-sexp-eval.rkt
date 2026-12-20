@@ -303,22 +303,23 @@
       "(print-env)")))
   (check-equal? status 0)
   (check-equal? err "")
-  (check-true (regexp-match? #rx"=== config-env \\(snapshot-able\\) ===" out))
-  (check-true (regexp-match? #rx"\\[command-defs\\]" out))
-  (check-true (regexp-match? #rx"greet: kind=sh-def params=\\(who\\) body=\\(sh-cmd" out))
-  (check-true (regexp-match? #rx"\\[shell-bindings\\]" out))
-  (check-true (regexp-match? #rx"\"greet-who\" -> def greet" out))
-  (check-true (regexp-match? #rx"\\[vars\\]" out))
-  (check-true (regexp-match? #rx"FOO = \"bar\"" out))
-  (check-true (regexp-match? #rx"\\[exports\\]" out))
-  (check-true (regexp-match? #rx"FOO: exported" out))
-  (check-true (regexp-match? #rx"\\[options\\]" out))
-  (check-true (regexp-match? #rx"\\[meta\\]" out))
-  (check-true (regexp-match? #rx"=== runtime-env \\(session, not snapshot-able\\) ===" out))
-  (check-true (regexp-match? #rx"cwd: \"/tmp\"" out))
-  (check-true (regexp-match? #rx"PATH = \"/bin\"" out))
-  (check-true (regexp-match? #rx"=== racket-context \\(session, not snapshot-able\\) ===" out))
-  (check-true (regexp-match? #rx"racket/string" out)))
+  ;; default #:color? 'auto on a string port produces plain, indented text
+  (check-false (regexp-match? #rx"\u001b\\[" out))
+  (check-true (regexp-match? #rx"session digest=[0-9a-f]+" out))
+  (check-true (regexp-match? #rx"  vars\\(1\\)" out))
+  (check-true (regexp-match? #rx"    FOO=\"bar\"" out))
+  (check-true (regexp-match? #rx"  exp\\(1\\)" out))
+  (check-true (regexp-match? #rx"  sexp\\(1\\)" out))
+  (check-true (regexp-match? #rx"    greet\\(who\\) = \\(sh-cmd" out))
+  (check-true (regexp-match? #rx"    greet\\(who\\) .* \\[sh-def\\]" out))
+  (check-true (regexp-match? #rx"  bind\\(1\\)" out))
+  (check-true (regexp-match? #rx"    \"greet-who\" → \"greet\" \\[sh-def\\]" out))
+  (check-true (regexp-match? #rx"  runtime" out))
+  (check-true (regexp-match? #rx"cwd[ ]+=[ ]+\"/tmp\"" out))
+  (check-true (regexp-match? #rx"  inherited\\(2\\)" out))
+  (check-true (regexp-match? #rx"    PATH=\"/bin\"" out))
+  (check-true (regexp-match? #rx"  racket" out))
+  (check-true (regexp-match? #rx"requires[ ]+=[ ]+\\(racket/string\\)" out)))
 
 (test-case "env-add combines env snapshot values (right-biased overlay)"
   (define cfg0 default-config-env)
@@ -507,7 +508,7 @@
   ;; successful removal emits no warning
   (check-false (regexp-match? #rx"env-sub: no vars entry for \"A\"" err)))
 
-(test-case "env-print prints tidy snapshot sections in user-facing order"
+(test-case "env-print prints compact colored snapshot sections"
   (define cfg0 default-config-env)
   (define rt0 (initial-runtime-env #:cwd "/tmp" #:env (hash "PATH" "/bin")))
   (define rctx (make-racket-context))
@@ -516,16 +517,64 @@
      cfg0 rt0 rctx
      (string-append
       "(define e (env-set-exported-var (env-empty) \"FOO\" \"bar\"))\n"
-      "(env-print e)")))
+      "(env-print e #:color? #f)\n"
+      "(env-print e #:color? #t)")))
   (check-equal? status 0)
   (check-equal? err "")
-  (check-true (regexp-match? #rx"=== env snapshot ===" out))
-  (check-true (regexp-match? #rx"digest: [0-9a-f]+" out))
-  (check-true (regexp-match? #rx"\\[vars\\] \\(1\\)" out))
-  (check-true (regexp-match? #rx"\\[command-defs\\] \\(0\\)" out))
-  (check-true (regexp-match? #rx"FOO = \"bar\"" out))
-  (check-true (regexp-match? #rx"FOO: exported" out))
-  (check-false (regexp-match? #rx"runtime-env" out))
-  (define vars-pos (regexp-match-positions #rx"\\[vars\\]" out))
-  (define defs-pos (regexp-match-positions #rx"\\[command-defs\\]" out))
-  (check-true (and vars-pos defs-pos (< (caar vars-pos) (caar defs-pos)))))
+  ;; plain form: header + indented sections, exported values inline,
+  ;; no leading symbols and no ANSI escapes in plain mode
+  (check-true (regexp-match?
+               #rx"env digest=[0-9a-f]+\n  vars\\(1\\)\n    FOO=\"bar\"\n  exp\\(1\\)\n    FOO=\"bar\"\n"
+               out))
+  (check-false (regexp-match? #rx"runtime" out))
+  ;; explicit #:color? #t carries bright 24-bit foreground colors
+  (check-true (regexp-match? #rx"\u001b\\[" out))
+  (check-true (regexp-match? #rx"\u001b\\[38;2;" out)))
+
+(test-case "env-print hides redundant canonical bindings and preserves kinds"
+  (define out
+    (with-output-to-string
+      (λ ()
+        (env-print (env-default) #:color? #f))))
+  ;; plain output still distinguishes builtin and external commands by suffix
+  (check-true (regexp-match? #rx"    echo \\[builtin\\]" out))
+  (check-true (regexp-match? #rx"    ls \\[external\\]" out))
+  ;; canonical "cd" -> cd bindings are hidden to avoid duplicating shell
+  (check-false (regexp-match? #rx"  bind\\(" out))
+  ;; #:all? restores the full binding table
+  (define all-out
+    (with-output-to-string
+      (λ ()
+        (env-print (env-default) #:color? #f #:all? #t))))
+  (check-true (regexp-match? #rx"  bind\\([0-9]+\\)" all-out))
+  (check-true (regexp-match? #rx"    \"ls\" → \"ls\" \\[external\\]" all-out)))
+
+(test-case "env-print supports section filtering, truncation, and plain env->lines"
+  (define e (env-set-exported-var
+             (env-set-exported-var (env-empty) "A" "short")
+             "LONG" (make-string 30 #\x)))
+  (define filtered
+    (with-output-to-string
+      (λ ()
+        (env-print e #:color? #f #:sections '(vars) #:max-width 12))))
+  (check-true (regexp-match? #rx"  vars\\(2\\)" filtered))
+  (check-true (regexp-match? #rx"    A=\"short\"" filtered))
+  (check-true (regexp-match? #rx"    LONG=\"xxxxxxxxx…\"" filtered))
+  (check-false (regexp-match? #rx"exp\\(" filtered))
+  (check-false (regexp-match? #rx"\u001b\\[" filtered))
+  ;; #:max-entries caps a section and reports the hidden count
+  (define limited
+    (with-output-to-string
+      (λ ()
+        (env-print e #:color? #f #:sections '(vars) #:max-entries 1))))
+  (check-true (regexp-match? #rx"    A=\"short\"" limited))
+  (check-false (regexp-match? #rx"LONG=" limited))
+  (check-true (regexp-match? #rx"    … 1 more" limited))
+  ;; env->lines is always plain text and accepts the same filters
+  (define lines (env->lines e #:sections '(exp) #:max-width 12))
+  (check-equal? lines
+                (list (format "env digest=~a"
+                              (substring (env-digest e) 0 12))
+                      "  exp(2)"
+                      "    A=\"short\""
+                      "    LONG=\"xxxxxxxxx…\"")))
