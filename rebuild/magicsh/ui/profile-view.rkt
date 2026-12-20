@@ -36,14 +36,20 @@
   (layered-keymap-set-layer default-layered-keymap 'global
                             default-ui-global-keymap))
 
+(define profile-keymap-cache (make-ephemeron-hasheq))
+
 (define (profile->keymap profile)
-  (for/fold ([lkm default-ui-layered-keymap])
-            ([(layer km) (in-hash (display-profile-keymap profile))])
-    (cond
-      [(keymap? km)
-       (define existing (layered-keymap-layer lkm layer))
-       (layered-keymap-set-layer lkm layer (keymap+ existing km))]
-      [else lkm])))
+  (or (hash-ref profile-keymap-cache profile #f)
+      (let ([lkm
+             (for/fold ([lkm default-ui-layered-keymap])
+                       ([(layer km) (in-hash (display-profile-keymap profile))])
+               (cond
+                 [(keymap? km)
+                  (define existing (layered-keymap-layer lkm layer))
+                  (layered-keymap-set-layer lkm layer (keymap+ existing km))]
+                 [else lkm]))])
+        (hash-set! profile-keymap-cache profile lkm)
+        lkm)))
 
 (define (theme-role-face theme role)
   (define raw (and (hash? theme) (hash-ref theme role #f)))

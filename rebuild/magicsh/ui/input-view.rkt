@@ -202,28 +202,56 @@
 (define (prompt-display-width v)
   (styled-line-display-width (input-view-prompt-line v)))
 
+;; Derived values are memoized per immutable input-view value with ephemeron
+;; tables: a new view (struct-copy) gets a fresh entry, while repeated layout /
+;; render calls on the same state reuse the scanned faces and layout.  Old
+;; views are collected normally even though the cached layout references them.
+
+;; Join a styled prefix (prompt or gutter) with one content line and its
+;; optional face vector, building the combined styled-line directly instead of
+;; allocating an intermediate styled-line per source line.
+(define (join-styled-line prefix text faces)
+  (define ptext (styled-line-text prefix))
+  (define pfaces (styled-line-faces prefix))
+  (define n1 (string-length ptext))
+  (define n2 (string-length text))
+  (define combined
+    (cond
+      [(and (not pfaces) (not faces)) #f]
+      [else
+       (define v (make-vector (+ n1 n2) #f))
+       (when pfaces
+         (for ([i (in-range n1)])
+           (vector-set! v i (vector-ref pfaces i))))
+       (when faces
+         (for ([i (in-range n2)])
+           (vector-set! v (+ n1 i) (vector-ref faces i))))
+       v]))
+  (styled-line (string-append ptext text) combined))
+
 (define (lines->styled-vector lines prompt face-lines gutter-width)
-  (define styled
-    (for/list ([line (in-list lines)] [i (in-naturals)])
-      (define faces (and (< i (vector-length face-lines))
-                         (vector-ref face-lines i)))
-      (if faces
-          (styled-line line faces)
-          (styled-line-from-string line #f))))
   (define gutter (styled-line-from-string (make-string gutter-width #\space) #f))
-  (define tail
-    (for/list ([line (in-list (cdr styled))])
-      (styled-line-append gutter line)))
-  (list->vector
-   (cons (styled-line-append prompt (car styled))
-         tail)))
+  (for/vector ([line (in-list lines)] [i (in-naturals)])
+    (define faces (and (< i (vector-length face-lines))
+                       (vector-ref face-lines i)))
+    (if (= i 0)
+        (join-styled-line prompt line faces)
+        (join-styled-line gutter line faces))))
+
+(define styled-lines-cache (make-ephemeron-hasheq))
 
 (define (input-styled-lines v)
+  (or (hash-ref styled-lines-cache v #f)
+      (let ([result (compute-input-styled-lines v)])
+        (hash-set! styled-lines-cache v result)
+        result)))
+
+(define (compute-input-styled-lines v)
   (define ed (input-view-editor v))
   (define doc (editor-document ed))
   (define lines (document-lines doc))
   (define prompt (input-view-prompt-line v))
-  (define text (document->string doc))
+  (define text (lines->string lines))
   (define mode (input-view-mode v))
   (define sel (editor-primary ed))
   (define p (selection-point sel))
@@ -350,7 +378,15 @@
           (+ top-row local-row)                    ; cursor-terminal row
           (+ anchor-col cursor-col)))              ; cursor-terminal col
 
+(define layout-cache (make-ephemeron-hasheq))
+
 (define (layout-input v)
+  (or (hash-ref layout-cache v #f)
+      (let ([result (compute-layout-input v)])
+        (hash-set! layout-cache v result)
+        result)))
+
+(define (compute-layout-input v)
   (define ws (input-view-workspace v))
   (define win (workspace-input-window-rect ws))
   (define lines (input-styled-lines v))

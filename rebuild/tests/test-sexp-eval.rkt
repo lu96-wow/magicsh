@@ -186,3 +186,346 @@
   (check-equal? (config-env-var (session-config-env sess1) "S") "1")
   (check-equal? (runtime-env-cwd (session-runtime-env sess1)) "/tmp")
   (check-equal? (get-output-string err) ""))
+
+(test-case "shell-parse builds lazy shell computations usable from define-sh"
+  (define cfg0 default-config-env)
+  (define rt0 (initial-runtime-env #:cwd "/tmp"
+                                   #:env (hash "PATH" "/bin")))
+  (define rctx (make-racket-context))
+
+  ;; Direct s-exp value is a lazy computation; sh-run executes it.
+  (define-values (_cfg-v _rt-v status-v values-v _fx-v out-v err-v)
+    (capture-eval cfg0 rt0 rctx
+                  "(define a (shell-parse \"echo hello\"))\n(sh-run a)"))
+  (check-equal? status-v 0)
+  (check-equal? err-v "")
+  (check-equal? out-v "hello\n")
+  (check-equal? values-v (list (void) 0))
+
+  ;; Zero-param define-sh shorthand accepts shell-parse directly, and the
+  ;; resulting definition is separately bindable to a shell command name.
+  (define out (open-output-string))
+  (define err (open-output-string))
+  (define io (io-ports (open-input-string "") out err))
+  (define-values (cfg1 rt1 status1 _values1 _fx1)
+    (eval-sexp-source
+     cfg0 rt0 rctx
+     "(define-sh lscat (shell-parse \"echo ok\"))\n(bind-shell-command \"lscat\" lscat)"
+     #:io io
+     #:host (make-host (λ (_argv _env _cwd _io) 0))))
+  (check-equal? status1 0)
+  (check-equal? (get-output-string err) "")
+  (check-equal? (get-output-string out) "")
+  (check-true (config-env-has-def? cfg1 'lscat))
+  (check-true (config-env-has-binding? cfg1 "lscat"))
+
+  ;; s-exp call
+  (define-values (_c2 _r2 st2 vals2 _fx2 out2 err2)
+    (capture-eval cfg1 rt1 rctx "(sh-run (lscat))"))
+  (check-equal? st2 0)
+  (check-equal? err2 "")
+  (check-equal? out2 "ok\n")
+  (check-equal? vals2 (list 0))
+
+  ;; shell call through the binding
+  (define out3 (open-output-string))
+  (define err3 (open-output-string))
+  (define io3 (io-ports (open-input-string "") out3 err3))
+  (define host0 (make-host (λ (_argv _env _cwd _io) 0)))
+  (define-values (cfg3 rt3 st3 _fx3)
+    (run-source cfg1 rt1 rctx "lscat" #:io io3 #:host host0))
+  (check-equal? st3 0)
+  (check-equal? (get-output-string err3) "")
+  (check-equal? (get-output-string out3) "ok\n")
+  (check-true (eq? cfg3 cfg1))
+  (check-true (eq? rt3 rt1))
+
+  ;; Definition survives snapshot/restore because body is source, not closure.
+  (define restored (config-env-from-snapshot (config-env-snapshot cfg3)))
+  (define out4 (open-output-string))
+  (define err4 (open-output-string))
+  (define io4 (io-ports (open-input-string "") out4 err4))
+  (define-values (_c4 _r4 st4 _fx4)
+    (run-source restored rt1 (make-racket-context) "lscat"
+                #:io io4 #:host host0))
+  (check-equal? st4 0)
+  (check-equal? (get-output-string err4) "")
+  (check-equal? (get-output-string out4) "ok\n"))
+
+(test-case "shell-parse formats ~a placeholders from extra arguments in order"
+  (define cfg0 default-config-env)
+  (define rt0 (initial-runtime-env #:cwd "/tmp"
+                                   #:env (hash "PATH" "/bin")))
+  (define rctx (make-racket-context))
+  (define-values (cfg1 _rt1 status1 _values1 _fx1 _out1 err1)
+    (capture-eval cfg0 rt0 rctx
+                  "(define-sh (say who) (shell-parse \"echo hello ~a\" who))\n(bind-shell-command \"say\" say)"))
+  (check-equal? status1 0)
+  (check-equal? err1 "")
+  ;; s-exp call with a parameter
+  (define-values (_c2 _r2 st2 _vals2 _fx2 out2 err2)
+    (capture-eval cfg1 rt0 rctx "(sh-run (say \"world\"))"))
+  (check-equal? st2 0)
+  (check-equal? err2 "")
+  (check-equal? out2 "hello world\n")
+  ;; shell call through the binding
+  (define out3 (open-output-string))
+  (define err3 (open-output-string))
+  (define io3 (io-ports (open-input-string "") out3 err3))
+  (define-values (_c3 _r3 st3 _fx3)
+    (run-source cfg1 rt0 rctx "say shell"
+                #:io io3
+                #:host (make-host (λ (_argv _env _cwd _io) 0))))
+  (check-equal? st3 0)
+  (check-equal? (get-output-string err3) "")
+  (check-equal? (get-output-string out3) "hello shell\n")
+  ;; multiple ~a placeholders bind positionally like Racket format
+  (define-values (_c4 _r4 st4 _vals4 _fx4 out4 err4)
+    (capture-eval cfg1 rt0 rctx
+                  "(sh-run (shell-parse \"echo ~a-~a\" \"left\" 42))"))
+  (check-equal? st4 0)
+  (check-equal? err4 "")
+  (check-equal? out4 "left-42\n"))
+
+(test-case "print-env reports categorized config/runtime/racket environment"
+  (define cfg0 default-config-env)
+  (define rt0 (initial-runtime-env #:cwd "/tmp"
+                                   #:env (hash "PATH" "/bin" "HOME" "/tmp")))
+  (define rctx (make-racket-context #:requires '(racket/string)))
+  (define-values (_cfg _rt status _values _fx out err)
+    (capture-eval
+     cfg0 rt0 rctx
+     (string-append
+      "(define-sh (greet who) (sh-cmd \"echo\" who))\n"
+      "(bind-shell-command \"greet-who\" greet)\n"
+      "(sh-run (sh-cmd \"export\" \"FOO=bar\"))\n"
+      "(require racket/string)\n"
+      "(print-env)")))
+  (check-equal? status 0)
+  (check-equal? err "")
+  (check-true (regexp-match? #rx"=== config-env \\(snapshot-able\\) ===" out))
+  (check-true (regexp-match? #rx"\\[command-defs\\]" out))
+  (check-true (regexp-match? #rx"greet: kind=sh-def params=\\(who\\) body=\\(sh-cmd" out))
+  (check-true (regexp-match? #rx"\\[shell-bindings\\]" out))
+  (check-true (regexp-match? #rx"\"greet-who\" -> def greet" out))
+  (check-true (regexp-match? #rx"\\[vars\\]" out))
+  (check-true (regexp-match? #rx"FOO = \"bar\"" out))
+  (check-true (regexp-match? #rx"\\[exports\\]" out))
+  (check-true (regexp-match? #rx"FOO: exported" out))
+  (check-true (regexp-match? #rx"\\[options\\]" out))
+  (check-true (regexp-match? #rx"\\[meta\\]" out))
+  (check-true (regexp-match? #rx"=== runtime-env \\(session, not snapshot-able\\) ===" out))
+  (check-true (regexp-match? #rx"cwd: \"/tmp\"" out))
+  (check-true (regexp-match? #rx"PATH = \"/bin\"" out))
+  (check-true (regexp-match? #rx"=== racket-context \\(session, not snapshot-able\\) ===" out))
+  (check-true (regexp-match? #rx"racket/string" out)))
+
+(test-case "env-add combines env snapshot values (right-biased overlay)"
+  (define cfg0 default-config-env)
+  (define rt0 (initial-runtime-env #:cwd "/tmp"
+                                   #:env (hash "PATH" "/bin")))
+  (define rctx (make-racket-context))
+  (define-values (_cfg _rt status values _fx out err)
+    (capture-eval
+     cfg0 rt0 rctx
+     (string-append
+      "(define base (env-set-var (current-env) \"A\" \"1\"))\n"
+      "(define base2 (env-set-exported base \"A\" #t))\n"
+      "(define base3 (env-set-var base2 \"B\" \"2\"))\n"
+      "(define e1 (env-set-var (env-empty) \"A\" \"x\"))\n"
+      "(define e2 (env-set-var (env-empty) \"B\" \"y\"))\n"
+      "(define e3 (env-set-var (env-empty) \"A\" \"z\"))\n"
+      "(define merged (env-add e1 e2 e3))\n"
+      "(define sub (env-sub base3 'var \"A\"))\n"
+      "(define sub2 (env-sub base3 'export \"A\"))\n"
+      "(define bound (env-bind-shell-command base3 \"myecho\" 'echo))\n"
+      "(define unbound (env-sub bound 'binding \"myecho\"))\n"
+      "(list (env-ref 'var base2 \"A\")\n"
+      "      (env-ref base2 'vars \"A\")\n"
+      "      (env-ref 'vars merged)\n"
+      "      (env-ref 'exports base2)\n"
+      "      (env-ref 'var sub \"A\")\n"
+      "      (env-ref 'var base3 \"B\")\n"
+      "      (env-ref 'export sub2 \"A\")\n"
+      "      (command-ref? (env-ref 'binding bound \"myecho\"))\n"
+      "      (env-ref 'binding unbound \"myecho\")\n"
+      "      (env? merged))")))
+  (check-equal? status 0)
+  (check-true (regexp-match? #rx"env-add overrides vars" err))
+  (check-equal? out "")
+  (define v (last values))
+  (check-equal? (list-ref v 0) "1")
+  (check-equal? (list-ref v 1) "1")
+  (check-equal? (list-ref v 2) (hash "A" "z" "B" "y"))
+  (check-equal? (list-ref v 3) '("A"))
+  (check-false (list-ref v 4))
+  (check-equal? (list-ref v 5) "2") ; base3 immutable / not mutated by env-sub
+  (check-false (list-ref v 6))
+  (check-true (list-ref v 7))
+  (check-false (list-ref v 8))
+  (check-true (list-ref v 9)))
+
+(test-case "env-ref slices separate vars, sexp funcs, and shell funcs"
+  (define cfg0 default-config-env)
+  (define rt0 (initial-runtime-env #:cwd "/tmp" #:env (hash)))
+  (define rctx (make-racket-context))
+  (define-values (_cfg _rt status values _fx _out err)
+    (capture-eval
+     cfg0 rt0 rctx
+     (string-append
+      "(define e0 (env-set-var (env-empty) \"V\" \"1\"))\n"
+      "(define e1 (env-define-sh e0 '(myfn who) '(sh-cmd \"echo\" who)))\n"
+      "(define e2 (env-set-def e1 'shellcmd (make-external-spec \"ls\")))\n"
+      "(define e3 (env-bind-shell-command e2 \"myfn\" 'myfn))\n"
+      "(define e4 (env-bind-shell-command e3 \"shellcmd\" 'shellcmd))\n"
+      "(define shell-part (env-ref-shell e4))\n"
+      "(define vals (env-ref-vars e4))\n"
+      "(define sfun (env-ref-sexp-func e4))\n"
+      "(define shfn (env-ref-shell-func e4))\n"
+      "(list (env-ref 'var vals \"V\")\n"
+      "      (env-ref 'var shell-part \"V\")\n"
+      "      (command-spec-kind (env-ref 'def sfun 'myfn))\n"
+      "      (env-ref 'def shell-part 'myfn)\n"
+      "      (config-env-has-def? (env-config shell-part) 'myfn)\n"
+      "      (command-ref? (env-ref 'binding shfn \"shellcmd\"))\n"
+      "      (command-spec-kind (env-ref 'def shfn 'shellcmd))\n"
+      "      (command-spec-kind (env-ref 'def shell-part 'shellcmd))\n"
+      "      (env-ref 'def vals 'myfn))")))
+  (check-equal? status 0)
+  (check-equal? err "")
+  (define v (last values))
+  (check-equal? (list-ref v 0) "1")
+  (check-equal? (list-ref v 1) "1")
+  (check-equal? (list-ref v 2) 'sh-def)
+  (check-false (list-ref v 3))
+  (check-false (list-ref v 4))
+  (check-true (list-ref v 5))
+  (check-equal? (list-ref v 6) 'external)
+  (check-equal? (list-ref v 7) 'external)
+  (check-false (list-ref v 8)))
+
+(test-case "load-env/save-env/env-use share snapshots without touching runtime"
+  (define snap-path
+    (path->string (make-temporary-file "magicsh-env-snap-~a")))
+  (dynamic-wind
+    void
+    (λ ()
+      (define cfg0 default-config-env)
+      (define rt0 (initial-runtime-env #:cwd "/tmp"
+                                       #:env (hash "PATH" "/bin")))
+      (define rctx (make-racket-context))
+      (define src
+        (string-append
+         "(define custom (env-set-exported-var (env-empty) \"SHARED\" \"yes\"))\n"
+         "(save-env custom " (format "~s" snap-path) ")\n"
+         "(define loaded (load-env " (format "~s" snap-path) "))\n"
+         "(env-use loaded)\n"
+         "(env-ref 'var (current-env) \"SHARED\")"))
+      (define-values (cfg1 rt1 status values1 _fx out err)
+        (capture-eval cfg0 rt0 rctx src))
+      (check-equal? status 0)
+      (check-equal? err "")
+      (check-equal? out "")
+      (check-equal? (last values1) "yes")
+      (check-equal? (config-env-var cfg1 "SHARED") "yes")
+      (check-true (config-env-exported? cfg1 "SHARED"))
+      (check-true (eq? rt1 rt0))
+      ;; Save current env with the one-argument form and reload it.
+      (define snap2
+        (string-append snap-path ".copy"))
+      (dynamic-wind
+        void
+        (λ ()
+          (define-values (_cfg2 _rt2 st2 vals2 _fx2 _out2 err2)
+            (capture-eval cfg0 rt0 (make-racket-context)
+                          (string-append
+                           "(env-use (env-set-var (current-env) \"K\" \"V\"))\n"
+                           "(save-env " (format "~s" snap2) ")\n"
+                           "(env-use (env-empty))\n"
+                           "(env-use (load-env " (format "~s" snap2) "))\n"
+                           "(list (env-ref 'var (current-env) \"K\"))")))
+          (check-equal? st2 0)
+          (check-equal? err2 "")
+          (check-equal? (last vals2) '("V")))
+        (λ () (with-handlers ([exn? void]) (delete-file snap2)))))
+    (λ () (with-handlers ([exn? void]) (delete-file snap-path)))))
+
+(test-case "env entry modification helpers stay separate from env-add"
+  (define cfg0 default-config-env)
+  (define rt0 (initial-runtime-env #:cwd "/tmp" #:env (hash)))
+  (define rctx (make-racket-context))
+  (define-values (_cfg _rt status values _fx _out err)
+    (capture-eval
+     cfg0 rt0 rctx
+     (string-append
+      "(define e0 (env-set-option (env-empty) 'theme \"mono\"))\n"
+      "(define e1 (env-set-meta e0 (hash 'author \"me\")))\n"
+      "(define e2 (env-define-sh e1 '(hello who) '(sh-cmd \"echo\" who)))\n"
+      "(define e3 (env-bind-shell-command e2 \"hello\" 'hello))\n"
+      "(define d (env-digest e3))\n"
+      "(list (env-ref 'option e3 'theme)\n"
+      "      (env-ref 'meta e3 'author)\n"
+      "      (command-spec-kind (env-ref 'def e3 'hello))\n"
+      "      (env-ref 'binding e3 \"hello\")\n"
+      "      (env? e3)\n"
+      "      (string? d)\n"
+      "      (env-ref 'var (env-remove-def e3 'hello) \"X\"))")))
+  (check-equal? status 0)
+  (check-equal? err "")
+  (define v (last values))
+  (check-equal? (list-ref v 0) "mono")
+  (check-equal? (list-ref v 1) "me")
+  (check-equal? (list-ref v 2) 'sh-def)
+  (check-true (command-ref? (list-ref v 3)))
+  (check-true (list-ref v 4))
+  (check-true (list-ref v 5))
+  (check-false (list-ref v 6)))
+
+(test-case "env-sub warns when the target entry does not exist"
+  (define cfg0 default-config-env)
+  (define rt0 (initial-runtime-env #:cwd "/tmp" #:env (hash)))
+  (define rctx (make-racket-context))
+  (define-values (_cfg _rt status values _fx out err)
+    (capture-eval
+     cfg0 rt0 rctx
+     (string-append
+      "(define e (env-set-var (env-empty) \"A\" \"1\"))\n"
+      "(define e1 (env-sub e 'var \"A\"))\n"
+      "(define e2 (env-sub e 'var \"MISSING\"))\n"
+      "(define e3 (env-sub e 'binding \"nope\"))\n"
+      "(define e4 (env-sub e 'exports \"A\"))\n"
+      "(define e5 (env-sub e 'meta))\n"
+      "(list (env-ref 'var e1 \"A\") (env=? e e2) (env=? e e3)"
+      "      (env=? e e4) (env=? e e5))")))
+  (check-equal? status 0)
+  (check-equal? out "")
+  (check-equal? (last values) (list #f #t #t #t #t))
+  (check-true (regexp-match? #rx"env-sub: no vars entry for \"MISSING\"" err))
+  (check-true (regexp-match? #rx"env-sub: no bindings entry for \"nope\"" err))
+  (check-true (regexp-match? #rx"env-sub: no exports entry for \"A\"" err))
+  (check-true (regexp-match? #rx"env-sub: no meta entries to clear" err))
+  ;; successful removal emits no warning
+  (check-false (regexp-match? #rx"env-sub: no vars entry for \"A\"" err)))
+
+(test-case "env-print prints tidy snapshot sections in user-facing order"
+  (define cfg0 default-config-env)
+  (define rt0 (initial-runtime-env #:cwd "/tmp" #:env (hash "PATH" "/bin")))
+  (define rctx (make-racket-context))
+  (define-values (_cfg _rt status _values _fx out err)
+    (capture-eval
+     cfg0 rt0 rctx
+     (string-append
+      "(define e (env-set-exported-var (env-empty) \"FOO\" \"bar\"))\n"
+      "(env-print e)")))
+  (check-equal? status 0)
+  (check-equal? err "")
+  (check-true (regexp-match? #rx"=== env snapshot ===" out))
+  (check-true (regexp-match? #rx"digest: [0-9a-f]+" out))
+  (check-true (regexp-match? #rx"\\[vars\\] \\(1\\)" out))
+  (check-true (regexp-match? #rx"\\[command-defs\\] \\(0\\)" out))
+  (check-true (regexp-match? #rx"FOO = \"bar\"" out))
+  (check-true (regexp-match? #rx"FOO: exported" out))
+  (check-false (regexp-match? #rx"runtime-env" out))
+  (define vars-pos (regexp-match-positions #rx"\\[vars\\]" out))
+  (define defs-pos (regexp-match-positions #rx"\\[command-defs\\]" out))
+  (check-true (and vars-pos defs-pos (< (caar vars-pos) (caar defs-pos)))))

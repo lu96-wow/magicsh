@@ -38,7 +38,7 @@
 (define (resolve-pair-mode st mode)
   (or mode
       (current-input-mode)
-      (input-mode-of-text (editor-text st))))
+      (input-mode-of-document (editor-state-document st))))
 
 ;; make-edit-fn : (document selection) -> #f | 'skip | edit-op
 ;;   #f     : no-op, caret stays at the selection point

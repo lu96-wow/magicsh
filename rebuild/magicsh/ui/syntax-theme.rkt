@@ -99,16 +99,27 @@
 ;; returned the built-in scanner palette below is used.
 (define current-role->face-override (make-parameter #f))
 
-(define (input-role->face role)
+;; Union of the built-in role palettes.  A single hash lookup replaces the
+;; previous per-character symbol->string/prefix checks.
+(define role->face-table
+  (let ([h (make-hash)])
+    (for ([(role face) (in-hash bracket-role->face-table)])
+      (hash-set! h role face))
+    (for ([(role face) (in-hash word-role->face-table)])
+      (hash-set! h role face))
+    (for ([(role face) (in-hash syntax-role->face-table)])
+      (hash-set! h role face))
+    (make-immutable-hash (hash->list h))))
+
+(define (input-role->face/override role ov)
   (cond
     [(not role) #f]
     [else
-     (define ov (current-role->face-override))
      (or (and ov (ov role))
-         (cond
-           [(bracket-role? role) (bracket-role->face role)]
-           [(word-role? role) (word-role->face role)]
-           [else (syntax-role->face role)]))]))
+         (hash-ref role->face-table role #f))]))
+
+(define (input-role->face role)
+  (input-role->face/override role (current-role->face-override)))
 
 (define (bracket-role? role)
   (and role
@@ -117,13 +128,17 @@
 
 ;; Layered face for one character: bracket (bg/glyph/match) then word then
 ;; syntax.  Any layer may be #f.
-(define (compose-input-face bracket-role word-role syntax-role)
-  ;; Go through input-role->face so a display-profile theme override applies
-  ;; to every layer (bracket background, word color, syntax foreground).
+(define (compose-input-face/override bracket-role word-role syntax-role ov)
+  ;; Theme override applies to every layer (bracket background, word color,
+  ;; syntax foreground); built-in palettes are the fallback.
   (compose-face
-   (compose-face (input-role->face bracket-role)
-                 (input-role->face word-role))
-   (input-role->face syntax-role)))
+   (compose-face (input-role->face/override bracket-role ov)
+                 (input-role->face/override word-role ov))
+   (input-role->face/override syntax-role ov)))
+
+(define (compose-input-face bracket-role word-role syntax-role)
+  (compose-input-face/override bracket-role word-role syntax-role
+                               (current-role->face-override)))
 
 ;; ── cursor helpers ────────────────────────────────────────────────────
 
@@ -174,24 +189,56 @@
   (define suppress (cursor-word-range word-lines cursor))
   (define sl (and suppress (car suppress)))
   (define sr (and suppress (cdr suppress)))
+  (define ov (current-role->face-override))
+  (define compose-cache (make-hash))
+  (define (compose-cached br wr sr)
+    (cond
+      [(and (not br) (not wr) (not sr)) #f]
+      [else
+       (define key (list br wr sr))
+       (hash-ref compose-cache key
+                 (λ ()
+                   (define f (compose-input-face/override br wr sr ov))
+                   (hash-set! compose-cache key f)
+                   f))]))
   (define (line-faces bracket-line syntax-line word-line line-no)
     (define nb (if bracket-line (vector-length bracket-line) 0))
     (define ns (if syntax-line (vector-length syntax-line) 0))
     (define nw (if word-line (vector-length word-line) 0))
     (define n (max nb ns nw))
-    (define faces
-      (for/vector ([i (in-range n)])
-        (define br (and (< i nb) (vector-ref bracket-line i)))
-        (define sr* (and (< i ns) (vector-ref syntax-line i)))
-        (define suppressed?
-          (and sl (= sl line-no) sr
-               (>= i (car sr)) (< i (cdr sr))))
-        (define wr (and (< i nw) (not suppressed?)
-                        (vector-ref word-line i)))
-        (compose-input-face br wr sr*)))
-    (if (for/and ([f (in-vector faces)]) (not f))
-        #f
-        faces))
+    (define faces (make-vector n #f))
+    (define any? #f)
+    ;; Adjacent characters in a token/string/comment usually share the same
+    ;; role triple; reuse the previous composed face without hashing.
+    (define last-br #f)
+    (define last-wr #f)
+    (define last-sr #f)
+    (define last-face #f)
+    (define have-last? #f)
+    (for ([i (in-range n)])
+      (define br (and (< i nb) (vector-ref bracket-line i)))
+      (define sr* (and (< i ns) (vector-ref syntax-line i)))
+      (define suppressed?
+        (and sl (= sl line-no) sr
+             (>= i (car sr)) (< i (cdr sr))))
+      (define wr (and (< i nw) (not suppressed?)
+                      (vector-ref word-line i)))
+      (define f
+        (cond
+          [(and have-last?
+                (eq? br last-br) (eq? wr last-wr) (eq? sr* last-sr))
+           last-face]
+          [else
+           (define f* (compose-cached br wr sr*))
+           (set! last-br br)
+           (set! last-wr wr)
+           (set! last-sr sr*)
+           (set! last-face f*)
+           (set! have-last? #t)
+           f*]))
+      (vector-set! faces i f)
+      (when f (set! any? #t)))
+    (and any? faces))
   (for/vector ([b (in-vector bracket-lines)]
                [s (in-vector syntax-lines)]
                [w (in-vector word-lines)]

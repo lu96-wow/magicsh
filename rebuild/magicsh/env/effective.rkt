@@ -32,36 +32,54 @@
   (define base0 (or inherited (runtime-env-inherited-env rt)))
   (define cwd (runtime-env-cwd rt))
   (define oldpwd (runtime-env-previous-cwd rt))
-  (define base1
-    (hash-set (if oldpwd
-                  (hash-set base0 "OLDPWD" oldpwd)
-                  base0)
-              "PWD" cwd))
-  ;; Apply raw tombstone-aware var overrides for deletions first.
+  ;; Tombstones mean "not defined in config-env": they delete inherited OS
+  ;; entries, but runtime-derived builtins below still provide PWD/OLDPWD.
   (define deleted
     (for/list ([(name value) (in-hash (config-env-var-table cfg))]
                #:when (config-tombstone? value))
       name))
-  (define base2 (hash-remove* base1 deleted))
-  ;; Then exported variables.
-  (for/fold ([acc base2]) ([name (in-list (config-env-exports cfg))])
-    (define value (config-env-var cfg name))
+  (define base1 (hash-remove* base0 deleted))
+  (define base2
+    (hash-set (if oldpwd
+                  (hash-set base1 "OLDPWD" oldpwd)
+                  base1)
+              "PWD" cwd))
+  ;; Then exported variables (iterate the export table directly; order is
+  ;; irrelevant for an environment hash and avoids sorting every spawn).
+  (for/fold ([acc base2])
+            ([(name exported) (in-hash (config-env-export-table cfg))])
     (cond
-      [value (hash-set acc name (stringify-value value))]
-      [else acc])))
+      [(not (eq? exported #t)) acc]
+      [else
+       (define raw (hash-ref (config-env-var-table cfg) name #f))
+       (cond
+         [(or (not raw) (config-tombstone? raw)) acc]
+         [else (hash-set acc name (stringify-value raw))])])))
 
-;; Lookup a shell variable with runtime-derived builtins + config vars.
-;; Returns #f when absent.  Does not consult inherited-env because that is
-;; host/process state, not shell configuration.
-(define (shell-var-ref cfg rt name)
+;; Runtime-derived shell variables (independent of config-env/inherited-env).
+(define (runtime-derived-var rt name)
   (cond
     [(string=? name "work-path") (runtime-env-cwd rt)]
     [(string=? name "PWD") (runtime-env-cwd rt)]
-    [(and (string=? name "OLDPWD") (runtime-env-previous-cwd rt))
-     (runtime-env-previous-cwd rt)]
+    [(string=? name "OLDPWD") (runtime-env-previous-cwd rt)]
+    [else #f]))
+
+;; Lookup a shell variable.  Precedence:
+;;   1. explicit value in config-env.var-table
+;;   2. runtime-derived builtins (work-path / PWD / OLDPWD)
+;;   3. config-env tombstone means "not defined in config-env": it still
+;;      falls back to runtime-derived values above, but blocks inherited OS
+;;      env and yields the empty-string placeholder when nothing derives a
+;;      value
+;;   4. inherited process environment as a final fallback
+;; Returns #f only when the variable is absent everywhere.
+(define (shell-var-ref cfg rt name)
+  (define raw (config-env-var-entry cfg name))
+  (cond
+    [(and raw (not (config-tombstone? raw))) raw]
     [else
-     (define raw (config-env-var-entry cfg name))
+     (define derived (runtime-derived-var rt name))
      (cond
-       [(config-tombstone? raw) #f]
-       [raw raw]
+       [derived derived]
+       [(config-tombstone? raw) ""]
        [else (hash-ref (runtime-env-inherited-env rt) name #f)])]))

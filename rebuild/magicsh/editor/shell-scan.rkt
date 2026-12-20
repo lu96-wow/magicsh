@@ -135,8 +135,13 @@
         k)))
 
 (define (number-word? s)
-  (and (positive? (string-length s))
-       (regexp-match? #rx"^[0-9]+$" s)))
+  (define n (string-length s))
+  (and (positive? n)
+       (let loop ([i 0])
+         (cond
+           [(>= i n) #t]
+           [(char-numeric? (string-ref s i)) (loop (add1 i))]
+           [else #f]))))
 
 ;; `$VAR` / `${VAR}` / `$?` / `$@` ... on a single line; returns end index or #f.
 (define (dollar-end line i n)
@@ -182,7 +187,16 @@
     (when sr (vector-set! (vector-ref syntax ln) i sr))
     (when wr (vector-set! (vector-ref word ln) i wr)))
   (define (emit-range! a b stk sr wr)
-    (for ([k (in-range a (min b n))]) (emit! k stk sr wr)))
+    (define end (min b n))
+    (define depth (content-depth stk))
+    (define depth-role (and (>= depth 0) (bracket-depth-role depth)))
+    (define rv (vector-ref roles ln))
+    (define sv (and sr (vector-ref syntax ln)))
+    (define wv (and wr (vector-ref word ln)))
+    (for ([k (in-range a end)])
+      (when depth-role (vector-set! rv k depth-role))
+      (when sv (vector-set! sv k sr))
+      (when wv (vector-set! wv k wr))))
   (define (emit-escape! i stk sr)
     (emit! i stk sr #f)
     (when (< (add1 i) n)
@@ -281,22 +295,22 @@
             [else
              (paint-bracket! roles ln i (length st))
              (loop (add1 i) q st)])]
+         ;; bare word / number / keyword (checked before operator dispatch so
+         ;; ordinary identifier characters avoid the operator scan)
+         [(bare-word-char? c)
+          (define end (scan-bare-end line i n))
+          (define tok (substring line i end))
+          (define num? (number-word? tok))
+          (define sr (if num? 'syntax-number (shell-keyword-role tok)))
+          (define wr (and (not num?) (word-color-role tok)))
+          (emit-range! i end st sr wr)
+          (loop end q st)]
          ;; shell operator / redirection / assignment
          [(shell-op-at line i n)
           => (λ (op)
                (define len (string-length op))
                (emit-range! i (+ i len) st 'syntax-operator #f)
                (loop (+ i len) q st))]
-         ;; bare word / number / keyword
-         [(bare-word-char? c)
-          (define end (scan-bare-end line i n))
-          (define tok (substring line i end))
-          (define sr (cond
-                       [(number-word? tok) 'syntax-number]
-                       [else (shell-keyword-role tok)]))
-          (define wr (if (number-word? tok) #f (word-color-role tok)))
-          (emit-range! i end st sr wr)
-          (loop end q st)]
          ;; other single character (e.g. comma / punctuation)
          [else
           (emit! i st #f #f)

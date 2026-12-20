@@ -142,3 +142,34 @@
   ;; base untouched
   (check-equal? (display-profile-theme-ref default-display-profile 'accent)
                 'default))
+
+(test-case "shell variable lookup checks config-env.var-table first"
+  (define rt (initial-runtime-env #:cwd "/runtime"
+                                  #:env (hash "FROM_OS" "os"
+                                              "BOTH" "os"
+                                              "PWD" "/os-pwd")
+                                  #:previous-cwd "/old"))
+  ;; Explicit magicsh config vars win over inherited/OS and derived values.
+  (define cfg0 (config-env-set-var default-config-env "BOTH" "cfg"))
+  (check-equal? (shell-var-ref cfg0 rt "BOTH") "cfg")
+  (define cfg1 (config-env-set-var cfg0 "PWD" "/configured"))
+  (check-equal? (shell-var-ref cfg1 rt "PWD") "/configured")
+  (define cfg2 (config-env-set-var cfg1 "work-path" "/configured-work"))
+  (check-equal? (shell-var-ref cfg2 rt "work-path") "/configured-work")
+  ;; Absent config entries fall back to runtime-derived values, then inherited.
+  (check-equal? (shell-var-ref default-config-env rt "PWD") "/runtime")
+  (check-equal? (shell-var-ref default-config-env rt "OLDPWD") "/old")
+  (check-equal? (shell-var-ref default-config-env rt "work-path") "/runtime")
+  (check-equal? (shell-var-ref default-config-env rt "FROM_OS") "os")
+  ;; A config-env tombstone means "undefined in config-env": runtime-derived
+  ;; builtins still resolve, while inherited OS env stays blocked.  When no
+  ;; runtime-derived value exists either, the shell sees an empty placeholder.
+  (define cfg3 (config-env-unset-var cfg1 "PWD"))
+  (check-equal? (shell-var-ref cfg3 rt "PWD") "/runtime")
+  (define rt-no-old (initial-runtime-env #:cwd "/runtime" #:env (hash)))
+  (define cfg-old-unset (config-env-unset-var default-config-env "OLDPWD"))
+  (check-equal? (shell-var-ref cfg-old-unset rt-no-old "OLDPWD") "")
+  (define cfg4 (config-env-unset-var default-config-env "FROM_OS"))
+  (check-equal? (shell-var-ref cfg4 rt "FROM_OS") "")
+  ;; Truly absent variables still report #f when no fallback exists.
+  (check-false (shell-var-ref default-config-env rt-no-old "NOPE")))

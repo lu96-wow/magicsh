@@ -160,19 +160,26 @@
    0))
 
 (define (selections-normalize ss)
-  (define target (selections-primary ss))
-  (define items-in (sort (selections-items (selections-dedupe ss)) selection<?))
-  (define merged
-    (for/fold ([acc '()]) ([s (in-list items-in)])
-      (cond
-        [(null? acc) (list s)]
-        [else
-         (define prev (car acc))
-         (define-values (ps pe) (selection-range prev))
-         (define-values (cs ce) (selection-range s))
-         (if (point<? cs pe)
-             (cons (make-selection ps (if (point<? pe ce) ce pe)) (cdr acc))
-             (cons s acc))])))
-  (define items (reverse merged))
-  (make-selections items (primary-index-of items target)))
+  (define raw-items (selections-items ss))
+  (cond
+    [(and (pair? raw-items) (null? (cdr raw-items)))
+     (if (= (selections-primary-index ss) 0)
+         ss
+         (make-selections raw-items 0))]
+    [else
+     (define target (selections-primary ss))
+     (define items-in (sort (selections-items (selections-dedupe ss)) selection<?))
+     (define merged
+       (for/fold ([acc '()]) ([s (in-list items-in)])
+         (cond
+           [(null? acc) (list s)]
+           [else
+            (define prev (car acc))
+            (define-values (ps pe) (selection-range prev))
+            (define-values (cs ce) (selection-range s))
+            (if (point<? cs pe)
+                (cons (make-selection ps (if (point<? pe ce) ce pe)) (cdr acc))
+                (cons s acc))])))
+     (define items (reverse merged))
+     (make-selections items (primary-index-of items target))]))
 

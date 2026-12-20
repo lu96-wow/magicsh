@@ -119,7 +119,7 @@
     [(not entry)
      (values 'external name)]
     [else
-     (define binding (config-env-binding cfg name))
+     (define binding entry)
      (define spec (and binding (config-env-resolve-ref cfg binding)))
      (cond
        [(not spec) (values 'missing-def name)]

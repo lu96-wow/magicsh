@@ -21,6 +21,7 @@
 ;;; via ui/syntax-theme.rkt (roles are language-level, faces are theme-level).
 
 (require racket/list
+         "model.rkt"
          "highlight/bracket-roles.rkt"
          "highlight/word-color.rkt"
          "highlight/racket-keywords.rkt"
@@ -31,6 +32,7 @@
  (all-from-out "highlight/bracket-roles.rkt")
  (struct-out sexp-scan)
  input-mode-of-text
+ input-mode-of-document
  scan-sexp-text
  sexp-scan-complete?
  sexp-scan-pair-map
@@ -62,6 +64,24 @@
       [(char-whitespace? (string-ref text i)) (loop (add1 i) n)]
       [(char=? (string-ref text i) #\() 'sexp]
       [else 'shell])))
+
+;; Same mode detection over an editor document without materializing the full
+;; text string.  Newlines count as whitespace between document lines.
+(define (input-mode-of-document doc)
+  (define lines (document-lines-vec doc))
+  (define nlines (vector-length lines))
+  (let line-loop ([li 0])
+    (cond
+      [(>= li nlines) 'shell]
+      [else
+       (define line (vector-ref lines li))
+       (define n (string-length line))
+       (let char-loop ([i 0])
+         (cond
+           [(>= i n) (line-loop (add1 li))]
+           [(char-whitespace? (string-ref line i)) (char-loop (add1 i))]
+           [(char=? (string-ref line i) #\() 'sexp]
+           [else 'shell]))])))
 
 (struct scan-state
   (stack        ; list of (cons open-char (cons line col))
@@ -141,8 +161,16 @@
     (when sr (vector-set! (vector-ref syntax line) i sr))
     (when wr (vector-set! (vector-ref word line) i wr)))
   (define (emit-range! a b stk sr wr)
-    (for ([k (in-range a (min b n))])
-      (emit! k stk sr wr)))
+    (define end (min b n))
+    (define depth (content-depth stk))
+    (define depth-role (and (>= depth 0) (bracket-depth-role depth)))
+    (define rv (vector-ref roles line))
+    (define sv (and sr (vector-ref syntax line)))
+    (define wv (and wr (vector-ref word line)))
+    (for ([k (in-range a end)])
+      (when depth-role (vector-set! rv k depth-role))
+      (when sv (vector-set! sv k sr))
+      (when wv (vector-set! wv k wr))))
   (let loop ([i 0] [stack stack] [block block0]
              [in-string? string0] [in-bar? bar0])
     (cond

@@ -46,10 +46,19 @@
   (cond
     [(not new) old]
     [(not old) new]
+    [(eq? old new) old]
     [else
+     (define old-attrs (face-attrs old))
+     (define new-attrs (face-attrs new))
+     (define attrs
+       (cond
+         [(null? old-attrs) new-attrs]
+         [(null? new-attrs) old-attrs]
+         [(equal? old-attrs new-attrs) old-attrs]
+         [else (remove-duplicates (append old-attrs new-attrs))]))
      (face (or (face-fg new) (face-fg old))
            (or (face-bg new) (face-bg old))
-           (remove-duplicates (append (face-attrs old) (face-attrs new))))]))
+           attrs)]))
 
 (struct styled-line (text faces) #:transparent)
 

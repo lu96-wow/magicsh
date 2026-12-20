@@ -131,21 +131,51 @@
         (define text (styled-line-text line))
         (define start (vrow-start-column vrow))
         (define end (vrow-end-column vrow))
-        (define cells '())
-        (define col 0)
-        (for ([i (in-range (string-length text))])
-          (define ch (string-ref text i))
-          (define w (char-width ch))
-          (define local (- col start))
-          (when (and (> w 0)
-                     (>= col start)
-                     (<= (+ col w) end)
-                     (>= local 0)
-                     (< local width)
-                     (<= (+ local w) width))
-            (set! cells (cons (list local ch (styled-line-face line i)) cells)))
-          (set! col (+ col w)))
-        (projected-cells->runs (reverse cells))])]))
+        (define n (string-length text))
+        ;; Build runs directly while scanning the line once; avoids the
+        ;; intermediate per-cell list allocation and second pass.
+        (define runs-rev '())
+        (define cur-start #f)
+        (define cur-face #f)
+        (define cur-chars '())
+        (define cur-w 0)
+        (define (flush!)
+          (when cur-start
+            (set! runs-rev
+                  (cons (run cur-start (list->string (reverse cur-chars)) cur-face)
+                        runs-rev))
+            (set! cur-start #f)
+            (set! cur-chars '())
+            (set! cur-w 0)))
+        (let loop ([i 0] [col 0])
+          (cond
+            [(or (>= i n) (>= col end))
+             (flush!)
+             (reverse runs-rev)]
+            [else
+             (define ch (string-ref text i))
+             (define w (char-width ch))
+             (define local (- col start))
+             (when (and (> w 0)
+                        (>= col start)
+                        (<= (+ col w) end)
+                        (>= local 0)
+                        (< local width)
+                        (<= (+ local w) width))
+               (define fc (styled-line-face line i))
+               (cond
+                 [(and cur-start
+                       (equal? fc cur-face)
+                       (= (+ cur-start cur-w) local))
+                  (set! cur-chars (cons ch cur-chars))
+                  (set! cur-w (+ cur-w w))]
+                 [else
+                  (flush!)
+                  (set! cur-start local)
+                  (set! cur-face fc)
+                  (set! cur-chars (list ch))
+                  (set! cur-w w)]))
+             (loop (add1 i) (+ col w))]))])]))
 
 (define (projected-cells->runs cells)
   (let loop ([cells cells] [start #f] [face #f] [width 0]

@@ -90,18 +90,24 @@
        (selection-empty? sel)
        (cursor-at-document-end? src (cons (point-line p) (point-column p)))))
 
-(define (derive-auto-mode st old-text new-text outcome ctx)
+(define (derive-auto-mode st old-doc new-doc outcome ctx)
   (define iv (ui-state-input st))
   (define iv0
     (cond
-      [(or (eq? outcome 'toggle-input-mode) (string=? old-text new-text)) iv]
+      [(eq? outcome 'toggle-input-mode) iv]
+      [(eq? old-doc new-doc) iv]
       [(input-view-locked? iv) iv]
       [else
-       (define desired (input-mode-of-text new-text))
+       (define desired (input-mode-of-document new-doc))
        (if (eq? desired (input-view-mode iv))
            iv
            (input-view-set-mode iv desired #f))]))
-  (ui-sync-input-prompt (ui-state-set-input st iv0) ctx))
+  (define st0 (ui-state-set-input st iv0))
+  ;; Prompt depends on mode/cwd/theme/profile, not on buffer text.  Avoid
+  ;; rebuilding it on every keystroke when the mode did not change.
+  (if (eq? iv0 iv)
+      st0
+      (ui-sync-input-prompt st0 ctx)))
 
 (define (state-scroll-origin st)
   (input-layout-scroll-origin (layout-input (ui-state-input st))))
@@ -116,6 +122,7 @@
 (define (insert-indented-newline st ctx)
   (define iv (ui-state-input st))
   (define ed (input-view-editor iv))
+  (define old-doc (editor-document ed))
   (define mode (input-view-mode iv))
   (define ed* (editor-insert-newline ed mode))
   (define iv0 (input-view-set-editor iv ed*))
@@ -123,7 +130,7 @@
    (ui-context-capabilities ctx)
    st
    (derive-auto-mode (ui-state-set-input st iv0)
-                     (editor-text ed) (editor-text ed*) 'handled ctx)))
+                     old-doc (editor-document ed*) 'handled ctx)))
 
 ;; ── pure mode / state helpers ─────────────────────────────────────────
 
@@ -170,7 +177,9 @@
        (values (ui-state-open-config-diff st (ui-current-config-diff ctx)) ctx #f))]
     [else #f]))
 
-(define (handle-editor-transition st ctx tr old-text)
+(define (handle-editor-transition st ctx tr)
+  (define old-ed (input-view-editor (ui-state-input st)))
+  (define old-doc (editor-document old-ed))
   (define ed* (transition-state tr))
   (define outcome (transition-outcome tr))
   (define state0
@@ -179,7 +188,7 @@
     (maybe-scroll-up!
      (ui-context-capabilities ctx)
      st
-     (derive-auto-mode state0 old-text (editor-text ed*) outcome ctx)))
+     (derive-auto-mode state0 old-doc (editor-document ed*) outcome ctx)))
   (cond
     [(eq? outcome 'submit) (ui-submit state1 ctx)]
     [(eq? outcome 'cancel) (ui-cancel state1 ctx)]
@@ -191,7 +200,6 @@
   (define iv (ui-state-input st))
   (define ed (input-view-editor iv))
   (define mode (input-view-mode iv))
-  (define old-text (editor-text ed))
   (define lkm (profile->keymap profile))
   (define cmd (keymap-lookup lkm key mods (list mode 'editor 'global)))
   (define tui-ev (tui:key-event key mods))
@@ -210,23 +218,21 @@
            (define tr
              (parameterize ([current-input-mode mode])
                (editor-run-command ed cmd tui-ev)))
-           (handle-editor-transition st ctx tr old-text)])])]
+           (handle-editor-transition st ctx tr)])])]
     [(and (char? key)
           (not (tui:mods-ctrl? mods))
           (not (tui:mods-alt? mods)))
      (handle-editor-transition
       st ctx
-      (outcome-transition (editor-insert-typed ed (string key) mode) 'handled)
-      old-text)]
+      (outcome-transition (editor-insert-typed ed (string key) mode) 'handled))]
     [else (values st ctx #f)]))
 
 (define (ui-handle-paste st ctx text)
   (define iv (ui-state-input st))
   (define ed (input-view-editor iv))
   (define mode (input-view-mode iv))
-  (define old-text (editor-text ed))
   (define tr (editor-dispatch-event ed (tui:paste-event #"" text) mode))
-  (handle-editor-transition st ctx tr old-text))
+  (handle-editor-transition st ctx tr))
 
 ;; ── submit ────────────────────────────────────────────────────────────
 

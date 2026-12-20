@@ -53,8 +53,7 @@
                    (format "magicsh: ~a: command not found\n" name))
      (values (sh-ctx-add-effect ctx 'command/missing name) 127)]
     [else
-     (define binding
-       (if entry (config-env-binding cfg name) #f))
+     (define binding entry)
      (define spec
        (cond
          [binding

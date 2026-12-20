@@ -67,6 +67,17 @@
       #""
       (csi (string-join (map number->string params) ";") #"m")))
 
+(define face-sgr-cache (make-weak-hash))
+
+(define (face->sgr-bytes face)
+  (if (not face)
+      #""
+      (hash-ref face-sgr-cache face
+                (λ ()
+                  (define b (sgr (face->sgr-params face)))
+                  (hash-set! face-sgr-cache face b)
+                  b))))
+
 (define (op->bytes o)
   (define args (op-args o))
   (case (op-kind o)
@@ -76,7 +87,7 @@
      (define face (cadr args))
      (if (not face)
          (string->bytes/utf-8 text)
-         (bytes-append (sgr (face->sgr-params face))
+         (bytes-append (face->sgr-bytes face)
                        (string->bytes/utf-8 text)
                        #"\e[0m"))]
     [(newline) (current-op-newline)]

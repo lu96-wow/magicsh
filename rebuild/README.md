@@ -97,6 +97,7 @@ exec/（显式执行边界）
   builtin-jobs.rkt  jobs/fg/bg/wait/kill 作业控制适配
   compile.rkt       command-spec -> handler；sh-def 在 racket-context 中编译并缓存
   forms.rkt         sh-cmd / sh-seq / sh-and / sh-or / sh-not / sh-subshell
+  parse.rkt         shell-parse：shell source -> lazy sh-comp（可放进 define-sh）
   run.rkt           sh-run / sh-run/string（通过 session hook 走显式边界）
   api.rkt           命令计算聚合 API（sh-def 编译环境绑定集合）
   runner.rkt        run-source / run-command 执行边界
@@ -276,7 +277,27 @@ app/ 是唯一组合根：组装 session/profile/ui-context/capabilities
 - `sh-comp` 计算层与 seq/and/or/not/subshell/bind 组合子
 - `sh-def` 源码在 racket-context 中编译执行，可引用 Racket 侧函数
 - s-exp 求值器（`eval-sexp-source` / `session-eval-sexp`）：
-  - 顶层 `(define-sh (name params) body ...)` / lambda 糖
+  - 顶层 `(define-sh (name params) body ...)` / lambda 糖 / 零参
+    `(define-sh name body ...)` 简写
+  - `(shell-parse "ls -a | grep .")` 把 shell source 解析成 lazy `sh-comp`，
+    可直接作为 `define-sh` body；额外参数按 Racket `format` 的 `~a` 占位
+    顺序替换：
+    `(define-sh (search pat) (shell-parse "ls -a | grep -- ~a" pat))`
+  - `(env-print)` / `(print-env)` / `(env->lines)` 分类打印环境：
+    无参数打印当前会话（config-env/runtime-env/racket-context）；
+    `(env-print env)` 打印 env 快照（带 digest，只含 vars/exports/options/
+    command-defs/shell-bindings/meta 分类）；`env-add` 覆盖同名项和
+    `env-sub` 删除不存在的项时向 stderr 输出 warning
+  - 环境计算 API：`env` 是可操作快照对象（config-env + snapshot/digest）。
+    `(current-env)` / `(env-empty)` / `(env-default)` /
+    `(env-add env1 env2 ...)`（两个及以上 env，右优先 overlay） /
+    `(load-env PATH)` / `(save-env ENV PATH)` / `(env-use env)`；
+    `(env-ref 类别 env [key])` 查分类数据；
+    `(env-ref-vars env)` / `(env-ref-sexp-func env)` /
+    `(env-ref-shell-func env)` / `(env-ref-shell env)` 返回子 env 快照；
+    单条修改用独立的 `env-set-var` / `env-unset-var` / `env-set-exported` /
+    `env-define-sh` / `env-set-def` / `env-bind-shell-command` /
+    `env-set-option` / `env-unset-option` / `env-set-meta` 等
   - 顶层 `(bind-shell-command "x" def)` / `(unbind-shell-command "x")`
   - 普通 Racket `define` / `require` 只改 racket-context，不脏 config/runtime
   - `(sh-run comp)` 通过 session-local hook 走 `run-source` 并回写 config/runtime

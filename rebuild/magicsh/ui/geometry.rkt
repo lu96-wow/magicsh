@@ -86,8 +86,10 @@
 (define (empty-row? row) (null? row))
 
 (define (runs-shift runs dx)
-  (for/list ([r (in-list runs)])
-    (run (+ dx (run-column r)) (run-text r) (run-face r))))
+  (if (zero? dx)
+      runs
+      (for/list ([r (in-list runs)])
+        (run (+ dx (run-column r)) (run-text r) (run-face r)))))
 
 (define (runs-extent runs)
   (if (null? runs)

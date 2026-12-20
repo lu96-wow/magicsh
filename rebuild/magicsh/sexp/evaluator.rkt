@@ -10,6 +10,7 @@
 ;;;
 ;;; Top-level shell configuration forms are interpreted explicitly:
 ;;;   (define-sh (name params ...) body ...)
+;;;   (define-sh name body ...)
 ;;;   (define-sh name (lambda (params ...) body ...))
 ;;;   (bind-shell-command "shell-name" def-symbol)
 ;;;   (unbind-shell-command "shell-name")
@@ -77,9 +78,15 @@
      (define name (car rest))
      (define lam (cadr rest))
      (values (cons name (cadr lam)) (cddr lam))]
+    ;; (define-sh name body ...) : zero-parameter definition shorthand, e.g.
+    ;; (define-sh lsgrep (shell-parse "ls -a | grep ."))
+    [(and (pair? rest)
+          (symbol? (car rest))
+          (pair? (cdr rest)))
+     (values (cons (car rest) '()) (cdr rest))]
     [else
      (error 'define-sh
-            "expected (define-sh (name params ...) body ...) or (define-sh name (lambda (params ...) body ...)); got: ~s"
+            "expected (define-sh (name params ...) body ...), (define-sh name body ...), or (define-sh name (lambda (params ...) body ...)); got: ~s"
             form)]))
 
 (define (eval-sexp-source cfg rt rctx source
@@ -114,6 +121,15 @@
       (set-box! fx-box (append (unbox fx-box) fx)))
     status)
 
+  (define (env-hook)
+    (values (unbox cfg-box) (unbox rt-box) rctx))
+
+  (define (config-set-hook cfg)
+    (unless (config-env? cfg)
+      (error 'env-use "expected config-env, got: ~s" cfg))
+    (set-box! cfg-box cfg)
+    cfg)
+
   ;; Use the IO capability's ports for Racket-level current-*-port when
   ;; available, otherwise keep the ambient ports.
   (define in-port
@@ -129,6 +145,8 @@
   (define (racket-eval form)
     (parameterize ([current-namespace ns]
                    [current-session-hook run-hook]
+                   [current-env-hook env-hook]
+                   [current-config-set-hook config-set-hook]
                    [current-input-port in-port]
                    [current-output-port out-port]
                    [current-error-port err-port])
