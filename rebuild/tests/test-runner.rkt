@@ -5,6 +5,7 @@
 (require rackunit
          racket/file
          racket/port
+         racket/string
          "../magicsh/env/config.rkt"
          "../magicsh/env/default.rkt"
          "../magicsh/env/runtime.rkt"
@@ -16,7 +17,9 @@
          "../magicsh/exec/host.rkt"
          "../magicsh/exec/effect.rkt"
          "../magicsh/exec/runner.rkt"
-         "../magicsh/exec/api.rkt")
+         "../magicsh/exec/context.rkt"
+         "../magicsh/exec/api.rkt"
+         "../magicsh/docs/command-docs.rkt")
 
 (define (capture-run cfg rt rctx source #:host [host #f])
   (define out (open-output-string))
@@ -280,6 +283,95 @@
   (check-equal? status 127)
   (check-equal? out "")
   (check-true (regexp-match? #rx"alias target is missing" err)))
+
+(test-case "sh-pipe connects computations and threads last status"
+  (define (write-comp text)
+    (make-comp
+     (λ (ctx)
+       (io-write (sh-ctx-io ctx) text)
+       (io-write-err (sh-ctx-io ctx) "pipe-warn\n")
+       (values ctx 0))
+     text))
+  (define (upper-comp status)
+    (make-comp
+     (λ (ctx)
+       (define i (sh-ctx-io ctx))
+       (define out (open-output-bytes))
+       (let loop ()
+         (define b (io-read i))
+         (unless (eof-object? b)
+           (write-bytes b out)
+           (loop)))
+       (io-write (sh-ctx-io ctx)
+                 (string-upcase (bytes->string/utf-8 (get-output-bytes out))))
+       (values ctx status))
+     "upper"))
+  (define rt0 (initial-runtime-env #:cwd "/tmp" #:env (hash)))
+  (define rctx (make-racket-context))
+  (define comp (sh-pipe (write-comp "hello\n") (upper-comp 7)))
+  (define-values (cfg* rt* status _fx out err)
+    (capture-run default-config-env rt0 rctx comp))
+  (check-equal? status 7)
+  (check-equal? (runtime-env-status rt*) 7)
+  (check-equal? out "HELLO\n")
+  (check-equal? err "pipe-warn\n")
+  (check-true (eq? cfg* default-config-env))
+  ;; single stage pipe is the identity computation
+  (define single (write-comp "x"))
+  (check-true (eq? (sh-pipe single) single))
+  (check-exn exn:fail? (λ () (sh-pipe))))
+
+(test-case "composition command-spec runs serializable computation description"
+  (define spec
+    (make-composition-spec
+     "greet2"
+     '(sh-seq (sh-cmd "echo" "one") (sh-cmd "echo" "two"))))
+  (define cfg0 (config-env-set-def default-config-env 'greet2 spec))
+  (define cfg1 (config-env-bind-shell-command cfg0 "greet2" 'greet2))
+  (define rt0 (initial-runtime-env #:cwd "/tmp" #:env (hash)))
+  (define rctx (make-racket-context))
+  (define-values (cfg2 rt2 status _fx out err)
+    (capture-run cfg1 rt0 rctx "greet2"))
+  (check-equal? status 0)
+  (check-equal? err "")
+  (check-equal? out "one\ntwo\n")
+  (check-true (eq? cfg2 cfg1))
+  (check-true (eq? rt2 rt0))
+
+  ;; Arguments are rejected explicitly (fixed composition takes no argv).
+  (define-values (_cfg3 _rt3 status3 _fx3 _out3 err3)
+    (capture-run cfg1 rt0 rctx "greet2 extra"))
+  (check-equal? status3 2)
+  (check-true (regexp-match? #rx"expected no arguments" err3))
+
+  ;; String payload is accepted as shell source shorthand.
+  (define spec-src (make-composition-spec "shout" "echo hi"))
+  (define cfg-src
+    (config-env-bind-shell-command
+     (config-env-set-def default-config-env 'shout spec-src)
+     "shout" 'shout))
+  (define-values (_c4 _r4 st4 _fx4 out4 err4)
+    (capture-run cfg-src rt0 rctx "shout"))
+  (check-equal? st4 0)
+  (check-equal? err4 "")
+  (check-equal? out4 "hi\n")
+
+  ;; Snapshot roundtrip keeps the description, and a fresh racket-context can
+  ;; compile and run it (no closure stored in config-env).
+  (define restored (config-env-from-snapshot (config-env-snapshot cfg1)))
+  (define-values (_c5 _r5 st5 _fx5 out5 err5)
+    (capture-run restored rt0 (make-racket-context) "greet2"))
+  (check-equal? st5 0)
+  (check-equal? err5 "")
+  (check-equal? out5 "one\ntwo\n"))
+
+(test-case "composition local docs describe payload"
+  (define spec
+    (make-composition-spec "combo" '(sh-seq (sh-cmd "echo" "x"))))
+  (define lines (command-spec-local-lines spec))
+  (check-true (pair? lines))
+  (check-true (string-contains? (string-join lines "\n") "composition"))
+  (check-true (string-contains? (string-join lines "\n") "sh-seq")))
 
 (test-case "explicit shell exit is recorded as a shell/exit effect"
   (define rt0 (initial-runtime-env #:cwd "/tmp" #:env (hash)))

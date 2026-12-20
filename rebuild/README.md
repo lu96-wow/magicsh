@@ -297,7 +297,9 @@ app/ 是唯一组合根：组装 session/profile/ui-context/capabilities
   `exit` `help` `jobs` `fg` `bg` `wait` `kill`
 - 外部命令默认 host：Linux posix_spawnp/pipe/signalfd 后端（使用派生 env/cwd，
   不污染宿主；无 Racket subprocess/signal 机制依赖）
-- `sh-comp` 计算层与 seq/and/or/not/subshell/bind 组合子
+- `sh-comp` 计算层与 seq/and/or/not/subshell/bind/pipe 组合子（`sh-pipe`
+  顺序连接计算：前一阶段捕获的 stdout 作为后一阶段 stdin，stderr 直通外层，
+  状态取最后一阶段；单阶段为恒等值）
 - `sh-def` 源码在 racket-context 中编译执行，可引用 Racket 侧函数
 - s-exp 求值器（`eval-sexp-source` / `session-eval-sexp`）：
   - 顶层 `(define-sh (name params) body ...)` / lambda 糖 / 零参
@@ -327,9 +329,14 @@ app/ 是唯一组合根：组装 session/profile/ui-context/capabilities
     `env-define-sh` / `env-set-def` / `env-bind-shell-command` /
     `env-set-option` / `env-unset-option` / `env-set-meta` 等
   - 顶层 `(bind-shell-command "x" def)` / `(unbind-shell-command "x")`
-  - 普通 Racket `define` / `require` 只改 racket-context，不脏 config/runtime
+  - 普通 Racket `define` / `require` 只改 racket-context，不脏 config/runtime；
+    顶层 `require` 会把模块依赖（含 `only-in` / `prefix-in` 等包装）记录到
+    `racket-context.requires` 并推进编译 generation
   - `(sh-run comp)` 通过 session-local hook 走 `run-source` 并回写 config/runtime
 - `command-spec` `alias` 支持（动态解析目标定义；missing 报 127）
+- `command-spec` `composition` 支持：payload 是可在 racket-context 中求值的
+  可序列化 shell computation 描述（也接受 shell 源码字符串简写），懒编译并
+  缓存；不接受 argv（传参报错 status 2）；可快照往返；本地 docs 可展示描述
 - 完整 shell 语法层：上述 lexer/parser/expand/redirection/pipeline/control flow/
   function/source/eval/command-substitution/glob 已接通 `run-source`
 - 未知命令名会按 POSIX shell 语义走 PATH 外部程序解析；显式 unbind tombstone
@@ -414,19 +421,20 @@ app/ 是唯一组合根：组装 session/profile/ui-context/capabilities
   - `app/session-capabilities.rkt`：真实 capability 实现（lease/terminal/snapshot）
   - `app/snapshot-ops.rkt`：会话快照文件 IO，加载只改 config-env
   - `app/repl-runner.rkt` / `app/boot.rkt` / `repl.rkt`：默认 TUI 入口
-- 149 个单元测试覆盖 env/语法/进程/作业控制、UI 状态/底部堆叠/焦点/补全/
-  文档窗口/notices 窗口/执行错误汇入 notices/通用 `C-w d` 关窗/窗口光标/
-  两键前缀与异步结果、渲染/snapshot 与 headless session 执行
+- 155 个单元测试覆盖 env/语法/进程/作业控制、sh-pipe/composition/require
+  记录、UI 状态/底部堆叠/焦点/补全/文档窗口/notices 窗口/执行错误汇入
+  notices/通用 `C-w d` 关窗/窗口光标/两键前缀与异步结果、渲染/snapshot 与
+  headless session 执行
 
 下一阶段（对应 DESIGN.md Phase 1-4）：
 
 1. **shell 语法剩余边界**：heredoc/here-string、算术 `(( ))`、高级参数展开
    （`${VAR:-default}` 等）、`printf`/`read`、alias/trap。
-2. **补全 command-spec 能力**：`alias` / `composition` / `sh-pipe`、更多 builtins
-   （`test` `source` `eval` `shift` `set` 等）以及 `source` 脚本对 config-env 的更新。
+2. **补全更多 builtins**：`printf`/`read`、更多 shell builtins 与 `source`
+   脚本对 config-env 的更新（`alias` / `composition` / `sh-pipe` 已完成）。
 3. **s-exp 求值增强**：当前已实现顶层 `define-sh` / `bind-shell-command` /
-   `sh-run` 与 Racket 侧边界；后续补 `define-sh` 嵌套/宏形式、s-exp 输出显示、
-   `require` 记录到 racket-context requires、动态 def 查找/capture 的更多语法。
+   `sh-run`、顶层 `require` 记录到 racket-context requires；后续补 `define-sh`
+   嵌套/宏形式、s-exp 输出显示、动态 def 查找/capture 的更多语法。
 4. **UI 后续增强**：补全候选/文档历史/布局的更多交互；
    显示 profile 的独立序列化/快照、更多主题/输入模式自定义。
 5. **终端/REPL 集成增强**：真实 TTY 交互场景下的回归测试与终端能力扩展。

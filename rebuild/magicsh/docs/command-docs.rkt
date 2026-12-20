@@ -17,6 +17,7 @@
  sh-def-doc-lines
  shell-function-doc-lines
  alias-doc-lines
+ composition-doc-lines
  command-spec-local-lines
  sexp-builtin-doc-lines)
 
@@ -219,12 +220,20 @@
         "── 目标 ──"
         (format "~s" target)))
 
+(define (composition-doc-lines spec)
+  (list (format "~a" (command-spec-name spec))
+        "── 类型 ──"
+        "composition"
+        "── 组合描述 ──"
+        (format "~s" (command-spec-payload spec))))
+
 (define (command-spec-local-lines spec)
   (case (command-spec-kind spec)
     [(builtin) (builtin-doc-lines (command-spec-payload spec))]
     [(sh-def) (sh-def-doc-lines (command-spec-payload spec))]
     [(shell-function) (shell-function-doc-lines spec)]
     [(alias) (alias-doc-lines spec)]
+    [(composition) (composition-doc-lines spec)]
     [else #f]))
 
 ;; ── small static docs for built-in s-expression API ───────────────────

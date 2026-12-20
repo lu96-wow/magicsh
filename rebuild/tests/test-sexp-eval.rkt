@@ -134,7 +134,32 @@
   (check-equal? (config-env-digest cfg0) (config-env-digest cfg1))
   (check-equal? rt1 rt0)
   ;; config snapshot is not dirtied by Racket-side definitions
-  (check-true (config-diff-empty? (config-env-diff cfg0 cfg1))))
+  (check-true (config-diff-empty? (config-env-diff cfg0 cfg1)))
+  ;; top-level require is recorded in racket-context.requires
+  (check-not-false (member 'racket/string (racket-context-requires rctx))))
+
+(test-case "top-level require records module dependencies and dedupes"
+  (define cfg0 default-config-env)
+  (define rt0 (initial-runtime-env #:cwd "/tmp" #:env (hash)))
+  (define rctx (make-racket-context))
+  (define gen0 (racket-context-generation rctx))
+  (define-values (cfg1 rt1 status1 values1 _fx1 _out1 err1)
+    (capture-eval
+     cfg0 rt0 rctx
+     (string-append
+      "(require racket/string)\n"
+      "(require (only-in racket/list first second))\n"
+      "(require (prefix-in s: racket/string))\n"
+      "(list (string-join (list \"a\" \"b\") \"-\") (first (list 1 2)))")))
+  (check-equal? status1 0)
+  (check-equal? err1 "")
+  (check-equal? (last values1) (list "a-b" 1))
+  (check-equal? (racket-context-requires rctx)
+                '(racket/string racket/list))
+  (check-true (> (racket-context-generation rctx) gen0))
+  ;; requires only affect racket-context, never config/runtime snapshots.
+  (check-true (config-env=? cfg0 cfg1))
+  (check-true (eq? rt1 rt0)))
 
 (test-case "define-sh lambda sugar and sh-run/string capture"
   (define cfg0 default-config-env)
@@ -286,6 +311,23 @@
   (check-equal? st4 0)
   (check-equal? err4 "")
   (check-equal? out4 "left-42\n"))
+
+(test-case "sh-pipe is available in s-exp and pipes stage stdout"
+  (define out (open-output-string))
+  (define err (open-output-string))
+  (define io (io-ports (open-input-string "") out err))
+  (define rt
+    (initial-runtime-env #:cwd "/tmp"
+                         #:env (hash "PATH" "/usr/bin:/bin")))
+  (define-values (_cfg _rt status _values _fx)
+    (eval-sexp-source
+     default-config-env rt (make-racket-context)
+     "(sh-run (sh-pipe (sh-cmd \"echo\" \"hello\") (shell-parse \"tr a-z A-Z\")))"
+     #:io io
+     #:host default-host))
+  (check-equal? status 0)
+  (check-equal? (get-output-string err) "")
+  (check-equal? (get-output-string out) "HELLO\n"))
 
 (test-case "print-env reports categorized config/runtime/racket environment"
   (define cfg0 default-config-env)

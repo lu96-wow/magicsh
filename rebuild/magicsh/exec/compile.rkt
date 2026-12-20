@@ -167,6 +167,52 @@
     (error 'compile-command-spec "unknown builtin id: ~s" id))
   h)
 
+;; A composition payload is a serializable sexpr describing a shell
+;; computation (e.g. (sh-seq (sh-cmd "echo" "a") (sh-cmd "echo" "b")) or
+;; (sh-pipe ...)); a string is accepted as shell source shorthand.  It is
+;; evaluated lazily in the session racket-context and cached there, never
+;; stored as a closure in config-env.
+(define (compile-composition-proc spec rctx)
+  (ensure-racket-api! rctx)
+  (define payload (command-spec-payload spec))
+  (define cache-key
+    (list 'composition-proc spec (racket-context-generation rctx)))
+  (or (racket-context-cache-ref rctx cache-key #f)
+      (let* ([ns (racket-context-namespace rctx)]
+             [expr (cond
+                     [(string? payload) `(shell-parse ,payload)]
+                     [else payload])]
+             [value (with-handlers
+                        ([exn:fail?
+                          (λ (e)
+                            (error 'compile-command-spec
+                                   "composition ~a failed to compile: ~a"
+                                   (command-spec-name spec)
+                                   (exn-message e)))])
+                      (eval expr ns))]
+             [comp (with-handlers
+                       ([exn:fail?
+                         (λ (e)
+                           (error 'compile-command-spec
+                                  "composition ~a is not a shell computation: ~a"
+                                  (command-spec-name spec)
+                                  (exn-message e)))])
+                     (normalize-comp value))])
+        (racket-context-cache-set! rctx cache-key comp)
+        comp)))
+
+(define (composition-handler spec rctx)
+  (define name (command-spec-name spec))
+  (define comp (compile-composition-proc spec rctx))
+  (λ (args ctx)
+    (cond
+      [(pair? args)
+       (io-write-err (sh-ctx-io ctx)
+                     (format "~a: expected no arguments, got ~a\n"
+                             name (length args)))
+       (values ctx 2)]
+      [else (run-comp comp ctx)])))
+
 (define (compile-command-spec spec rctx)
   (unless (command-spec? spec)
     (error 'compile-command-spec "expected command-spec, got: ~s" spec))
@@ -180,10 +226,7 @@
                [(sh-def) (sh-def-handler spec rctx)]
                [(shell-function) (shell-function-spec->handler spec)]
                [(alias) (alias-handler spec rctx)]
-               [(composition)
-                (error 'compile-command-spec
-                       "command kind composition is not implemented in the rebuild scaffold: ~s"
-                       spec)]
+               [(composition) (composition-handler spec rctx)]
                [else
                 (error 'compile-command-spec
                        "unknown command kind: ~s"

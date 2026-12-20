@@ -6,14 +6,16 @@
 ;;; (values ctx' status).  Control flow is ordinary Racket; combinators are
 ;;; explicit values so definitions can be stored as data and compiled later.
 
-(require racket/string
-         "context.rkt")
+(require racket/port
+         racket/string
+         "context.rkt"
+         "io.rkt")
 
 (provide
  (struct-out sh-comp)
  make-comp normalize-comp run-comp
  sh-bind
- comp-seq comp-and comp-or comp-negate comp-subshell
+ comp-seq comp-and comp-or comp-negate comp-subshell comp-pipe
  comp-description)
 
 (struct sh-comp (proc description)
@@ -121,3 +123,69 @@
                     [runtime (sh-ctx-runtime ctx)]))
      (values restored status))
    (format "( ~a )" (comp-description c))))
+
+;; Pipeline combinator: connect computations left-to-right, feeding each
+;; stage's captured stdout bytes into the next stage's stdin.  Stages run
+;; sequentially (materialized bytes, like the non-process-ops pipeline
+;; fallback); stderr always goes to the outer error channel and the pipeline
+;; status is the last stage's status.  Arbitrary computations/stages receive a
+;; non-terminal IO so external commands cannot bypass the pipe by inheriting
+;; the tty.
+(define (pipe-bytes-reader bv)
+  (define n (bytes-length bv))
+  (define pos 0)
+  (λ ()
+    (if (>= pos n)
+        eof
+        (let ([end (min n (+ pos 65536))])
+          (begin0 (subbytes bv pos end)
+            (set! pos end))))))
+
+(define (comp-pipe . comps)
+  (when (null? comps)
+    (error 'comp-pipe "at least one computation is required"))
+  (define cs (map normalize-comp comps))
+  (cond
+    [(null? (cdr cs)) (car cs)]
+    [else
+     (define run-pipe
+       (λ (ctx)
+         (define top-io (sh-ctx-io ctx))
+         (define-values (ctx-final status)
+           (let loop ([remaining cs] [index 0] [prev-bytes #f] [ctx ctx])
+             (cond
+               [(null? remaining)
+                (values ctx (sh-ctx-status ctx))]
+               [else
+                (define comp (car remaining))
+                (define last? (null? (cdr remaining)))
+                (define capture (and (not last?) (open-output-string)))
+                (define stage-read
+                  (cond
+                    [(zero? index) (λ () (io-read top-io))]
+                    [else (pipe-bytes-reader (or prev-bytes #""))]))
+                (define stage-write
+                  (if last?
+                      (λ (v) (io-write top-io v))
+                      (λ (v) (io-write-value! capture v))))
+                (define stage-err (λ (v) (io-write-err top-io v)))
+                (define stage-io
+                  (io stage-read stage-write stage-err
+                      (λ () (io-flush top-io))
+                      (λ () (void))
+                      #f #f #f #f))
+                (define-values (ctx* _status*)
+                  (run-comp comp (sh-ctx-with-io ctx stage-io)))
+                (define ctx-next (sh-ctx-with-io ctx* top-io))
+                (define next-bytes
+                  (cond
+                    [(not capture) #f]
+                    [else
+                     (define b
+                       (string->bytes/utf-8 (get-output-string capture)))
+                     (with-handlers ([exn? void])
+                       (close-output-port capture))
+                     b]))
+                (loop (cdr remaining) (add1 index) next-bytes ctx-next)])))
+         (values ctx-final status)))
+     (make-comp run-pipe (combine-description cs " | "))]))

@@ -12,12 +12,13 @@
  make-racket-context
  racket-context-cache-ref
  racket-context-cache-set!
- racket-context-with-require)
+ racket-context-with-require
+ racket-context-add-require!)
 
 ;; cache and generation are session-local mutable registers; they never enter
 ;; config snapshots.
 (struct racket-context
-  (namespace requires
+  (namespace [requires #:mutable]
    [cache #:mutable]
    [generation #:mutable])
   #:transparent)
@@ -44,9 +45,26 @@
 ;; generation bumped so compiled handlers are rebuilt.  The mutable compile
 ;; cache object is shared with the original context.
 (define (racket-context-with-require rctx dep)
-  (define rctx*
-    (struct-copy racket-context rctx
-                 [requires (append (racket-context-requires rctx) (list dep))]))
-  (set-racket-context-generation! rctx*
-                                  (add1 (racket-context-generation rctx*)))
-  rctx*)
+  (if (member dep (racket-context-requires rctx))
+      rctx
+      (let ([rctx*
+             (struct-copy racket-context rctx
+                          [requires (append (racket-context-requires rctx)
+                                            (list dep))])])
+        (set-racket-context-generation! rctx*
+                                        (add1 (racket-context-generation rctx*)))
+        rctx*)))
+
+;; Record a require dependency in-place on the live session racket-context.
+;; The namespace is shared mutable state inside rctx, so updating the same
+;; struct keeps sessions holding the old value in sync while advancing the
+;; compile generation so cached handlers are rebuilt with the new bindings.
+(define (racket-context-add-require! rctx dep)
+  (unless (racket-context? rctx)
+    (error 'racket-context-add-require! "expected racket-context, got: ~s" rctx))
+  (unless (member dep (racket-context-requires rctx))
+    (set-racket-context-requires!
+     rctx (append (racket-context-requires rctx) (list dep)))
+    (set-racket-context-generation!
+     rctx (add1 (racket-context-generation rctx))))
+  rctx)

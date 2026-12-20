@@ -93,6 +93,21 @@
   (check-equal? (config-env-var restored "FOO") "bar")
   (check-true (config-env-exported? restored "FOO")))
 
+(test-case "composition command-spec survives snapshot roundtrip"
+  (define spec
+    (make-composition-spec
+     "combo"
+     '(sh-seq (sh-cmd "echo" "a") (sh-cmd "echo" "b"))))
+  (define cfg0 (config-env-set-def default-config-env 'combo spec))
+  (define cfg1 (config-env-bind-shell-command cfg0 "combo" 'combo))
+  (define restored (config-env-from-snapshot (config-env-snapshot cfg1)))
+  (define restored-spec (config-env-def restored 'combo))
+  (check-equal? (command-spec-kind restored-spec) 'composition)
+  (check-equal? (command-spec-payload restored-spec)
+                (command-spec-payload spec))
+  (check-equal? (config-env-command-spec restored "combo")
+                restored-spec))
+
 (test-case "runtime-env is separate and immutable"
   (define rt0 (initial-runtime-env #:cwd "/tmp"
                                    #:env (hash "PATH" "/bin" "DROP" "x")))

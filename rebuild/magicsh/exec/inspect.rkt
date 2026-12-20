@@ -176,7 +176,7 @@
     [(shell-function) col-shellfn]
     [(builtin) col-builtin]
     [(external) col-external]
-    [(alias) col-alias]
+    [(alias composition) col-alias]
     [else col-binding]))
 
 ;; ── section blocks ────────────────────────────────────────────────────
@@ -262,6 +262,11 @@
                  suffix)]
         [(alias)
          (format "~a → ~a~a"
+                 key
+                 (truncate-text (format "~s" (command-spec-payload v)) max-width)
+                 suffix)]
+        [(composition)
+         (format "~a = ~a~a"
                  key
                  (truncate-text (format "~s" (command-spec-payload v)) max-width)
                  suffix)]

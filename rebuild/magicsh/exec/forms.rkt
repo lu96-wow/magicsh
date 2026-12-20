@@ -13,7 +13,7 @@
 
 (provide
  sh-cmd sh-cmd*
- sh-seq sh-and sh-or sh-not sh-subshell sh-group
+ sh-seq sh-and sh-or sh-not sh-subshell sh-group sh-pipe
  comp-display)
 
 (define (arg->string a)
@@ -68,6 +68,11 @@
 
 (define (sh-group comp)
   (normalize-comp comp))
+
+(define (sh-pipe . comps)
+  (unless (pair? comps)
+    (error 'sh-pipe "at least one computation is required"))
+  (apply comp-pipe (map normalize-comp comps)))
 
 (define (comp-display spec)
   (comp-description spec))

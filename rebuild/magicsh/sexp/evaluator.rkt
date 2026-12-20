@@ -55,6 +55,45 @@
        (memq (car form)
              '(define-sh bind-shell-command unbind-shell-command))))
 
+(define (require-form? form)
+  (and (pair? form)
+       (eq? (car form) 'require)))
+
+;; Normalize one require spec into serializable dependency descriptions for
+;; racket-context.requires (used by docs lookup and cache invalidation).
+(define (require-spec-deps spec)
+  (cond
+    [(symbol? spec) (list spec)]
+    [(string? spec) (list spec)]
+    [(and (pair? spec) (symbol? (car spec)))
+     (case (car spec)
+       [(prefix-in)
+        ;; (prefix-in prefix-id module-path)
+        (if (and (pair? (cdr spec)) (pair? (cddr spec)))
+            (require-spec-deps (caddr spec))
+            '())]
+       [(only-in rename-in except-in only-meta-in)
+        (if (pair? (cdr spec))
+            (require-spec-deps (cadr spec))
+            '())]
+       [(for-syntax for-label for-template)
+        (if (pair? (cdr spec))
+            (require-spec-deps (cadr spec))
+            '())]
+       [(for-meta)
+        (define rest (cdr spec))
+        (define deps (if (and (pair? rest) (exact-integer? (car rest)))
+                         (cdr rest)
+                         rest))
+        (append-map require-spec-deps deps)]
+       [(and)
+        (append-map require-spec-deps (cdr spec))]
+       [else (list spec)])]
+    [else (list spec)]))
+
+(define (require-form-deps form)
+  (append-map require-spec-deps (cdr form)))
+
 (define (normalize-define-sh-form form)
   (define rest (cdr form))
   (cond
@@ -218,6 +257,17 @@
       [(unbind-shell-command) (handle-unbind-shell-command form)]
       [else (error 'eval-sexp-source "unknown special form: ~s" (car form))]))
 
+  ;; Top-level Racket require: evaluate it in the session namespace, then
+  ;; record its dependencies in racket-context.requires (and bump the compile
+  ;; generation) so docs lookup knows the session modules and cached command
+  ;; handlers rebuild against the new bindings.
+  (define (handle-require-form form)
+    (racket-eval form)
+    (for ([dep (in-list (require-form-deps form))])
+      (racket-context-add-require! rctx dep)
+      (record-effect! 'racket/require dep))
+    (void))
+
   (define forms
     (with-handlers
         ([exn:fail? (λ (e)
@@ -249,9 +299,10 @@
                                             (format "~a\n" (exn-message e)))
                               (cons 'error #f))])
               (cons 'ok
-                    (if (config-special-form? form)
-                        (handle-config-special form)
-                        (racket-eval form)))))
+                    (cond
+                      [(config-special-form? form) (handle-config-special form)]
+                      [(require-form? form) (handle-require-form form)]
+                      [else (racket-eval form)]))))
           (cond
             [(eq? (car outcome) 'error)
              (define cfg* (unbox cfg-box))
