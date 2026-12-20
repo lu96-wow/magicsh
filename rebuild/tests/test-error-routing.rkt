@@ -6,7 +6,6 @@
 ;;;   * UI run-source / run-sexp capability notices open the notices window
 
 (require rackunit
-         racket/list
          racket/string
          (prefix-in tui: tui)
          "../magicsh/env/config.rkt"
@@ -15,10 +14,8 @@
          "../magicsh/racket/context.rkt"
          "../magicsh/exec/host.rkt"
          "../magicsh/exec/io.rkt"
-         "../magicsh/exec/effect.rkt"
          "../magicsh/session.rkt"
          "../magicsh/ui/core/state.rkt"
-         "../magicsh/ui/core/context.rkt"
          "../magicsh/ui/core/controller.rkt"
          "../magicsh/ui/core/input-view.rkt"
          "../magicsh/ui/apps/notices.rkt"
@@ -42,13 +39,7 @@
   (define base (io-ports (open-input-string "") out err))
   (define-values (cap read-lines) (make-error-capturing-io base))
   (check-equal? (io-terminal? cap) (io-terminal? base))
-  (check-equal? (get-output-string out) ""))
-
-(test-case "error-capturing io records multiline bytes/string writes"
-  (define out (open-output-string))
-  (define err (open-output-string))
-  (define base (io-ports (open-input-string "") out err))
-  (define-values (cap read-lines) (make-error-capturing-io base))
+  (check-equal? (get-output-string out) "")
 
   ;; Writes are still forwarded to the original error sink.
   (io-write-err cap "first line\nsecond ")

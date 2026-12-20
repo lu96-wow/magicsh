@@ -7,7 +7,6 @@
 ;;;   * C-w d closes the focused/topmost visible window for every kind
 
 (require rackunit
-         racket/list
          racket/string
          (prefix-in tui: tui)
          "../magicsh/ui/core/state.rkt"

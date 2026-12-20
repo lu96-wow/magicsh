@@ -6,8 +6,7 @@
 ;;; (values ctx' status).  Control flow is ordinary Racket; combinators are
 ;;; explicit values so definitions can be stored as data and compiled later.
 
-(require racket/port
-         racket/string
+(require racket/string
          "context.rkt"
          "io.rkt")
 

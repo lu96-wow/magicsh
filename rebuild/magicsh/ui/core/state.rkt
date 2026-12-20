@@ -60,9 +60,9 @@
  ui-state-set-window-weight
  ui-state-set-layer-height)
 
+;; key-prefix : #f | 'c-x | 'c-w
 (struct ui-state
   (input notices running? theme stack key-prefix)
-  ;; key-prefix : #f | 'c-x | 'c-w
   #:transparent)
 
 ;; ── construction / layout sync ────────────────────────────────────────

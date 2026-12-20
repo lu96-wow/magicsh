@@ -27,6 +27,12 @@
 (define (exception-notice e)
   (format "magicsh: ~a" (exn-message e)))
 
+(define (collect-notices exception-box read-err-lines)
+  (define stderr-lines (read-err-lines))
+  (if (unbox exception-box)
+      (cons (unbox exception-box) stderr-lines)
+      stderr-lines))
+
 ;; Run shell source in a foreground lease.  Returns
 ;;   (values session' status exit-code-or-#f notices)
 (define (lease-run-command lease term sess source)
@@ -48,11 +54,7 @@
                       (values s2 st (effects-shell-exit-code fx)))))
       (with-handlers ([exn? void]) (terminal-update-size! term))
       (values sess1 status1 exit-code1)))
-  (define stderr-lines (read-err-lines))
-  (define notices
-    (if (unbox exception-box)
-        (cons (unbox exception-box) stderr-lines)
-        stderr-lines))
+  (define notices (collect-notices exception-box read-err-lines))
   (values sess* status exit-code notices))
 
 ;; Run s-expression source in a foreground lease.  Returns
@@ -76,9 +78,5 @@
                       (values s2 st vs (effects-shell-exit-code fx)))))
       (with-handlers ([exn? void]) (terminal-update-size! term))
       (values sess1 status1 vals1 exit-code1)))
-  (define stderr-lines (read-err-lines))
-  (define notices
-    (if (unbox exception-box)
-        (cons (unbox exception-box) stderr-lines)
-        stderr-lines))
+  (define notices (collect-notices exception-box read-err-lines))
   (values sess* status vals exit-code notices))

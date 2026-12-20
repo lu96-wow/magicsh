@@ -29,7 +29,7 @@ ui/
   core/                    核心状态、输入区、窗口/堆叠/焦点、领域 controller
     state.rkt              ui-state + 纯状态操作（不依赖宿主能力/应用）
     context.rkt            ui-capabilities + ui-context
-    controller.rkt         默认 REPL 领域 API（key/paste/submit/notice/resize/theme/focus）
+    controller.rkt         默认 REPL 领域 API（key/paste/submit/notice/resize/theme/focus/close-window）
     window.rkt             统一窗口模型：view + 无限 edit 世界（editor-state + 视口偏移）
     stack.rkt              底部窗口堆叠：layer 上下堆叠、同层左右拆分、weight/ratio、平铺布局
     focus.rkt              焦点顺序/循环：input -> 底部 stack 顺序
@@ -74,7 +74,7 @@ app/
   tui-loop.rkt        唯一 TUI host loop：input pump + signal + 领域 API 调用
   session-capabilities.rkt  真实 ui-capabilities 实现（lease、terminal、snapshot、docs）
   docs-runtime.rkt    懒启动 docs helper 进程 + supervisor/mailbox
-  lease-runtime.rkt   前台 lease 下执行 shell/s-exp
+  lease-runtime.rkt   前台 lease 下执行 shell/s-exp；stderr/异常捕获为 notices
   snapshot-ops.rkt    会话快照文件 IO（只换 config-env，不动 runtime）
   signal-support.rkt  signalfd 事件汇总（TERM/HUP + SIGCHLD）
   input-pump.rkt      one-shot 输入读取泵

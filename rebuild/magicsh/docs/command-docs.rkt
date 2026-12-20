@@ -2,9 +2,9 @@
 
 ;;; rebuild/magicsh/docs/command-docs.rkt - local docs for shell/s-exp commands
 ;;;
-;;; Builtins, sh-def definitions, shell functions and aliases already live in
-;;; the session as command-spec values; their docs can be produced
-;;; synchronously without any helper process or external process.
+;;; Builtins, sh-def definitions, shell functions, aliases and compositions
+;;; already live in the session as command-spec values; their docs can be
+;;; produced synchronously without any helper process or external process.
 
 (require racket/list
          racket/pretty

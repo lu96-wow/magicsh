@@ -87,7 +87,7 @@ jobs/（作业控制语义）
   notices.rkt       Done/Stopped 异步 notice 跟踪（显式 job-runtime）
 
 exec/（显式执行边界）
-  io.rkt            读/写/错误输出能力对象
+  io.rkt            读/写/错误输出能力对象 + stderr 捕获（tee）
   effect.rkt        语义效果描述符
   session-hook.rkt  session 局部 sh-run 回调（非全局状态）
   host.rkt          host = spawn-external + 可选 process-ops 后端
@@ -95,7 +95,7 @@ exec/（显式执行边界）
   foreground.rkt    前台 pgrp/tty 交接 + signalfd 信号转发等待
   resolve.rkt       PATH/相对路径 executable 解析
   context.rkt       sh-ctx(config,runtime,rctx,io,host,invoker,source-runner,effects)
-  computation.rkt   sh-comp + 组合子（seq/and/or/not/subshell/sh-bind）
+  computation.rkt   sh-comp + 组合子（seq/and/or/not/subshell/pipe/sh-bind）
   control.rkt       break/continue/return/exit 控制流条件
   expand.rkt        带 ctx 的运行期 word/redir 展开（cmdsub/glob/tilde）
   pipeline.rkt      管道 dispatcher：有 process-ops 走真实并发，否则顺序回退
@@ -107,21 +107,24 @@ exec/（显式执行边界）
                     break/continue/return/exit/help/true/false/:）
   builtin-test.rkt  test / [ 谓词表达式求值器
   builtin-jobs.rkt  jobs/fg/bg/wait/kill 作业控制适配
-  compile.rkt       command-spec -> handler；sh-def 在 racket-context 中编译并缓存
-  forms.rkt         sh-cmd / sh-seq / sh-and / sh-or / sh-not / sh-subshell
+  compile.rkt       command-spec -> handler；sh-def/composition 在 racket-context
+                   中编译并缓存
+  forms.rkt         sh-cmd / sh-seq / sh-and / sh-or / sh-not / sh-subshell /
+                   sh-group / sh-pipe
   parse.rkt         shell-parse：shell source -> lazy sh-comp（可放进 define-sh）
   run.rkt           sh-run / sh-run/string（通过 session hook 走显式边界）
   api.rkt           命令计算聚合 API（sh-def 编译环境绑定集合）
   runner.rkt        run-source / run-command 执行边界
 
 sexp/
-  evaluator.rkt     s-exp 求值器：define-sh / bind-shell-command / Racket eval
+  evaluator.rkt     s-exp 求值器：define-sh / bind-shell-command / 顶层 require
+                   依赖记录 / Racket eval
 
 ui/
   core/
     state.rkt       ui-state 不可变状态 + 纯状态操作（应用无关）
     context.rkt     ui-capabilities + ui-context
-    controller.rkt  领域 API：key/paste/submit/notice/resize/theme/focus
+    controller.rkt  领域 API：key/paste/submit/notice/resize/theme/focus/close-window
     window.rkt      统一窗口模型：view + 无限 edit 世界（editor-state + top/left）
     stack.rkt       底部窗口堆叠：layer 上下堆叠、同层左右拆分、weight/ratio、平铺布局
     focus.rkt       焦点顺序/循环：input -> 底部 stack 顺序
@@ -421,7 +424,7 @@ app/ 是唯一组合根：组装 session/profile/ui-context/capabilities
   - `app/session-capabilities.rkt`：真实 capability 实现（lease/terminal/snapshot）
   - `app/snapshot-ops.rkt`：会话快照文件 IO，加载只改 config-env
   - `app/repl-runner.rkt` / `app/boot.rkt` / `repl.rkt`：默认 TUI 入口
-- 155 个单元测试覆盖 env/语法/进程/作业控制、sh-pipe/composition/require
+- 154 个单元测试覆盖 env/语法/进程/作业控制、sh-pipe/composition/require
   记录、UI 状态/底部堆叠/焦点/补全/文档窗口/notices 窗口/执行错误汇入
   notices/通用 `C-w d` 关窗/窗口光标/两键前缀与异步结果、渲染/snapshot 与
   headless session 执行

@@ -15,8 +15,7 @@
 ;;; Core state/stack/render know nothing about notices; the renderer only sees
 ;;; a generic bottom window with line faces.
 
-(require racket/list
-         racket/string
+(require racket/string
          "../core/state.rkt"
          "../core/window.rkt"
          "../core/stack.rkt")
