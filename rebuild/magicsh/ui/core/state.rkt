@@ -7,7 +7,7 @@
 ;;;     input   : live input-view (editor/prompt/mode/workspace)
 ;;;     stack   : bottom-stack (all input-time state windows; tiled vertically
 ;;;               in layers, layers may split horizontally)
-;;;     notices / running? / theme
+;;;     notices / running? / theme   (notices projected by ui/apps/notices.rkt)
 ;;;
 ;;; There is only one kind of state window: bottom window.  A window is a
 ;;; unified view + infinite edit world (window.rkt).  Core state is generic and
@@ -62,6 +62,7 @@
 
 (struct ui-state
   (input notices running? theme stack key-prefix)
+  ;; key-prefix : #f | 'c-x | 'c-w
   #:transparent)
 
 ;; ── construction / layout sync ────────────────────────────────────────

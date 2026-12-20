@@ -31,6 +31,8 @@ make run      # 运行架构演示 demo.rkt
                      │   基于核心结构的补全应用                     │
                      │ ui/apps/docs.rkt                             │
                      │   文档窗口：本地/异步文档投影                │
+                     │ ui/apps/notices.rkt                          │
+                     │   notices/error 窗口：有问题时才显示         │
                      └─────────────────────────────────────────────┘
                                   │
 ast/（最底层纯数据）               │
@@ -136,6 +138,7 @@ ui/
   apps/
     completion.rkt      补全应用：纯模型 + 投影到统一底部窗口 + 交互动作
     docs.rkt            文档窗口应用：docs 状态投影 + 切换/查询/异步结果处理
+    notices.rkt         notices/error 窗口：默认隐藏，有 notice/error 才显示
 
 syntax/
   lexer/parser/word-expand/pattern/display  shell 语法层
@@ -353,6 +356,10 @@ app/ 是唯一组合根：组装 session/profile/ui-context/capabilities
     `C-Up/C-Down` 聚焦文档，`C-left/C-right`（或 `C-p/C-n`）历史、`C-l` 锁定；
     `C-g` 全局关闭 docs（聚焦文档时 `Esc` 也可关闭）；文档窗口不显示光标；
     docs 已打开时补全选中项变化会以 follow 模式联动文档
+  - `ui/apps/notices.rkt`：notices/error 窗口；默认隐藏，只有 `ui-notice`
+    写入 notice/error 行时才显示；error/warning 类行用 `error` face，其余用
+    `notice` face；窗口高度上限 6 行并优先显示最新行；清空 notices 即隐藏；
+    聚焦 notices 时 `C-g` / `Esc` 也可关闭（等价于清空并隐藏）
   - `docs/`：`target.rkt` 目标解析、`model.rkt` 状态/历史、`command-docs.rkt`
     本地文档、`man.rkt` man capture、`racket-docs.rkt` + `doc-html.rkt` 库文档、
     `service.rkt` + `protocol.rkt` 查询/协议、`async.rkt` mailbox、
@@ -368,15 +375,18 @@ app/ 是唯一组合根：组装 session/profile/ui-context/capabilities
     （session/profile/capabilities）
   - `ui/core/controller.rkt`：领域 API `ui-handle-key` / `ui-handle-paste` /
     `ui-submit` / `ui-resize` / `ui-notice` / `ui-focus-window` /
-    `ui-focus-cycle` / ...；核心对普通底部窗口只提供 view 滚动，编辑/业务键
-    由应用处理；补全窗口保留应用键；`C-o` 聚焦补全，`C-Up` / `C-Down`
-    按输入区 + 底部窗口堆叠顺序循环切换焦点；`ui/core/prompt-sync.rkt`
+    `ui-focus-cycle` / `ui-close-window` / ...；核心对普通底部窗口只提供
+    view 滚动，编辑/业务键由应用处理；补全窗口保留应用键；`C-o` 聚焦补全，
+    `C-Up` / `C-Down` 按输入区 + 底部窗口堆叠顺序循环切换焦点；`C-w d` 是
+    通用关窗口快捷键（关闭聚焦窗口，否则关闭最上层可见窗口；docs/补全/
+    notices 走各自关闭逻辑，其它窗口直接从 stack 移除）；`ui/core/prompt-sync.rkt`
     承载 prompt/theme 同步
   - `ui/render/default-view.rkt`：纯渲染 `ui-render state ctx -> screen`，输入区与
     底部 stack 平铺（细实线边框）；通用渲染读取 window.editor document 并按
     top-line/left-column 裁剪，支持 meta['line-faces] 与聚焦窗口光标
     （`show-cursor? = #f` 时窗口不显示光标并隐藏终端光标）；打开
-    stack 时通过 `scroll-up!` 上推终端内容并稳定 input anchor；notices 仅保留状态
+    stack 时通过 `scroll-up!` 上推终端内容并稳定 input anchor；notices 通过
+    notices 应用投影为普通底部窗口（默认隐藏）
   - `ui/profile/profile-view.rkt`：display-profile 到 keymap/prompt/theme face 解析
   - `display-profile` 可 overlay：theme/prompt/keymap/input-modes/commands
   - profile `commands` 支持按 symbol 覆盖按键/UI 命令
@@ -397,8 +407,9 @@ app/ 是唯一组合根：组装 session/profile/ui-context/capabilities
   - `app/session-capabilities.rkt`：真实 capability 实现（lease/terminal/snapshot）
   - `app/snapshot-ops.rkt`：会话快照文件 IO，加载只改 config-env
   - `app/repl-runner.rkt` / `app/boot.rkt` / `repl.rkt`：默认 TUI 入口
-- 129 个单元测试覆盖 env/语法/进程/作业控制、UI 状态/底部堆叠/焦点/补全/
-  文档窗口/窗口光标/两键前缀与异步结果、渲染/snapshot 与 headless session 执行
+- 138 个单元测试覆盖 env/语法/进程/作业控制、UI 状态/底部堆叠/焦点/补全/
+  文档窗口/notices 窗口/通用 `C-w d` 关窗/窗口光标/两键前缀与异步结果、
+  渲染/snapshot 与 headless session 执行
 
 下一阶段（对应 DESIGN.md Phase 1-4）：
 

@@ -54,6 +54,7 @@ ui/
   apps/                    基于核心结构的应用窗口/行为
     completion.rkt         补全应用：纯模型 + 投影到统一底部窗口 + 交互动作
     docs.rkt               文档窗口应用：docs 状态投影 + C-d 切换 + C-x d 查询 + 异步结果
+    notices.rkt            notices/error 窗口：默认隐藏，仅在有 notice/error 时显示
 
 docs/                      文档领域（目标解析、模型、man、Racket 文档、协议/helper）
   model.rkt / target.rkt / command-docs.rkt
@@ -90,11 +91,11 @@ app/
 ```racket
 (struct ui-state
   (input                 ; input-view：live 输入区
-   notices               ; listof string (state only for now)
+   notices               ; listof string（由 ui/apps/notices.rkt 投影为底部窗口）
    running?              ; boolean
    theme                 ; hash role -> face
    stack                 ; bottom-stack：底部窗口层 + 焦点 id
-   key-prefix)           ; #f | 'c-x：两键命令前缀（如 C-x d）
+   key-prefix)           ; #f | 'c-x | 'c-w：两键命令前缀（C-x d / C-w d）
   #:transparent)
 ```
 
@@ -190,6 +191,7 @@ workspace（terminal/usable/input-window 几何）、anchor、face override。
 (ui-set-theme     state context theme)
 (ui-focus-window  state context id)        ; 焦点切换（'input | window-id；不可聚焦 no-op）
 (ui-focus-cycle   state context [step])    ; 按 input -> 底部 stack 顺序循环
+(ui-close-window  state context [id])      ; 通用关窗：默认关聚焦窗口，否则最上层可见
 
 ;; 纯状态/CSS 更新
 (ui-resize state rows cols) -> state'
@@ -224,6 +226,12 @@ Left/Right 横向滚动；文档编辑与业务键由应用自己处理。
 follow 更新文档；不抢输入焦点；全局 `C-g` 可关闭 docs）；
 聚焦文档窗口时 `C-left` / `C-right`（或 `C-p` / `C-n`）切换历史、`C-l` 锁定、`C-g` 或 `Esc` 关闭，
 其余方向键走核心 view 滚动。
+notices/error 窗口是应用实例：默认隐藏，`ui-notice` 写入 notice/error 行时
+才显示（`error`/`warning`/失败类行用 `error` face，其余用 `notice` face），
+清空 notices 或关闭窗口后隐藏；聚焦时 `C-g` / `Esc` 可关闭。
+通用关窗快捷键 `C-w d`：优先关闭当前聚焦的底部窗口；焦点在输入区时关闭
+最上层可见底部窗口。completion/docs/notices 走各自关闭逻辑，普通窗口直接从
+stack 移除。
 焦点切换统一用按键 `C-Up` / `C-Down`，按输入区 + 底部窗口堆叠顺序
 （input -> layers top-to-bottom / windows left-to-right）循环前进/后退。
 补全聚焦时输入普通字符会回到输入区继续输入。
@@ -257,9 +265,13 @@ docs-ready 事件回灌，不阻塞输入循环。
 补全应用把自己的 `completion-state` 放在 window.meta['completion]，同时将
 候选写入 window.editor document、选中行写入 selection、滚动写入 top-line、
 `preferred-height = min(count, 6) + 2`，`meta['line-faces]` 标记选中行；
-补全和文档窗口都设置 `show-cursor? = #f`，聚焦时不显示窗口/终端光标。
-核心渲染器不认识 completion；文档/notice/env diff 等窗口同样只需更新
-统一 window 的 document/meta。notices 暂只保留状态。
+notices 应用把 `ui-state.notices` 的行写入 window.editor document，行 face
+（`notice` / `error`）放在 meta['line-faces']；窗口默认隐藏，只有
+`window-visible? = #t`（即 notices 非空）时才参与布局；高度为
+`min(count, 6) + 2` 并优先显示最新行。
+补全、文档和 notices 窗口都设置 `show-cursor? = #f`，聚焦时不显示窗口/
+终端光标。核心渲染器不认识 completion/notices；文档/notice/env diff 等窗口
+同样只需更新统一 window 的 document/meta。
 
 `screen`、`styled-line`、`op IR` 是渲染数据值；ANSI 只在 `output/sink.rkt` 生成。
 
@@ -343,6 +355,9 @@ event/effect tag。
 - `test-window-focus.rkt`：统一 window(view+edit)、底部 stack 层/左右拆分/
   weight、平铺布局与溢出裁剪、焦点顺序/循环、补全窗口投影/光标隐藏、
   通用文档窗口 view 滚动与可选光标、输入区/底部 stack 状态 API。
+- `test-notices.rkt`：notices/error 窗口默认隐藏/按问题显示、error/notice
+  face、高度上限与最新行、关闭清空回退输入焦点、`C-w d` 通用关窗
+  （notices/docs/completion/普通窗口/无窗口 no-op）与未知第二键吞掉。
 - `test-docs.rkt`：文档目标解析、状态/历史/锁定、异步请求/结果、`C-d`
   切换、`C-x d` 查询、补全 follow 联动、宽字符渲染、helper 进程/child manager
   与信号屏蔽字守卫。

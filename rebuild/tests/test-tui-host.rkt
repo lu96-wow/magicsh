@@ -153,5 +153,6 @@
     (make-real-test-ui default-display-profile))
   (define st1 (ui-notice st0 '("Done sleep 1")))
   (check-equal? (ui-state-notices st1) '("Done sleep 1"))
-  ;; notices are state-only until the tiled window model is defined
-  (check-not-false (ui-render st1 ctx)))
+  ;; notices project into the hidden-by-default notices window
+  (check-true (string-contains? (screen-text (ui-render st1 ctx))
+                                "Done sleep 1")))

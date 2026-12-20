@@ -70,12 +70,18 @@
    lkm layer
    (keymap+ (layered-keymap-layer lkm layer) (compile-keymap bindings))))
 
+(define default-ui-notices-keymap
+  (compile-keymap
+   (list (binding "C-g" (ui-command 'notices-close))
+         (binding "escape" (ui-command 'notices-close)))))
+
 (define default-ui-layered-keymap
   (let* ([base (layered-keymap-set-layer
                 (layered-keymap-set-layer default-layered-keymap
                                           'global default-ui-global-keymap)
                 'completion default-ui-completion-keymap)]
-         [base (layered-keymap-set-layer base 'docs default-ui-docs-keymap)])
+         [base (layered-keymap-set-layer base 'docs default-ui-docs-keymap)]
+         [base (layered-keymap-set-layer base 'notices default-ui-notices-keymap)])
     (layer-with-bindings
      (layer-with-bindings base 'shell (list (binding "C-d" (ui-command 'toggle-docs))))
      'sexp (list (binding "C-d" (ui-command 'toggle-docs))))))

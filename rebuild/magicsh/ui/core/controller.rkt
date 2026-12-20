@@ -41,7 +41,8 @@
          "stack.rkt"
          "focus.rkt"
          "../apps/completion.rkt"
-         "../apps/docs.rkt")
+         "../apps/docs.rkt"
+         "../apps/notices.rkt")
 
 (provide
  make-default-ui-state
@@ -56,7 +57,8 @@
  ui-clear-notices
  ui-set-theme
  ui-focus-window
- ui-focus-cycle)
+ ui-focus-cycle
+ ui-close-window)
 
 ;; ── initial state / prompt sync ───────────────────────────────────────
 
@@ -80,8 +82,9 @@
               #:rows rows #:cols cols #:reserve reserve
               #:anchor-row anchor-row #:anchor-col anchor-col
               #:face-override (theme-face-override active-theme)))
-  (ui-state-install-docs
-   (ui-state-install-completion (make-ui-state iv '() #f active-theme))))
+  (ui-state-install-notices
+   (ui-state-install-docs
+    (ui-state-install-completion (make-ui-state iv '() #f active-theme)))))
 
 (define (reset-input-for-prompt st ctx)
   (define iv (ui-state-input st))
@@ -104,14 +107,15 @@
 ;; ── pure mode / state helpers ─────────────────────────────────────────
 
 (define (ui-notice st lines)
-  (ui-state-set-notices st
-                        (append (ui-state-notices st) lines)))
+  (ui-state-sync-notices
+   (ui-state-set-notices st
+                         (append (ui-state-notices st) lines))))
 
 (define (ui-resize st rows cols)
   (ui-state-resize st rows cols))
 
 (define (ui-clear-notices st)
-  (ui-state-clear-notices st))
+  (ui-state-sync-notices (ui-state-clear-notices st)))
 
 (define (ui-cancel st ctx)
   (values (reset-input-for-prompt st ctx) ctx #f))
@@ -173,12 +177,53 @@
      (define st1 (prepare-focus st to))
      (values (ui-state-set-focus st1 to) ctx #f)]))
 
+;; ── generic window close ──────────────────────────────────────────────
+
+;; Topmost visible bottom window in stack order (same order as focus).
+(define (topmost-visible-window-id st)
+  (define stack (ui-state-stack st))
+  (define layout (ui-state-layout st))
+  (for/first ([w (in-list (bottom-stack-visible-windows stack))]
+              #:when (bottom-layout-window-rect layout (window-id w)))
+    (window-id w)))
+
+;; Close target: the focused bottom window, otherwise the topmost visible one
+;; (so C-w d works directly from the input line too).
+(define (close-window-target st explicit-id)
+  (cond
+    [explicit-id explicit-id]
+    [(not (eq? (ui-state-focus-id st) 'input)) (ui-state-focus-id st)]
+    [else (topmost-visible-window-id st)]))
+
+;; Generic close dispatch by window kind.  Application windows close through
+;; their own state APIs (preserving history/rebuildability); any other window
+;; is removed from the stack outright.
+(define (ui-close-window st ctx [explicit-id #f])
+  (define target (close-window-target st explicit-id))
+  (cond
+    [(not target) (values st ctx #f)]
+    [else
+     (define w (bottom-stack-ref (ui-state-stack st) target))
+     (cond
+       [(not w) (values st ctx #f)]
+       [else
+        (define kind (window-kind w))
+        (define st*
+          (case kind
+            [(completion) (ui-completion-close st)]
+            [(docs) (ui-docs-close st)]
+            [(notices) (ui-notices-close st)]
+            [else (ui-state-remove-window st target)]))
+        (values st* ctx #f)])]))
+
 ;; ── key / paste dispatch ──────────────────────────────────────────────
 
 (define (builtin-ui-command name)
   (case name
     [(clear-notices)
-     (λ (st ctx _arg) (values (ui-state-clear-notices st) ctx #f))]
+     (λ (st ctx _arg) (values (ui-clear-notices st) ctx #f))]
+    [(close-window)
+     (λ (st ctx _arg) (ui-close-window st ctx))]
     [(completion-up)
      (λ (st ctx _arg)
        (values (sync-docs-with-completion (ui-completion-move st -1) ctx)
@@ -232,6 +277,8 @@
      (λ (st ctx _arg) (values (ui-docs-history-step st 1) ctx #f))]
     [(docs-toggle-lock)
      (λ (st ctx _arg) (values (ui-docs-toggle-lock st) ctx #f))]
+    [(notices-close)
+     (λ (st ctx _arg) (values (ui-notices-close st) ctx #f))]
     [else #f]))
 
 (define (resolve-ui-command name ctx)
@@ -267,6 +314,7 @@
   (case kind
     [(completion) '(completion global)]
     [(docs) '(docs global)]
+    [(notices) '(notices global)]
     [(input) (list mode 'editor 'global)]
     [else '(global)]))
 
@@ -367,24 +415,39 @@
        (not (tui:mods-alt? mods))
        (not (tui:mods-shift? mods))))
 
-;; Two-key C-x prefix: C-x d queries docs, any other second key cancels the
-;; prefix and is swallowed (no accidental text insertion).
+(define (second-key-no-mods? key mods ch)
+  (and (char? key)
+       (char=? (char-downcase key) ch)
+       (not (tui:mods-ctrl? mods))
+       (not (tui:mods-alt? mods))
+       (not (tui:mods-shift? mods))))
+
+;; Two-key prefixes:
+;;   C-x d : query docs for the input cursor word/prefix
+;;   C-w d : generic close-window (focused window, else topmost visible)
+;; Any other second key cancels the prefix and is swallowed (no accidental text
+;; insertion).
 (define (handle-prefix-key st ctx key mods)
   (define prefix (ui-state-key-prefix st))
   (cond
     [(eq? prefix 'c-x)
      (define st0 (ui-state-set-key-prefix st #f))
      (cond
-       [(and (char? key)
-             (char=? (char-downcase key) #\d)
-             (not (tui:mods-ctrl? mods))
-             (not (tui:mods-alt? mods))
-             (not (tui:mods-shift? mods)))
+       [(second-key-no-mods? key mods #\d)
         (define handler (resolve-ui-command 'query-docs ctx))
+        (if handler (handler st0 ctx #f) (values st0 ctx #f))]
+       [else (values st0 ctx #f)])]
+    [(eq? prefix 'c-w)
+     (define st0 (ui-state-set-key-prefix st #f))
+     (cond
+       [(second-key-no-mods? key mods #\d)
+        (define handler (resolve-ui-command 'close-window ctx))
         (if handler (handler st0 ctx #f) (values st0 ctx #f))]
        [else (values st0 ctx #f)])]
     [(ctrl-chord? key mods #\x)
      (values (ui-state-set-key-prefix st 'c-x) ctx #f)]
+    [(ctrl-chord? key mods #\w)
+     (values (ui-state-set-key-prefix st 'c-w) ctx #f)]
     [else
      (handle-focused-key (ui-state-set-key-prefix st #f) ctx key mods)]))
 

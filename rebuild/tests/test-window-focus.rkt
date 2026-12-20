@@ -461,7 +461,7 @@
   (check-equal? (bottom-layout-window-rect (ui-state-layout st4) 'd3) #f)
   (define st5 (ui-state-remove-window st4 'd2))
   (check-equal? (bottom-stack-window-ids (ui-state-stack st5))
-                '(d3 d1 docs completion)))
+                '(d3 d1 notices docs completion)))
 
 (test-case "Ctrl+Up/Down cycles focus by input + bottom-stack order"
   (define-values (st0 ctx _log)
