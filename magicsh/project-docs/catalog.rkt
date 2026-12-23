@@ -4,7 +4,7 @@
 ;;;
 ;;; Pure data for everything magicsh itself defines: shell builtins, the
 ;;; s-expression/repl project API, env/snapshot helpers, and project topic
-;;; pages (keys, docs, completion, startup config, ...).
+;;; pages (keys, docs, completion, startup scripts, ...).
 ;;;
 ;;; This catalog is intentionally independent from Racket syntax analysis and
 ;;; Racket library documentation lookup (racket/docs-source.rkt).  All text is
@@ -627,6 +627,19 @@
    "save-env"
    (api-doc "save-env" "(save-env env path)" "Alias for env-save.")
 
+   "print-save-env"
+   (api-doc
+    "print-save-env"
+    (list "(print-save-env path [port] #:color? ... #:sections ... #:all? ... #:max-width ... #:max-entries ...)"
+          "(print-save-env)")
+    "Load a saved env snapshot file and print it canonically with env-print formatting (newline-terminated sections/entries, embedded value newlines escaped). With no path (or #f/empty string), prints the current session environment; returns void."
+    #:examples
+    (list "(print-save-env \"~/.config/magic/env\")"
+          "(print-save-env \"~/.config/magic/env\" #:color? #f #:sections '(vars))")
+    #:notes
+    '("Useful in the REPL because load-env/save-env/env-use return env values; top-level env values are not auto-printed.")
+    #:see-also '("env-print" "save-env" "load-env" "magicsh-env"))
+
    "env-set-var"
    (api-doc "env-set-var" "(env-set-var env name value)" "Return a new env with variable NAME set to VALUE.")
 
@@ -897,23 +910,25 @@
    "magicsh-startup"
    (topic-doc
     "magicsh-startup"
-    "Startup configuration files loaded before the TUI starts."
+    "Startup boot scripts loaded before the TUI starts."
     (list (cons section-description
-                (list "~/.config/magic/config   shell source, executed first via run-source"
-                      "~/.config/magic/r-config repl source, evaluated second via the full repl evaluator"))
+                (list "~/.config/magic/boot    shell source, executed first via run-source"
+                      "~/.config/magic/boot-r  repl source, evaluated second via the full repl evaluator"
+                      "~/.config/magic/config  reserved configuration file name (loader placeholder for now)"))
           (cons section-notes
-                (list "Startup preflight checks Linux OS, interactive terminal, config files, and config syntax before TUI setup."
-                      "Shell config: exports, aliases, cd, shell functions/bindings."
-                      "Repl config: define-sh, bind-shell-command, require, Racket defines,"
+                (list "Startup preflight checks Linux OS, interactive terminal, startup directory, and boot/boot-r syntax before TUI setup."
+                      "Shell boot: exports, aliases, cd, shell functions/bindings."
+                      "Repl boot-r: define-sh, bind-shell-command, require, Racket defines,"
                       "  and env snapshot APIs such as (env-use (load-env PATH))."
+                      "The reserved config file is not executed/loaded yet; its feature is a placeholder."
                       "Missing files are skipped; syntax/runtime errors are reported clearly and startup continues."
-                      "Both files only modify the session; process cwd/env remain untouched."))
+                      "Both boot scripts only modify the session; process cwd/env remain untouched."))
           (cons section-examples
-                (list ";; ~/.config/magic/config"
+                (list ";; ~/.config/magic/boot"
                       "export EDITOR=vim"
                       "alias ll='ls -l'"
                       ""
-                      ";; ~/.config/magic/r-config"
+                      ";; ~/.config/magic/boot-r"
                       "(env-use (env-add (load-env \"/home/me/.config/magic/env\")"
                       "                  (current-env)))"
                       "(define greet (define-sh (greet who) (sh-cmd \"echo\" who)))"

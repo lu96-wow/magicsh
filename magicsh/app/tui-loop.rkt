@@ -28,6 +28,9 @@
          "../ui/core/state.rkt"
          "../ui/core/context.rkt"
          "../ui/core/controller.rkt"
+         "../ui/core/input-view.rkt"
+         "../ui/core/stack.rkt"
+         "../ui/core/window.rkt"
          "../ui/apps/docs.rkt"
          "../ui/apps/completion.rkt"
          "../ui/render/default-view.rkt"
@@ -66,20 +69,57 @@
 
   (define (render-and-present! state ctx rows cols last-screen force-redraw?)
     (define screen (ui-render state ctx))
-    (define old
-      (if (or force-redraw?
-              (unbox redraw?)
-              (not last-screen)
-              (not (= (screen-width last-screen) cols))
-              (not (= (screen-height last-screen) rows)))
-          #f
-          last-screen))
+    (define redraw-all? (or force-redraw? (unbox redraw?)))
     (set-box! redraw? #f)
-    (present-screen! display-host old screen 0 0)
+    (cond
+      ;; A size change invalidates the old screen geometry but not the fact
+      ;; that old non-empty rows were drawn by us: clear/repaint the union of
+      ;; old and new UI rows so stale docs/completion/content cannot remain
+      ;; between the input line and newly freed rows.
+      [(and last-screen
+            (or (not (= (screen-width last-screen) cols))
+                (not (= (screen-height last-screen) rows))))
+       (present-resize! display-host last-screen screen 0 0)]
+      [else
+       (define old
+         (if (or redraw-all? (not last-screen))
+             #f
+             last-screen))
+       (present-screen! display-host old screen 0 0)])
     screen)
 
-  (define (finish! code sess)
+  ;; Exit cleanup: clear transient bottom windows (docs/completion/notices)
+  ;; from the physical screen, then put the cursor just below the submitted
+  ;; input line.  Rows outside UI windows and the command line itself are left
+  ;; alone, preserving main-screen output/history.
+  (define (clear-transient-windows! state last-screen)
+    (when last-screen
+      (define layout (ui-state-layout state))
+      (define h (screen-height last-screen))
+      (define w (screen-width last-screen))
+      (define rows
+        (append*
+         (for/list ([win (in-list (bottom-stack-visible-windows
+                                   (ui-state-stack state)))]
+                    #:do [(define rect
+                            (bottom-layout-window-rect layout (window-id win)))]
+                    #:when rect)
+           (for/list ([r (in-range (rect-y rect) (rect-bottom rect))]
+                      #:when (and (>= r 0) (< r h)))
+             r))))
+      (when (pair? rows)
+        (define iv (ui-state-input state))
+        (define tp (input-layout-cursor-terminal (layout-input iv)))
+        (define target-row
+          (max 0 (min (sub1 h) (add1 (terminal-point-row tp)))))
+        (define target-col
+          (max 0 (min (sub1 w) (input-view-anchor-col iv))))
+        (clear-rows! display-host rows target-row target-col 0 0))))
+
+  (define (finish! code sess state last-screen)
     (input-pump-stop! pump)
+    (with-handlers ([exn? void])
+      (clear-transient-windows! state last-screen))
     (with-handlers ([exn? void]) ((ui-capabilities-docs-stop capabilities)))
     (with-handlers ([exn? void]) (session-hup-jobs! sess))
     code)
@@ -100,7 +140,7 @@
     (cond
       [exit-code
        (values state ctx tracker
-               (finish! exit-code (ui-context-session ctx))
+               (finish! exit-code (ui-context-session ctx) state last-screen)
                last-screen)]
       [else
        (define tracker* (sync-jobs tracker (ui-context-session ctx)))
@@ -122,13 +162,14 @@
         ([(λ (e) (shell-signaled? e))
           (λ (e)
             (finish! (+ 128 (shell-signaled-signal e))
-                     (ui-context-session ctx)))]
+                     (ui-context-session ctx) state last-screen))]
          [(λ (_) #t)
           (λ (e)
-            ;; Unexpected host-loop exception: still stop docs helper, refresh
-            ;; jobs and HUP live jobs before boot restores the terminal.
+            ;; Unexpected host-loop exception: still clear transient windows,
+            ;; stop docs helper, refresh jobs and HUP live jobs before boot
+            ;; restores the terminal.
             (with-handlers ([exn? void])
-              (finish! 1 (ui-context-session ctx)))
+              (finish! 1 (ui-context-session ctx) state last-screen))
             (raise e))])
       (loop-step state ctx rows cols tracker mask-warned? need-reap? last-screen)))
 
@@ -204,7 +245,7 @@
        (define-values (shutdown chld?) (drain-shell-signals!))
        (cond
          [shutdown
-          (finish! shutdown (ui-context-session ctx))]
+          (finish! shutdown (ui-context-session ctx) state last-screen)]
          [else
           (define reap? (or need-reap? chld?))
           (define-values (tracker1 lines)

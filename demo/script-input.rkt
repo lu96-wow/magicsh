@@ -1,29 +1,62 @@
 #lang racket
 
-;;; demo/script-input.rkt - programmatic tui input source for scripted demos
+;;; demo/script-input.rkt - programmatic tui input builders for scripted demos
 ;;;
 ;;; Demo-side module only: magicsh core never depends on demo/.
 ;;;
-;;; A script is a list of plain step values.  It is compiled to a timeline of
-;;; (delay-ms . tui-event) pairs, and make-script-reader returns a procedure
-;;; with the same contract as tui:read-event: block until the next event is
-;;; due, then return one tui key/paste/resize event.
+;;; A script is a flat list of steps built with build-* helpers.  Steps are
+;;; compiled to a timeline of (delay-ms . tui-event) pairs, and
+;;; make-script-reader returns a procedure with the same contract as
+;;; tui:read-event: block until the next event is due, then return one tui
+;;; key/paste/resize event.
 
 (require
  (only-in tui mods key-event paste-event resize-event)
  (only-in "../magicsh/editor/keymap.rkt" parse-key-spec))
 
 (provide
- type-text press-key paste-text wait-ms resize-window
- make-script-reader steps->timeline)
+ default-typing-delay-ms
+ build-script script-steps
+ build-wait build-key build-keys build-backspaces
+ build-text build-line
+ build-paste build-resize
+ steps->timeline make-script-reader)
 
+(define default-typing-delay-ms 35)
+(define line-enter-delay-ms 160)
 (define no-mods (mods #f #f #f))
 
-(define (type-text text) (list 'type text))
-(define (press-key spec) (list 'key spec))
-(define (paste-text text) (list 'paste text))
-(define (wait-ms ms) (list 'wait ms))
-(define (resize-window rows cols) (list 'resize rows cols))
+(define step-kinds '(wait type key paste resize))
+
+(define (script-step? v)
+  (and (pair? v) (memq (car v) step-kinds) #t))
+
+(define (flatten-script v)
+  (cond
+    [(script-step? v) (list v)]
+    [(list? v) (append-map flatten-script v)]
+    [else (error 'build-script "invalid script item: ~s" v)]))
+
+;; build-script : any ... -> (listof step)
+;; Accepts steps and/or nested script fragments and returns one flat script.
+(define (build-script . parts)
+  (append-map flatten-script parts))
+
+;; Return the validated flat step list of a script (for replay/debug tools).
+(define (script-steps script)
+  (flatten-script script))
+
+(define (build-wait ms)
+  (unless (and (integer? ms) (>= ms 0))
+    (error 'build-wait "expected non-negative milliseconds, got: ~s" ms))
+  (list 'wait ms))
+
+(define (build-text text [char-delay-ms default-typing-delay-ms])
+  (unless (string? text)
+    (error 'build-text "expected string, got: ~s" text))
+  (unless (and (integer? char-delay-ms) (>= char-delay-ms 0))
+    (error 'build-text "expected non-negative char delay, got: ~s" char-delay-ms))
+  (list 'type text char-delay-ms))
 
 (define (key-event-for spec)
   (cond
@@ -31,22 +64,76 @@
     [else
      (define s (if (symbol? spec) (symbol->string spec) spec))
      (unless (string? s)
-       (error 'press-key "expected key spec string or char, got: ~s" spec))
+       (error 'build-key "expected key spec string, symbol or char, got: ~s" spec))
      (define-values (key mods*) (parse-key-spec s))
      (key-event key mods*)]))
+
+(define (build-key spec)
+  (list 'key spec))
+
+(define (build-keys . specs)
+  (for/list ([spec (in-list specs)])
+    (build-key spec)))
+
+;; Human-like editing helper: press Backspace n times with a short cadence.
+(define (build-backspaces n [delay-ms 24])
+  (unless (and (integer? n) (>= n 0))
+    (error 'build-backspaces "expected non-negative count, got: ~s" n))
+  (unless (and (integer? delay-ms) (>= delay-ms 0))
+    (error 'build-backspaces "expected non-negative delay, got: ~s" delay-ms))
+  (build-script
+   (for/list ([_ (in-range n)])
+     (list (build-wait delay-ms) (build-key "backspace")))))
+
+(define (build-paste text)
+  (unless (string? text)
+    (error 'build-paste "expected string, got: ~s" text))
+  (list 'paste text))
+
+(define (build-resize rows cols)
+  (unless (and (exact-positive-integer? rows)
+               (exact-positive-integer? cols))
+    (error 'build-resize "expected positive rows/cols, got: ~s ~s" rows cols))
+  (list 'resize rows cols))
+
+;; Type a line, pause briefly, then submit it with Enter.
+(define (build-line text [char-delay-ms default-typing-delay-ms])
+  (build-script
+   (build-text text char-delay-ms)
+   (build-wait line-enter-delay-ms)
+   (build-key "enter")))
 
 (define (prepend-events acc events)
   ;; acc is reverse-chronological; events is chronological.
   (append (reverse events) acc))
 
-(define (steps->timeline steps)
-  (unless (list? steps)
-    (error 'steps->timeline "expected list of script steps, got: ~s" steps))
+(define (compile-type-step step delay)
+  (define text (cadr step))
+  (define char-delay
+    (cond
+      [(and (pair? (cddr step)) (integer? (caddr step))) (caddr step)]
+      [(and (pair? (cddr step)) (not (integer? (caddr step))))
+       (error 'steps->timeline "type char delay must be an integer: ~s"
+              (caddr step))]
+      [else default-typing-delay-ms]))
+  (unless (and (integer? char-delay) (>= char-delay 0))
+    (error 'steps->timeline "type char delay must be non-negative: ~s" char-delay))
+  (define chars (string->list text))
+  (cond
+    [(null? chars) (values '() delay)]
+    [else
+     (define events
+       (for/list ([ch (in-list chars)]
+                  [i (in-naturals)])
+         (cons (if (zero? i) delay char-delay)
+               (key-event ch no-mods))))
+     (values events 0)]))
+
+(define (steps->timeline script)
+  (define steps (script-steps script))
   (define-values (rev-timeline _trailing-delay)
     (for/fold ([acc '()] [delay 0])
               ([step (in-list steps)])
-      (unless (and (pair? step) (symbol? (car step)))
-        (error 'steps->timeline "invalid script step: ~s" step))
       (define kind (car step))
       (cond
         [(eq? kind 'wait)
@@ -56,16 +143,11 @@
          (values acc (+ delay ms))]
 
         [(eq? kind 'type)
-         (define text (cadr step))
-         (unless (string? text)
-           (error 'steps->timeline "type needs a string, got: ~s" text))
-         (define events
-           (for/list ([ch (in-list (string->list text))]
-                      [i (in-naturals)])
-             (cons (if (zero? i) delay 0) (key-event ch no-mods))))
+         (define-values (events delay*)
+           (compile-type-step step delay))
          (if (null? events)
-             (values acc delay)
-             (values (prepend-events acc events) 0))]
+             (values acc delay*)
+             (values (prepend-events acc events) delay*))]
 
         [(eq? kind 'key)
          (values (cons (cons delay (key-event-for (cadr step))) acc) 0)]
@@ -93,8 +175,8 @@
          (error 'steps->timeline "unknown script step: ~s" kind)])))
   (reverse rev-timeline))
 
-(define (make-script-reader steps)
-  (define remaining (box (steps->timeline steps)))
+(define (make-script-reader script)
+  (define remaining (box (steps->timeline script)))
   (define idle-sem (make-semaphore 0))
   (λ ()
     (define timeline (unbox remaining))
@@ -111,3 +193,8 @@
        (when (positive? delay-ms)
          (sleep (/ delay-ms 1000.0)))
        (cdr item)])))
+
+(module+ main
+  (displayln "demo/script-input.rkt is a library module (programmatic input builders).")
+  (displayln "Run the scripted TUI demo instead:  racket demo/tui-demo.rkt")
+  (displayln "Or via the build script:          racket build.rkt run-tui-demo"))

@@ -33,6 +33,7 @@
 (provide
  env-print
  print-env
+ print-save-env
  env->lines)
 
 ;; ── bright, readable color palette ────────────────────────────────────
@@ -541,3 +542,32 @@
   (void))
 
 (define print-env env-print)
+
+;; Load a saved env snapshot from PATH and print it with the same canonical
+;; env-print layout (one section/entry per line, newline-terminated compact
+;; values).  Returning void keeps the convenience API from leaking an env
+;; struct into top-level REPL output.  With no path (or #f/"") print the
+;; current session environment instead.
+(define (print-save-env [path #f] [port #f]
+                        #:color? [color? 'auto]
+                        #:sections [sections #f]
+                        #:all? [all? #f]
+                        #:max-width [max-width #f]
+                        #:max-entries [max-entries #f])
+  (define target
+    (cond
+      [(or (not path)
+           (and (string? path) (string=? path "")))
+       #f]
+      [(or (string? path) (path? path))
+       (env-load path)]
+      [else
+       (error 'print-save-env
+              "expected snapshot file path, got: ~s"
+              path)]))
+  (env-print target port
+             #:color? color?
+             #:sections sections
+             #:all? all?
+             #:max-width max-width
+             #:max-entries max-entries))

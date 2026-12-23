@@ -12,6 +12,7 @@ racket build.rkt test           # 编译 + raco test tests
 racket build.rkt run            # 运行架构演示 demo.rkt
 racket build.rkt run-repl       # 启动交互 TUI
 racket build.rkt run-tui-demo   # 脚本输入驱动 TUI 演示
+racket build.rkt debug-tui-demo # 无头回放并打印每步缓冲区/UI 状态
 ```
 
 ---
@@ -112,9 +113,9 @@ app/
   docs-runtime.rkt  懒启动 docs helper 进程 + supervisor/mailbox
   session-capabilities.rkt 真实 ui-capabilities（lease/terminal/snapshot/docs）
   tui-loop.rkt      唯一 TUI host loop：直接调用 ui-* 领域 API
-  startup-config.rkt 启动配置加载：~/.config/magic/config（shell）+
-                    ~/.config/magic/r-config（repl，含 env 自动加载）
-  startup-check.rkt 启动前置检查：Linux/终端/配置目录与 config/r-config 语法（不执行）
+  startup-config.rkt 启动脚本加载：~/.config/magic/boot（shell）+
+                    ~/.config/magic/boot-r（repl，含 env 自动加载）；config 为配置文件名占位
+  startup-check.rkt 启动前置检查：Linux/终端/启动目录与 boot/boot-r 语法（不执行；config 占位）
   repl-runner.rkt   加载启动配置 + 组装 session/profile/state 并启动 tui-loop
   boot.rkt          signal policy 前置 + terminal open/close + 退出清理
 
@@ -326,7 +327,7 @@ magicsh 里“env”不是单一对象，而是按快照/运行态/宿主角逐�
 | 普通 Racket `define` / 顶层 `require` | 不变 | 不变 | namespace / requires / generation 更新 | 不脏 shell 配置快照；顶层 `require` 记录依赖供补全/文档用 |
 | `sh-parse` / `sh-parse-ast` / `sh-quote` | 不变 | 不变 | 不变 | 纯构造/解析；不读取 env |
 | `sh-run` / `sh-run/string` | 取决于内部命令，回写 session | 取决于内部命令，回写 session | 取决于内部命令 | 通过 session hook 走正常执行边界 |
-| 启动配置 `config` / `r-config` | 取决于配置内容 | 取决于配置内容 | r-config 可改 | 只改当前 session；不修改宿主进程 cwd/env |
+| 启动脚本 `boot` / `boot-r` | 取决于脚本内容 | 取决于脚本内容 | boot-r 可改 | 只改当前 session；不修改宿主进程 cwd/env；`config` 配置功能暂留空占位 |
 
 关键边界：
 
@@ -401,39 +402,42 @@ magicsh 里“env”不是单一对象，而是按快照/运行态/宿主角逐�
   (session-run-source sess "export FOO=bar"))
 ```
 
-### 启动配置
+### 启动脚本
 
-默认 TUI 启动时在挂载实时 UI 前（cooked 模式下）依次加载两个文件：
+默认 TUI 启动时在挂载实时 UI 前（cooked 模式下）依次加载两个启动脚本：
 
 ```text
-~/.config/magic/config      shell 源码；走 run-source，只改 session
-~/.config/magic/r-config    repl 源码；走完整求值器，可自动加载 env
+~/.config/magic/boot        shell 源码；走 run-source，只改 session
+~/.config/magic/boot-r      repl 源码；走完整求值器，可自动加载 env
+~/.config/magic/config      配置文件名保留；配置功能暂留空占位（当前不加载）
 ```
 
-- `config`：适合简单 shell 配置，例如 `export EDITOR=vim`、`alias ll='ls -l'`、
+- `boot`：适合简单 shell 启动脚本，例如 `export EDITOR=vim`、`alias ll='ls -l'`、
   shell 函数/绑定、`cd` 等；只更新 session 的 `config-env` / `runtime-env`，
   不改 Racket 进程 cwd/env。
-- `r-config`：完整功能入口，支持顶层 `define-sh` / `bind-shell-command` /
+- `boot-r`：完整功能入口，支持顶层 `define-sh` / `bind-shell-command` /
   `require` / Racket `define`，以及环境快照 API（`load-env` / `env-use` /
   `env-add` / `env-print` 等），用于启动时自动加载并应用 env：
 
 ```racket
-;; ~/.config/magic/r-config
+;; ~/.config/magic/boot-r
 (env-use (load-env "/home/me/.config/magic/env"))
-;; 或与 shell config 合并（右侧优先）：
+;; 或与 shell boot 合并（右侧优先）：
 ;; (env-use (env-add (load-env "/home/me/.config/magic/env") (current-env)))
 (define greet
   (define-sh (greet who) (sh-cmd "echo" (format "hello ~a" who))))
 (bind-shell-command "greet" greet)
 ```
 
-- 加载顺序：先 shell `config`，后 `r-config`，后者可读取/覆盖前者。
+- 加载顺序：先 shell `boot`，后 `boot-r`，后者可读取/覆盖前者。
   注意 `env-use (load-env PATH)` 会整体替换当前 `config-env`（快照语义）；
-  要保留 shell `config` 中的设置请先 `env-add` 再 `env-use`。
+  要保留 shell `boot` 中的设置请先 `env-add` 再 `env-use`。
+- `config` 是预留的配置文件名，配置加载/格式功能当前为空占位，不会在启动时执行。
 - 文件缺失静默跳过；读取/解析/求值错误写入终端 stderr 并继续启动，不会阻塞进入 REPL。
-- API：`app/startup-config.rkt` 提供 `default-config-dir`、`shell-config-path`、
-  `repl-config-path`、`load-startup-config`（返回 `(values session' startup-result)`；
-  测试可传 `#:config-dir` / `#:shell-file` / `#:repl-file`）。
+- API：`app/startup-config.rkt` 提供 `default-config-dir`、`boot-path`、
+  `boot-r-path`、`config-path`、`load-startup-config`（返回
+  `(values session' startup-result)`；测试可传 `#:config-dir` /
+  `#:boot-file` / `#:boot-r-file`，旧别名 `#:shell-file` / `#:repl-file` 仍兼容）。
 
 ---
 
@@ -498,10 +502,17 @@ magicsh 里“env”不是单一对象，而是按快照/运行态/宿主角逐�
   - `sh-parse` / `sh-parse-ast` 是纯解析边界；它们不读取
     `config-env`/`runtime-env`，也不做 dialect/profile 切换；当前实现的语法
     子集见 [`ARCHITECTURE.md`](ARCHITECTURE.md) §11，未实现语法在解析阶段失败。
-  - `(env-print)` / `(print-env)` / `(env->lines)` 分类打印环境：
+  - `(env-print)` / `(print-env)` / `(print-save-env)` / `(env->lines)` 分类打印环境：
     无参数打印当前会话（config-env/runtime-env/racket-context）；
     `(env-print env)` 打印 env 快照（带 digest，只含 vars/exports/options/
-    command-defs/shell-bindings/meta 分类）。输出缩进分层、无前置符号，
+    command-defs/shell-bindings/meta 分类）；`(print-save-env PATH)` 从保存的
+    env 快照文件加载并按同样的规范格式打印（无参数或空路径打印当前会话），
+    每行以换行结束、值内换行按字符串转义，返回 void；REPL 顶层自动输出会
+    抑制内部运行时对象：`env` / `config-env` / `config-snapshot` 快照、
+    `sh-comp` 惰性计算和 `sh-def-value` 定义句柄（如 `save-env` / `load-env` /
+    `env-use` / `sh-cmd` / 直接顶层 `define-sh` 的返回值），需要查看时显式用
+    `env-print` / `print-save-env` / `comp-display`；shell 的 `help` / `type` /
+    `jobs` 等帮助/显示输出仍由命令自身正常打印。输出缩进分层、无前置符号，
     类型以 `[builtin]`/`[external]`/`[sh-def]` 等文字后缀保留，颜色仅作
     辅助；默认隐藏与定义同名的规范绑定（`#:all? #t` 可展开），导出变量
     直接附值；`#:color?` 默认 `'auto`（仅终端上色，支持 `#t`/`#f`），
@@ -511,7 +522,8 @@ magicsh 里“env”不是单一对象，而是按快照/运行态/宿主角逐�
   - 环境计算 API：`env` 是可操作快照对象（config-env + snapshot/digest）。
     `(current-env)` / `(env-empty)` / `(env-default)` /
     `(env-add env1 env2 ...)`（两个及以上 env，右优先 overlay） /
-    `(load-env PATH)` / `(save-env ENV PATH)` / `(env-use env)`；
+    `(load-env PATH)` / `(save-env ENV PATH)` / `(print-save-env PATH)` /
+    `(env-use env)`；
     `(env-ref 类别 env [key])` 查分类数据；
     `(env-ref-vars env)` / `(env-ref-repl-func env)` /
     `(env-ref-shell-func env)` / `(env-ref-shell env)` 返回子 env 快照；
@@ -671,7 +683,9 @@ magicsh 里“env”不是单一对象，而是按快照/运行态/宿主角逐�
     top-line/left-column 裁剪，支持 meta['line-faces] 与聚焦窗口光标
     （`show-cursor? = #f` 时窗口不显示光标并隐藏终端光标）；打开
     stack 时通过 `scroll-up!` 上推终端内容并稳定 input anchor；notices 通过
-    notices 应用投影为普通底部窗口（默认隐藏）
+    notices 应用投影为普通底部窗口（默认隐藏）；终端 resize 时清空/重绘
+    旧屏幕与新屏幕的 UI 行（空行保持不动以保留命令输出/历史），退出时清理
+    文档/补全/notices 等临时底部窗口并复位光标
   - `ui/profile/profile-view.rkt`：display-profile 到 keymap/prompt/theme face 解析
   - `display-profile` 可 overlay：theme/prompt/keymap/input-modes/commands
   - profile `commands` 支持按 symbol 覆盖按键/UI 命令
@@ -692,8 +706,8 @@ magicsh 里“env”不是单一对象，而是按快照/运行态/宿主角逐�
     screen diff -> sink
   - `app/session-capabilities.rkt`：真实 capability 实现（lease/terminal/snapshot）
   - `app/snapshot-ops.rkt`：会话快照文件 IO，加载只改 config-env
-  - `app/startup-config.rkt`：启动配置加载（`~/.config/magic/config` +
-    `~/.config/magic/r-config`，支持 r-config 自动 env 加载）
+  - `app/startup-config.rkt`：启动脚本加载（`~/.config/magic/boot` +
+    `~/.config/magic/boot-r`，支持 boot-r 自动 env 加载；`config` 配置功能占位）
   - `app/repl-runner.rkt` / `app/boot.rkt` / `repl.rkt`：默认 TUI 入口
 - 213 个单元测试覆盖 env/语法/进程/作业控制、sh-pipe/composition/require
   记录、函数式补全核心/provider/文件/变量/命令补全、命令参数绑定/选项解析、

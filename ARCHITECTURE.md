@@ -362,7 +362,12 @@ repl 侧可用 API（`exec/api.rkt` 聚合导出）：
 - 快照/差异与运行态只读数据：`config-env-snapshot` / `config-env-from-snapshot` / `config-env-diff` / `config-env-digest` / `config-env=?`、`runtime-env` 纯类型/选择器、`sh-def-value?` 均随 `exec/api.rkt` + `repl/api.rkt` 暴露给 repl 表达式；
 - 环境对象：`(current-env)` / `env-empty` / `env-default` / `env-add` (右优先 overlay) /
   `load-env` / `save-env` / `env-use` / `env-ref*` / `env-set-*`；
-- 检查打印：`env-print` / `print-env` / `env->lines`（`exec/inspect.rkt`）。
+- 检查打印：`env-print` / `print-env` / `print-save-env` / `env->lines`
+  （`exec/inspect.rkt`）；`print-save-env` 从保存文件加载并按规范格式打印、返回
+  void；REPL 顶层输出过滤内部运行时对象（`env` / `config-env` /
+  `config-snapshot`、`sh-comp`、`sh-def-value`），避免 save-env/load-env/
+  sh-cmd/define-sh 等 API 的返回值泄露到终端；`env-print`/`help`/`type`/`jobs`
+  等显式帮助/显示输出保持正常。
 
 ### 5.3 repl 形式边界：必要原生形式 vs sh-parse 桥接
 
@@ -536,7 +541,9 @@ output/sink.rkt : ops->bytes / write-ops!  （唯一 op IR -> ANSI 字节点）
 - 输入区语义角色由 `editor/shell-scan.rkt` / `editor/repl-scan.rkt` 产出
   （bracket depth / syntax / word-color 等纯 role），`ui/render/*-theme.rkt` +
   `syntax-theme.rkt` 把 role 合成 face。
-- `output/host.rkt` 负责屏幕 diff 与滚动历史处理；宽字符按显示列写并标记 tail。
+- `output/host.rkt` 负责屏幕 diff 与滚动历史处理；resize 时对旧/新 UI 行并集做
+  清空/重绘（两侧都空的行保留终端输出历史），退出时按底部窗口矩形清理临时窗口
+  并复位光标；宽字符按显示列写并标记 tail。
 
 ### 8.4 可定制显示配置 `display-profile`
 
@@ -571,9 +578,10 @@ repl.rkt → app/boot.rkt → app/repl-runner.rkt → app/tui-loop.rkt
 boot            : 先装 signal policy，再打开/关闭 main-screen terminal，统一清理
 repl-runner     : 组装 lease + default session，加载启动配置，再组装 profile +
                   初始 ui-state
-startup-config  : ~/.config/magic/config（shell，先）+
-                  ~/.config/magic/r-config（repl，后；完整求值器/require/
-                  define-sh/env 快照 API，可 (env-use (load-env PATH)) 自动配置）
+startup-config  : ~/.config/magic/boot（shell，先）+
+                  ~/.config/magic/boot-r（repl，后；完整求值器/require/
+                  define-sh/env 快照 API，可 (env-use (load-env PATH)) 自动配置）；
+                  ~/.config/magic/config 为配置文件名保留（功能暂留空占位）
 tui-loop (唯一 host loop):
   sync (input-pump / signalfd / docs-ready / 5min watchdog)
     ├─ key/paste/resize/notice → ui-* 领域 API

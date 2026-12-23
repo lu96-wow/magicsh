@@ -6,11 +6,15 @@
 ;;; is loaded, plus a pure API used by tests and embedders.  Checks capture:
 ;;;   * operating system support (magicsh's OS/terminal backend is Linux)
 ;;;   * interactive terminal availability
-;;;   * startup config directory/file presence and readability
-;;;   * shell config syntax (parse-shell) and repl config read syntax
+;;;   * startup directory/file presence and readability
+;;;   * shell boot script syntax (parse-shell) and repl boot-r read syntax
 ;;;
-;;; Checks never execute config code and never mutate session state.  OS and
-;;; terminal failures are fatal; config script problems are non-fatal and are
+;;; Startup scripts live at ~/.config/magic/boot (shell) and boot-r (repl).
+;;; ~/.config/magic/config is reserved as the configuration file name; its
+;;; loading/format is intentionally a placeholder for now.
+;;;
+;;; Checks never execute startup code and never mutate session state.  OS and
+;;; terminal failures are fatal; boot script problems are non-fatal and are
 ;;; reported clearly while the normal best-effort loader still runs later.
 
 (require racket/file
@@ -21,8 +25,11 @@
 
 (provide
  default-config-dir
- shell-config-path
- repl-config-path
+ config-path
+ boot-path boot-r-path
+ shell-boot-path repl-boot-path
+ ;; legacy aliases kept for existing embedders/tests
+ shell-config-path repl-config-path
  (struct-out startup-check)
  startup-check-error?
  startup-check-fatal?
@@ -30,6 +37,8 @@
  check-os
  check-terminal
  check-config-dir
+ check-boot-file
+ check-boot-r-file
  check-shell-config-file
  check-repl-config-file
  run-startup-checks
@@ -68,11 +77,24 @@
 (define (default-config-dir)
   (build-path (find-system-path 'home-dir) ".config" "magic"))
 
-(define (shell-config-path [config-dir (default-config-dir)])
+;; Startup scripts are boot (shell) and boot-r (repl).  config is reserved
+;; as the configuration file name; its semantics/loader are a placeholder
+;; until the configuration feature is implemented.
+(define (boot-path [config-dir (default-config-dir)])
+  (build-path config-dir "boot"))
+
+(define (boot-r-path [config-dir (default-config-dir)])
+  (build-path config-dir "boot-r"))
+
+(define (config-path [config-dir (default-config-dir)])
   (build-path config-dir "config"))
 
-(define (repl-config-path [config-dir (default-config-dir)])
-  (build-path config-dir "r-config"))
+(define shell-boot-path boot-path)
+(define repl-boot-path boot-r-path)
+
+;; Compatibility aliases: old names now resolve to the boot/boot-r scripts.
+(define shell-config-path boot-path)
+(define repl-config-path boot-r-path)
 
 ;; ── individual checks ─────────────────────────────────────────────────
 
@@ -104,7 +126,7 @@
                   (format "~a exists but is not a directory" config-dir))]
     [else
      (check-skipped 'config-dir
-                    (format "~a does not exist; no startup config loaded"
+                    (format "~a does not exist; no startup scripts loaded"
                             config-dir))]))
 
 (define (parse-shell-config-source source)
@@ -135,7 +157,7 @@
 (define (check-startup-config-file id kind path parse-source unit-name)
   (cond
     [(directory-exists? path)
-     (check-error id (format "~a is a directory, not a config file" path))]
+     (check-error id (format "~a is a directory, not a startup script" path))]
     [(not (file-exists? path))
      (check-skipped id (format "~a not found (skipped)" path))]
     [else
@@ -158,17 +180,28 @@
                         (format "~a: ~a syntax OK (~a ~a)"
                                 path kind count unit-name)))]))]))
 
-(define (check-shell-config-file
-         [path (shell-config-path)]
+(define (check-boot-file
+         [path (boot-path)]
          [parse-source parse-shell-config-source])
-  (check-startup-config-file 'shell-config "shell config" path
+  (check-startup-config-file 'boot "shell boot script" path
                              parse-source "lines"))
 
-(define (check-repl-config-file
-         [path (repl-config-path)]
+(define (check-boot-r-file
+         [path (boot-r-path)]
          [parse-source parse-repl-config-source])
-  (check-startup-config-file 'repl-config "repl config" path
+  (check-startup-config-file 'boot-r "repl boot-r script" path
                              parse-source "forms"))
+
+;; Legacy aliases.
+(define (check-shell-config-file
+         [path (boot-path)]
+         [parse-source parse-shell-config-source])
+  (check-boot-file path parse-source))
+
+(define (check-repl-config-file
+         [path (boot-r-path)]
+         [parse-source parse-repl-config-source])
+  (check-boot-r-file path parse-source))
 
 ;; ── aggregate / reporting ─────────────────────────────────────────────
 
@@ -176,13 +209,17 @@
          #:os [os (system-type 'os*)]
          #:terminal? [terminal? (current-terminal?)]
          #:config-dir [config-dir (default-config-dir)]
-         #:shell-file [shell-file (shell-config-path config-dir)]
-         #:repl-file [repl-file (repl-config-path config-dir)])
+         #:boot-file [boot-file #f]
+         #:boot-r-file [boot-r-file #f]
+         #:shell-file [shell-file #f]
+         #:repl-file [repl-file #f])
+  (define actual-boot (or boot-file shell-file (boot-path config-dir)))
+  (define actual-boot-r (or boot-r-file repl-file (boot-r-path config-dir)))
   (list (check-os os)
         (check-terminal terminal?)
         (check-config-dir config-dir)
-        (check-shell-config-file shell-file)
-        (check-repl-config-file repl-file)))
+        (check-boot-file actual-boot)
+        (check-boot-r-file actual-boot-r)))
 
 (define (status-label status)
   (case status

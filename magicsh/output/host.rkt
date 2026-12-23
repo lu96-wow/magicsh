@@ -15,7 +15,10 @@
  (struct-out display-host)
  make-display-host
  default-display-host
- present-screen!)
+ present-screen!
+ present-resize!
+ clear-rows!
+ clear-screen!)
 
 (struct display-host
   (write-ops!     ; (ops) -> void
@@ -38,11 +41,35 @@
    (λ () (flush-output port))
    (λ () (values #f 0 0))))
 
-;; Compute dirty-row ops between old/new screens and write/flush once.
-(define (present-screen! host old-screen new-screen
-                         [origin-row 0] [origin-col 0])
-  (define ops (render-frame-ops old-screen new-screen origin-row origin-col))
+(define (write-and-flush-ops! host ops)
   (unless (null? ops)
     ((display-host-write-ops! host) ops)
     ((display-host-flush! host)))
   (void))
+
+;; Compute dirty-row ops between old/new screens and write/flush once.
+(define (present-screen! host old-screen new-screen
+                         [origin-row 0] [origin-col 0])
+  (write-and-flush-ops!
+   host (render-frame-ops old-screen new-screen origin-row origin-col)))
+
+;; Resize-aware presentation: repaint all rows owned by either the old or
+;; the new screen (including old rows that became empty) while leaving rows
+;; empty in both untouched so terminal history/output is preserved.
+(define (present-resize! host old-screen new-screen
+                         [origin-row 0] [origin-col 0])
+  (write-and-flush-ops!
+   host (render-resize-ops old-screen new-screen origin-row origin-col)))
+
+;; Clear specific rows and reposition the cursor (host exit cleanup).
+(define (clear-rows! host rows target-row target-col
+                     [origin-row 0] [origin-col 0])
+  (write-and-flush-ops!
+   host (clear-rows-ops rows target-row target-col origin-row origin-col)))
+
+;; Clear every row owned by an old screen and reposition the cursor.
+(define (clear-screen! host old-screen target-row target-col
+                       [origin-row 0] [origin-col 0])
+  (write-and-flush-ops!
+   host (clear-screen-ops old-screen target-row target-col
+                          origin-row origin-col)))

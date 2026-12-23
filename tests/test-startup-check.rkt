@@ -2,7 +2,7 @@
 
 ;;; Tests for startup preflight checks:
 ;;;   * OS / terminal precondition capture
-;;;   * config directory and config script syntax checks
+;;;   * startup directory and boot/boot-r script syntax checks
 ;;;   * fatal vs non-fatal classification and clear reporting
 
 (require rackunit
@@ -39,7 +39,7 @@
   (check-true (startup-check-fatal? not-tty))
   (check-true (string-contains? (startup-check-message not-tty) "terminal")))
 
-(test-case "missing config files are skipped without warnings"
+(test-case "missing boot scripts are skipped without warnings"
   (define dir (make-temp-dir))
   (dynamic-wind
     void
@@ -52,21 +52,21 @@
       (check-equal? (startup-check-status (hash-ref by-id 'os)) 'ok)
       (check-equal? (startup-check-status (hash-ref by-id 'terminal)) 'ok)
       (check-equal? (startup-check-status (hash-ref by-id 'config-dir)) 'ok)
-      (check-equal? (startup-check-status (hash-ref by-id 'shell-config)) 'skipped)
-      (check-equal? (startup-check-status (hash-ref by-id 'repl-config)) 'skipped)
+      (check-equal? (startup-check-status (hash-ref by-id 'boot)) 'skipped)
+      (check-equal? (startup-check-status (hash-ref by-id 'boot-r)) 'skipped)
       (check-false (startup-checks-fatal? checks))
       (define out (open-output-string))
       (check-false (report-startup-checks! checks out))
       (check-equal? (get-output-string out) ""))
     (λ () (delete-directory/files dir))))
 
-(test-case "config script syntax checks report readable errors non-fatally"
+(test-case "boot script syntax checks report readable errors non-fatally"
   (define dir (make-temp-dir))
   (dynamic-wind
     void
     (λ ()
-      (write-file (shell-config-path dir) "export FOO=1\n")
-      (write-file (repl-config-path dir) "(define x 1)\n")
+      (write-file (boot-path dir) "export FOO=1\n")
+      (write-file (boot-r-path dir) "(define x 1)\n")
       (define good-checks
         (run-startup-checks #:os 'linux
                             #:terminal? #t
@@ -74,18 +74,18 @@
       (define good-by-id
         (for/hash ([c (in-list good-checks)])
           (values (startup-check-id c) c)))
-      (check-equal? (startup-check-status (hash-ref good-by-id 'shell-config)) 'ok)
-      (check-equal? (startup-check-status (hash-ref good-by-id 'repl-config)) 'ok)
+      (check-equal? (startup-check-status (hash-ref good-by-id 'boot)) 'ok)
+      (check-equal? (startup-check-status (hash-ref good-by-id 'boot-r)) 'ok)
       (check-true (string-contains?
-                   (startup-check-message (hash-ref good-by-id 'shell-config))
+                   (startup-check-message (hash-ref good-by-id 'boot))
                    "syntax OK"))
       (check-true (string-contains?
-                   (startup-check-message (hash-ref good-by-id 'repl-config))
+                   (startup-check-message (hash-ref good-by-id 'boot-r))
                    "syntax OK"))
 
       ;; Broken shell and repl configs are captured per file, non-fatally.
-      (write-file (shell-config-path dir) "if then fi\n")
-      (write-file (repl-config-path dir) "(define x\n")
+      (write-file (boot-path dir) "if then fi\n")
+      (write-file (boot-r-path dir) "(define x\n")
       (define bad-checks
         (run-startup-checks #:os 'linux
                             #:terminal? #t
@@ -93,8 +93,8 @@
       (define bad-by-id
         (for/hash ([c (in-list bad-checks)])
           (values (startup-check-id c) c)))
-      (define sh-check (hash-ref bad-by-id 'shell-config))
-      (define rp-check (hash-ref bad-by-id 'repl-config))
+      (define sh-check (hash-ref bad-by-id 'boot))
+      (define rp-check (hash-ref bad-by-id 'boot-r))
       (check-equal? (startup-check-status sh-check) 'error)
       (check-false (startup-check-fatal? sh-check))
       (check-true (string-contains? (startup-check-message sh-check)
@@ -108,21 +108,21 @@
       (define out (open-output-string))
       (check-false (report-startup-checks! bad-checks out))
       (define text (get-output-string out))
-      (check-true (string-contains? text "[error] shell-config"))
-      (check-true (string-contains? text "[error] repl-config")))
+      (check-true (string-contains? text "[error] boot"))
+      (check-true (string-contains? text "[error] boot-r")))
     (λ () (delete-directory/files dir))))
 
-(test-case "config directory instead of file is captured; report returns fatal"
+(test-case "boot directory instead of file is captured; report returns fatal"
   (define dir (make-temp-dir))
   (dynamic-wind
     void
     (λ ()
-      (define fake-shell (build-path dir "config"))
+      (define fake-shell (boot-path dir))
       (make-directory fake-shell)
-      (define sh-check (check-shell-config-file fake-shell))
+      (define sh-check (check-boot-file fake-shell))
       (check-equal? (startup-check-status sh-check) 'error)
       (check-true (string-contains? (startup-check-message sh-check)
-                                    "not a config file"))
+                                    "not a startup script"))
       (define checks
         (list (check-os 'linux)
               (check-terminal #f)
@@ -131,7 +131,7 @@
       (check-true (report-startup-checks! checks out))
       (define text (get-output-string out))
       (check-true (string-contains? text "[error] terminal"))
-      (check-true (string-contains? text "[error] shell-config"))
+      (check-true (string-contains? text "[error] boot"))
       (define all-out (open-output-string))
       (check-true (report-startup-checks! checks all-out #:all? #t))
       (check-true (string-contains? (get-output-string all-out)

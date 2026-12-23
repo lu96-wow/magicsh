@@ -3,7 +3,7 @@
 ;;; repl.rkt - interactive TUI entry point for the rebuilt shell
 ;;;
 ;;; Runs lightweight startup checks before loading the Linux terminal/TUI
-;;; modules so unsupported OS / non-TTY / config problems are reported clearly.
+;;; modules so unsupported OS / non-TTY / startup script problems are reported clearly.
 
 (require racket/runtime-path
          "magicsh/app/startup-check.rkt")

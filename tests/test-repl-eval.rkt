@@ -642,6 +642,47 @@
         (λ () (with-handlers ([exn? void]) (delete-file snap2)))))
     (λ () (with-handlers ([exn? void]) (delete-file snap-path)))))
 
+(test-case "print-save-env prints saved snapshots canonically with newline handling"
+  (define snap-path
+    (path->string (make-temporary-file "magicsh-print-env-~a")))
+  (dynamic-wind
+    void
+    (λ ()
+      (define rt0 (initial-runtime-env #:cwd "/tmp" #:env (hash "PATH" "/bin")))
+      (define-values (_cfg _rt status values _fx out err)
+        (capture-eval
+         default-config-env rt0 (make-racket-context)
+         (string-append
+          "(define e (env-set-exported-var (env-set-var (env-empty) \"MULTI\" \"line1\\nline2\") \"SHARED\" \"yes\"))\n"
+          "(save-env e " (format "~s" snap-path) ")\n"
+          "(print-save-env " (format "~s" snap-path) " #:color? #f)\n")))
+      (check-equal? status 0)
+      (check-equal? err "")
+      ;; canonical env-print layout: digest header, indented sections/entries,
+      ;; embedded newlines escaped as \n, every line newline-terminated.
+      (check-true (regexp-match? #rx"^env digest=[0-9a-f]+\n" out))
+      (check-true (string-contains? out "    MULTI=\"line1\\nline2\"\n"))
+      (check-true (string-contains? out "    SHARED=\"yes\"\n"))
+      (check-true (string-suffix? out "\n"))
+      (check-false (string-contains? out "#<env"))
+      ;; print-save-env returns void, never leaking an env struct top-level.
+      (check-true (void? (last values))))
+    (λ () (with-handlers ([exn? void]) (delete-file snap-path)))))
+
+(test-case "print-save-env without path prints current session env"
+  (define rt0 (initial-runtime-env #:cwd "/tmp" #:env (hash "PATH" "/bin")))
+  (define-values (_cfg _rt status values _fx out err)
+    (capture-eval
+     default-config-env rt0 (make-racket-context)
+     (string-append
+      "(env-use (env-set-exported-var (env-empty) \"CURRENT_ONLY\" \"1\"))\n"
+      "(print-save-env \"\" #:color? #f)\n")))
+  (check-equal? status 0)
+  (check-equal? err "")
+  (check-true (regexp-match? #rx"^session digest=[0-9a-f]+\n" out))
+  (check-true (string-contains? out "    CURRENT_ONLY=\"1\"\n"))
+  (check-true (void? (last values))))
+
 (test-case "env entry modification helpers stay separate from env-add"
   (define cfg0 default-config-env)
   (define rt0 (initial-runtime-env #:cwd "/tmp" #:env (hash)))

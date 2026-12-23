@@ -1,8 +1,9 @@
 #lang racket
 
-;;; Tests for startup configuration loading:
-;;;   ~/.config/magic/config    shell source
-;;;   ~/.config/magic/r-config  repl source (full evaluator / env APIs)
+;;; Tests for startup boot script loading:
+;;;   ~/.config/magic/boot    shell source
+;;;   ~/.config/magic/boot-r  repl source (full evaluator / env APIs)
+;;;   ~/.config/magic/config  reserved config file placeholder (not loaded yet)
 
 (require rackunit
          racket/file
@@ -41,17 +42,24 @@
      #:io (io-ports (open-input-string "") out err)))
   (values sess out err))
 
-(test-case "startup config paths live under ~/.config/magic"
+(test-case "startup paths use boot/boot-r and reserve config"
   (define dir (build-path "/home/someone" ".config" "magic"))
-  (check-equal? (path->string (shell-config-path dir))
+  (check-equal? (path->string (boot-path dir))
+                "/home/someone/.config/magic/boot")
+  (check-equal? (path->string (boot-r-path dir))
+                "/home/someone/.config/magic/boot-r")
+  (check-equal? (path->string (config-path dir))
                 "/home/someone/.config/magic/config")
+  ;; compatibility aliases resolve to the boot scripts too
+  (check-equal? (path->string (shell-config-path dir))
+                "/home/someone/.config/magic/boot")
   (check-equal? (path->string (repl-config-path dir))
-                "/home/someone/.config/magic/r-config")
+                "/home/someone/.config/magic/boot-r")
   (define default-dir (default-config-dir))
   (check-true (regexp-match? #rx"/\\.config/magic$"
                              (path->string default-dir))))
 
-(test-case "missing startup config files are silently skipped"
+(test-case "missing startup boot files are silently skipped"
   (define dir (make-temp-dir))
   (dynamic-wind
     void
@@ -62,24 +70,24 @@
       (check-equal? (session-config-env sess1) (session-config-env sess))
       (check-equal? (session-runtime-env sess1) (session-runtime-env sess))
       (check-false (startup-file-result-loaded?
-                    (startup-result-shell result)))
+                    (startup-result-boot result)))
       (check-false (startup-file-result-loaded?
-                    (startup-result-repl result)))
+                    (startup-result-boot-r result)))
       (check-equal? (get-output-string out) "")
       (check-equal? (get-output-string err) ""))
     (λ () (delete-directory/files dir))))
 
-(test-case "shell config runs through run-source and only changes session state"
+(test-case "boot script runs through run-source and only changes session state"
   (define dir (make-temp-dir))
   (dynamic-wind
     void
     (λ ()
-      (write-file (shell-config-path dir)
+      (write-file (boot-path dir)
                   "export SHELL_CFG=yes\ncd /tmp\n")
       (define-values (sess _out err) (capture-session))
       (define-values (sess1 result)
         (load-startup-config sess #:config-dir dir))
-      (define shell-res (startup-result-shell result))
+      (define shell-res (startup-result-boot result))
       (check-true (startup-file-result-loaded? shell-res))
       (check-equal? (startup-file-result-status shell-res) 0)
       (check-equal? (config-env-var (session-config-env sess1) "SHELL_CFG")
@@ -90,7 +98,7 @@
       (check-equal? (get-output-string err) ""))
     (λ () (delete-directory/files dir))))
 
-(test-case "r-config has full repl + env API, including automatic load-env/env-use"
+(test-case "boot-r has full repl + env API, including automatic load-env/env-use"
   (define dir (make-temp-dir))
   (define env-file (build-path dir "saved-env"))
   (dynamic-wind
@@ -108,7 +116,7 @@
       (check-true (file-exists? env-file))
 
       (write-file
-       (repl-config-path dir)
+       (boot-r-path dir)
        (string-append
         "(define offset 1)\n"
         "(define-sh (inc n) (sh-cmd \"echo\" (format \"~a\" (+ (string->number n) offset))))\n"
@@ -116,14 +124,14 @@
         "(env-use (env-add (load-env " (format "~s" (path->string env-file)) ")\n"
         "                     (current-env)))\n"
         "(env-use (env-set-var (current-env) \"ORDER\" \"repl\"))\n"))
-      (write-file (shell-config-path dir)
+      (write-file (boot-path dir)
                   "export ORDER=shell\nexport FROM_SHELL=1\n")
 
       (define-values (sess out err) (capture-session))
       (define-values (sess1 result)
         (load-startup-config sess #:config-dir dir))
-      (define shell-res (startup-result-shell result))
-      (define rr-res (startup-result-repl result))
+      (define shell-res (startup-result-boot result))
+      (define rr-res (startup-result-boot-r result))
       (check-true (startup-file-result-loaded? shell-res))
       (check-true (startup-file-result-loaded? rr-res))
       (check-equal? (startup-file-result-status shell-res) 0)
@@ -131,13 +139,13 @@
       (check-equal? (get-output-string err) "")
 
       (define cfg (session-config-env sess1))
-      ;; env snapshot loaded and installed by r-config
+      ;; env snapshot loaded and installed by boot-r
       (check-equal? (config-env-var cfg "AUTO") "loaded")
       (check-true (config-env-exported? cfg "AUTO"))
-      ;; shell config loaded first, r-config overrode ORDER
+      ;; shell boot loaded first, boot-r overrode ORDER
       (check-equal? (config-env-var cfg "FROM_SHELL") "1")
       (check-equal? (config-env-var cfg "ORDER") "repl")
-      ;; define-sh + bind-shell-command from r-config
+      ;; define-sh + bind-shell-command from boot-r
       (check-true (config-env-has-def? cfg 'inc))
       (check-true (config-env-has-binding? cfg "inc"))
 
@@ -153,27 +161,27 @@
       (check-true (session? sess2)))
     (λ () (delete-directory/files dir))))
 
-(test-case "startup config errors are reported and do not block later files"
+(test-case "startup boot errors are reported and do not block later scripts"
   (define dir (make-temp-dir))
   (dynamic-wind
     void
     (λ ()
-      (write-file (shell-config-path dir) "if then fi\n")
-      (write-file (repl-config-path dir)
+      (write-file (boot-path dir) "if then fi\n")
+      (write-file (boot-r-path dir)
                   "(env-use (env-set-var (current-env) \"AFTER_ERR\" \"ok\"))\n"
                   )
       (define-values (sess out err) (capture-session))
       (define-values (sess1 result)
         (load-startup-config sess #:config-dir dir))
       (check-true (startup-file-result-loaded?
-                   (startup-result-shell result)))
+                   (startup-result-boot result)))
       (check-equal? (startup-file-result-status
-                     (startup-result-shell result))
+                     (startup-result-boot result))
                     2)
       (check-true (startup-file-result-loaded?
-                   (startup-result-repl result)))
+                   (startup-result-boot-r result)))
       (check-equal? (startup-file-result-status
-                     (startup-result-repl result))
+                     (startup-result-boot-r result))
                     0)
       (check-true (regexp-match? #rx"magicsh:"
                                  (get-output-string err)))
@@ -181,4 +189,24 @@
                     "ok")
       (check-equal? (get-output-string out) ""))
 
+    (λ () (delete-directory/files dir))))
+
+(test-case "config file is a reserved placeholder and is not executed"
+  (define dir (make-temp-dir))
+  (dynamic-wind
+    void
+    (λ ()
+      (write-file (config-path dir)
+                  "export FROM_CONFIG=1\n(this-is-not-valid-config-syntax\n")
+      (define-values (sess out err) (capture-session))
+      (define-values (sess1 result)
+        (load-startup-config sess #:config-dir dir))
+      (check-false (startup-file-result-loaded?
+                    (startup-result-boot result)))
+      (check-false (startup-file-result-loaded?
+                    (startup-result-boot-r result)))
+      (check-equal? (config-env-var (session-config-env sess1) "FROM_CONFIG")
+                    #f)
+      (check-equal? (get-output-string out) "")
+      (check-equal? (get-output-string err) ""))
     (λ () (delete-directory/files dir))))

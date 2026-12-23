@@ -130,3 +130,86 @@
   (define new (make-screen 4 1 (list (list (make-run 0 "abc" #f))) '() '()))
   (present-screen! host old new 0 0)
   (check-true (regexp-match? #rx"abc" (get-output-string port))))
+
+(define (ops-on-row ops target-row)
+  (let loop ([os ops] [row #f] [acc '()])
+    (cond
+      [(null? os) (reverse acc)]
+      [else
+       (define o (car os))
+       (define row* (if (eq? (op-kind o) 'move)
+                        (car (op-args o))
+                        row))
+       (loop (cdr os) row*
+             (if (equal? row* target-row) (cons o acc) acc))])))
+
+(test-case "resize presentation clears stale old UI rows and preserves gaps"
+  (define old
+    (make-screen 12 6
+                 (list (list (make-run 0 "$ " #f))
+                       '() '() '()
+                       (list (make-run 0 "old-doc" #f))
+                       '())
+                 '() '()))
+  (define new
+    (make-screen 12 8
+                 (list (list (make-run 0 "$ " #f))
+                       '() '() '() '() '()
+                       (list (make-run 0 "new-doc" #f))
+                       '())
+                 '() '()))
+  (define ops (render-resize-ops old new 0 0))
+  ;; old doc row 4 is now blank -> must be cleared with blank cells of new width
+  (define row4 (ops-on-row ops 4))
+  (check-true (ormap (λ (o) (and (eq? (op-kind o) 'text)
+                                 (equal? (car (op-args o)) (make-string 12 #\space))))
+                     row4))
+  ;; new doc row 6 is painted
+  (define row6 (ops-on-row ops 6))
+  (check-true (ormap (λ (o) (and (eq? (op-kind o) 'text)
+                                 (string-contains? (car (op-args o))
+                                                   "new-doc")))
+                     row6))
+  ;; rows empty in both old and new screens are not touched
+  (check-equal? (ops-on-row ops 1) '())
+  (check-equal? (ops-on-row ops 5) '()))
+
+(test-case "resize presentation host writes clears for vacated rows"
+  (define port (open-output-string))
+  (define host (default-display-host port))
+  (define old (make-screen 8 3
+                           (list (list (make-run 0 "$ " #f))
+                                 (list (make-run 0 "doc" #f))
+                                 '())
+                           '() '()))
+  (define new (make-screen 8 5
+                           (list (list (make-run 0 "$ " #f))
+                                 '() '() '()
+                                 (list (make-run 0 "doc2" #f)))
+                           '() '()))
+  (present-resize! host old new 0 0)
+  (define out (get-output-string port))
+  ;; row 2 (1-based) vacated doc row is rewritten as blanks, row 5 has doc2
+  (check-true (string-contains? out "\u001b[2;1H"))
+  (check-true (string-contains? out "doc2")))
+
+(test-case "clear rows/screen ops clear whole lines and move cursor"
+  (define ops (clear-rows-ops '(3 1 3) 2 4))
+  (check-equal? (map op-kind ops)
+                '(move clear-line move clear-line cursor-show move))
+  (check-equal? (op-args (list-ref ops 0)) (list 1 0))
+  (check-equal? (op-args (list-ref ops 2)) (list 3 0))
+  (check-equal? (op-args (list-ref ops 5)) (list 2 4))
+  (define bytes (bytes->string/utf-8 (ops->bytes ops)))
+  (check-true (string-contains? bytes "\u001b[2K"))
+  (define old (make-screen 8 5
+                           (list (list (make-run 0 "a" #f))
+                                 '()
+                                 (list (make-run 0 "b" #f))
+                                 '() '())
+                           '() '()))
+  (define clear-ops (clear-screen-ops old 1 2))
+  ;; only rows 0 and 2 were owned by the old screen
+  (check-equal? (map op-args
+                     (filter (λ (o) (eq? (op-kind o) 'move)) clear-ops))
+                (list (list 0 0) (list 2 0) (list 1 2))))

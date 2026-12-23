@@ -19,6 +19,10 @@
          racket/string
          (prefix-in tui: tui)
          "../../env/config.rkt"
+         "../../env/snapshot.rkt"
+         "../../exec/computation.rkt"
+         "../../exec/env-ops.rkt"
+         "../../repl/value.rkt"
          "../../session.rkt"
          "../../editor/model.rkt"
          "../../editor/state.rkt"
@@ -659,6 +663,24 @@
 (define (capability-values thunk)
   (call-with-values thunk list))
 
+;; Top-level REPL echo is for user-facing results.  Opaque/internal runtime
+;; values (env/config-env snapshots, config-snapshots, lazy sh-comp values and
+;; sh-def handles) are composable objects, not display values; pretty-printing
+;; their transparent struct form leaks procedures and huge tables into the
+;; terminal.  Users inspect environments explicitly with env-print / print-env
+;; / print-save-env, computations with comp-display, and shell help/type/jobs
+;; output is written directly by the command itself (unaffected here).
+(define (top-level-printable? v)
+  (and (not (void? v))
+       (not (env? v))
+       (not (config-env? v))
+       (not (config-snapshot? v))
+       (not (sh-comp? v))
+       (not (sh-def-value? v))))
+
+(define (printable-top-level-values vals)
+  (filter top-level-printable? vals))
+
 (define (notices-at vals index)
   (if (>= (length vals) (add1 index))
       (normalize-notice-value (list-ref vals index))
@@ -710,7 +732,8 @@
      (define exit-code (list-ref cap-vals 3))
      (define notices (notices-at cap-vals 4))
      (define ctx* (ui-context-with-session ctx sess*))
-     ((ui-capabilities-print-values! caps) vals)
+     ((ui-capabilities-print-values! caps)
+      (printable-top-level-values vals))
      (define state1* (if (null? notices) state1 (ui-notice state1 notices)))
      (cond
        [exit-code

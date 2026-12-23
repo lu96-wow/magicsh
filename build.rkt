@@ -9,6 +9,7 @@
 ;;;   racket build.rkt run
 ;;;   racket build.rkt run-repl
 ;;;   racket build.rkt run-tui-demo
+;;;   racket build.rkt debug-tui-demo
 ;;;   racket build.rkt clean
 
 (require racket/file
@@ -57,7 +58,8 @@
     (append '("demo.rkt"
               "repl.rkt"
               "magicsh/docs/helper-main.rkt"
-              "demo/tui-demo.rkt")
+              "demo/tui-demo.rkt"
+              "demo/debug-replay.rkt")
             (rkt-files-in "tests")))
   (apply run! raco-exe "make" targets))
 
@@ -86,7 +88,7 @@
         (delete-directory/files d)))))
 
 (define (usage)
-  (displayln "usage: racket build.rkt <compile|test|test-unit|run|run-repl|run-tui-demo|clean>"))
+  (displayln "usage: racket build.rkt <compile|test|test-unit|run|run-repl|run-tui-demo|debug-tui-demo|clean>"))
 
 (define (main args)
   (cond
@@ -96,6 +98,7 @@
     [(equal? args '("run")) (run! racket-exe "demo.rkt")]
     [(equal? args '("run-repl")) (run! racket-exe "repl.rkt")]
     [(equal? args '("run-tui-demo")) (run! racket-exe "demo/tui-demo.rkt")]
+    [(equal? args '("debug-tui-demo")) (run! racket-exe "demo/debug-replay.rkt")]
     [(equal? args '("clean")) (clean)]
     [else
      (usage)

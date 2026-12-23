@@ -37,16 +37,17 @@
                     (current-output-port)
                     (current-error-port)
                     terminal-io?)))
-  ;; Startup configs run in cooked mode before the live UI is mounted:
-  ;; ~/.config/magic/config (shell) then ~/.config/magic/r-config
-  ;; (repl, full evaluator including env load/use APIs).
+  ;; Startup boot scripts run in cooked mode before the live UI is mounted:
+  ;; ~/.config/magic/boot (shell) then ~/.config/magic/boot-r
+  ;; (repl, full evaluator including env load/use APIs).  config is reserved
+  ;; for the future configuration file and is not loaded yet.
   (define-values (session1 _startup-result)
     (lease-run! lease
                 (λ ()
                   (load-startup-config session0
                                        #:config-dir (default-config-dir)))))
   ;; Main-screen mode starts wherever the shell cursor currently is, not at
-  ;; the top-left cell.  Query the real cursor after startup config output has
+  ;; the top-left cell.  Query the real cursor after startup script output has
   ;; finished and before building the initial view.
   (define-values (cursor-ok? cursor-row cursor-col)
     (with-handlers ([exn? (λ (e) (values #f 0 0))])

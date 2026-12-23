@@ -16,9 +16,13 @@
 (provide
  screen-shift-up
  screen-diff-rows
+ screen-resize-rows
  row->ops
  render-frame-ops
- render-screen-ops)
+ render-resize-ops
+ render-screen-ops
+ clear-rows-ops
+ clear-screen-ops)
 
 (define (screen-shift-up s k)
   (define h (screen-height s))
@@ -48,6 +52,20 @@
                        (or (not (empty-row? o))
                            (not (empty-row? n))))))
        r)]))
+
+;; Rows that belong to the UI before or after a resize.  Rows empty in both
+;; screens are deliberately untouched so main-screen command output/history is
+;; preserved; rows that held an old window (now empty) are rewritten as blanks
+;; and rows that gained a new window are painted.
+(define (screen-resize-rows old new)
+  (define h (screen-height new))
+  (define oh (screen-height old))
+  (for/list ([r (in-range h)]
+             #:when
+             (let ([o (if (< r oh) (screen-row old r) '())])
+               (or (not (empty-row? o))
+                   (not (empty-row? (screen-row new r))))))
+    r))
 
 (define (pad-op n)
   (if (<= n 0) '() (list (op-text (make-string n #\space)))))
@@ -90,8 +108,22 @@
          (list (op-move (+ origin-row r) (+ origin-col col)))))))
 
 (define (render-frame-ops old new origin-row origin-col)
+  (cond
+    [(and old
+          (or (not (= (screen-width old) (screen-width new)))
+              (not (= (screen-height old) (screen-height new)))))
+     (render-resize-ops old new origin-row origin-col)]
+    [else
+     (define width (screen-width new))
+     (define rows (screen-diff-rows old new))
+     (append
+      (append* (for/list ([r (in-list rows)])
+                 (row->ops r (screen-row new r) origin-row origin-col width)))
+      (cursor-op old new origin-row origin-col))]))
+
+(define (render-resize-ops old new origin-row origin-col)
   (define width (screen-width new))
-  (define rows (screen-diff-rows old new))
+  (define rows (screen-resize-rows old new))
   (append
    (append* (for/list ([r (in-list rows)])
               (row->ops r (screen-row new r) origin-row origin-col width)))
@@ -99,3 +131,25 @@
 
 (define (render-screen-ops screen origin-row origin-col)
   (render-frame-ops #f screen origin-row origin-col))
+
+;; Clear specific physical rows and leave the cursor visible at the target.
+;; Used by the host on exit to remove transient bottom windows without wiping
+;; command output/history that was never owned by the UI screen model.
+(define (clear-rows-ops rows target-row target-col
+                        [origin-row 0] [origin-col 0])
+  (define sorted (sort (remove-duplicates rows) <))
+  (append
+   (append* (for/list ([r (in-list sorted)])
+              (list (op-move (+ origin-row r) origin-col)
+                    (op-clear-line))))
+   (list (op-cursor-show)
+         (op-move (+ origin-row target-row) (+ origin-col target-col)))))
+
+;; Clear every row that was non-empty in the presented screen model.
+(define (clear-screen-ops screen target-row target-col
+                           [origin-row 0] [origin-col 0])
+  (define rows
+    (for/list ([r (in-range (screen-height screen))]
+               #:when (not (empty-row? (screen-row screen r))))
+      r))
+  (clear-rows-ops rows target-row target-col origin-row origin-col))

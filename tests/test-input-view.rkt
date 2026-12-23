@@ -18,6 +18,11 @@
          "../magicsh/ui/profile/profile-view.rkt"
          "../magicsh/editor/model.rkt"
          "../magicsh/editor/indent.rkt"
+         "../magicsh/env/config.rkt"
+         "../magicsh/env/snapshot.rkt"
+         "../magicsh/exec/computation.rkt"
+         "../magicsh/exec/env-ops.rkt"
+         "../magicsh/repl/value.rkt"
          "ui-helpers.rkt")
 
 (define no-mods (tui:mods #f #f #f))
@@ -208,6 +213,40 @@
   (check-not-false (member (list 'print-values '(42)) (log-items log)))
   (check-equal? (input-view-text (ui-state-input st2)) "")
   (check-equal? (input-view-mode (ui-state-input st2)) 'shell))
+
+(test-case "top-level repl output suppresses internal values but keeps results"
+  (define e (env-set-exported-var (env-empty) "TOP" "secret"))
+  (define snap (config-env-snapshot (env-config e)))
+  (define comp (sh-comp (λ (ctx) (values ctx 0)) "echo hi"))
+  (define def (sh-def-value 'temp-def #f void))
+  (define-values (st0 ctx log)
+    (make-test-ui default-display-profile
+                  #:run-repl (λ (sess _src)
+                               (values sess 0
+                                       (list e
+                                             (env-config e)
+                                             snap
+                                             comp
+                                             def
+                                             (void)
+                                             (list 'ok 1))
+                                       #f))))
+  (define st1 (type-text st0 ctx "(load-env \"x\")"))
+  (define-values (_st2 _ctx2 exit2) (ui-submit st1 ctx))
+  (check-false exit2)
+  (check-not-false (member (list 'print-values '((ok 1))) (log-items log)))
+  (check-false
+   (ormap (λ (x)
+            (and (pair? x)
+                 (eq? (car x) 'print-values)
+                 (ormap (λ (v)
+                          (or (env? v)
+                              (config-env? v)
+                              (config-snapshot? v)
+                              (sh-comp? v)
+                              (sh-def-value? v)))
+                        (cadr x))))
+          (log-items log))))
 
 (test-case "C-t toggles locked repl mode and prompt"
   (define-values (st0 ctx _log) (make-test-ui default-display-profile))

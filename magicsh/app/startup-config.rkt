@@ -1,19 +1,22 @@
 #lang racket
 
-;;; magicsh/app/startup-config.rkt - startup configuration files
+;;; magicsh/app/startup-config.rkt - startup boot scripts
 ;;;
-;;; Two startup configuration files are supported, under ~/.config/magic/:
+;;; Two startup scripts are supported under ~/.config/magic/:
 ;;;
-;;;   config    shell source, executed first through the normal run-source
-;;;             boundary (declarations, aliases, commands, cd, ...)
-;;;   r-config  repl source, evaluated second through the full
-;;;             repl evaluator: define-sh/bind-shell-command, require,
-;;;             Racket definitions, and environment snapshot APIs such as
-;;;             (env-use (load-env PATH)) for automatic env loading.
+;;;   boot    shell source, executed first through the normal run-source
+;;;           boundary (declarations, aliases, commands, cd, ...)
+;;;   boot-r  repl source, evaluated second through the full
+;;;           repl evaluator: define-sh/bind-shell-command, require,
+;;;           Racket definitions, and environment snapshot APIs such as
+;;;           (env-use (load-env PATH)) for automatic env loading.
+;;;
+;;; ~/.config/magic/config is reserved as the configuration file name; config
+;;; loading/format support is intentionally left as a placeholder for now.
 ;;;
 ;;; Loading is best-effort: missing files are skipped, read errors and
 ;;; evaluator/parse failures are reported to the session error port and never
-;;; abort TUI startup.  Both files only change the session (config-env,
+;;; abort TUI startup.  Both scripts only change the session (config-env,
 ;;; runtime-env, racket-context); process-wide Racket cwd/env are untouched.
 
 (require "../exec/io.rkt"
@@ -22,10 +25,14 @@
 
 (provide
  default-config-dir
- shell-config-path
- repl-config-path
+ config-path
+ boot-path boot-r-path
+ shell-boot-path repl-boot-path
+ shell-config-path repl-config-path
  (struct-out startup-file-result)
  (struct-out startup-result)
+ startup-result-boot
+ startup-result-boot-r
  load-startup-config)
 
 (struct startup-file-result
@@ -40,12 +47,16 @@
    repl)
   #:transparent)
 
-;; Path helpers (default-config-dir / shell-config-path / repl-config-path)
+;; Path helpers (default-config-dir / config-path / boot-path / boot-r-path)
 ;; are provided by startup-check.rkt and re-exported above.
+
+;; New naming aliases for the shell/repl boot script results.
+(define startup-result-boot startup-result-shell)
+(define startup-result-boot-r startup-result-repl)
 
 (define (report-io-error sess path e)
   (io-write-err (session-io sess)
-                (format "magicsh: startup config ~a: ~a\n"
+                (format "magicsh: startup script ~a: ~a\n"
                         path (exn-message e)))
   'read-error)
 
@@ -97,16 +108,20 @@
          (session-eval-repl sess source))
        (values sess1 (startup-file-result 'repl path #t status)))]))
 
-;; Load the shell config first, then the repl config so the full
-;; repl file can inspect/override shell settings and auto-load env
-;; snapshots.  Returns (values session' startup-result).
+;; Load the shell boot script first, then boot-r so the full repl script can
+;; inspect/override shell settings and auto-load env snapshots.  The reserved
+;; config file is not loaded yet (configuration feature placeholder).
+;; Returns (values session' startup-result).
 (define (load-startup-config sess
                              #:config-dir [config-dir (default-config-dir)]
-                             #:shell-file [shell-file (shell-config-path config-dir)]
-                             #:repl-file [repl-file
-                                          (repl-config-path config-dir)])
+                             #:boot-file [boot-file #f]
+                             #:boot-r-file [boot-r-file #f]
+                             #:shell-file [shell-file #f]
+                             #:repl-file [repl-file #f])
+  (define actual-boot (or boot-file shell-file (boot-path config-dir)))
+  (define actual-boot-r (or boot-r-file repl-file (boot-r-path config-dir)))
   (define-values (sess1 shell-res)
-    (load-shell-file sess shell-file))
+    (load-shell-file sess actual-boot))
   (define-values (sess2 repl-res)
-    (load-repl-file sess1 repl-file))
+    (load-repl-file sess1 actual-boot-r))
   (values sess2 (startup-result shell-res repl-res)))
