@@ -77,8 +77,13 @@
   (define body
     (let loop ([runs runs] [col 0] [acc '()])
       (cond
-        [(null? runs)
-         (append acc (pad-op (- width col)))]
+        [(or (null? runs) (>= col width))
+         ;; Never write trailing blank cells as spaces: terminals reflow stored
+         ;; spaces when the window narrows, turning old full-width blank rows
+         ;; into extra visual blank lines in scrollback history.
+         (if (< col width)
+             (append acc (list (op-clear-eol)))
+             acc)]
         [else
          (define r (car runs))
          (define rc (run-column r))
@@ -135,14 +140,15 @@
                    (append (screen-resize-rows old new) extra-clear-rows)))
           <))
   ;; When columns grow, untouched gap rows can still hold stale content in the
-  ;; newly exposed right strip; clear that strip without touching the old area.
+  ;; newly exposed right strip; erase it to EOL without writing spacer cells
+  ;; that would later reflow as blank history lines when the window narrows.
   (define strip-ops
     (if (> width old-width)
         (append*
          (for/list ([r (in-range (min old-h h))]
                     #:unless (memv r full-rows))
-           (append (list (op-move (+ origin-row r) (+ origin-col old-width)))
-                   (pad-op (- width old-width)))))
+           (list (op-move (+ origin-row r) (+ origin-col old-width))
+                 (op-clear-eol))))
         '()))
   (append
    (append* (for/list ([r (in-list full-rows)])

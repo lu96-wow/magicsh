@@ -159,11 +159,9 @@
                        '())
                  '() '()))
   (define ops (render-resize-ops old new 0 0))
-  ;; old doc row 4 is now blank -> must be cleared with blank cells of new width
+  ;; old doc row 4 is now blank -> cleared to EOL without full-width space cells
   (define row4 (ops-on-row ops 4))
-  (check-true (ormap (λ (o) (and (eq? (op-kind o) 'text)
-                                 (equal? (car (op-args o)) (make-string 12 #\space))))
-                     row4))
+  (check-true (ormap (λ (o) (eq? (op-kind o) 'clear-eol)) row4))
   ;; new doc row 6 is painted
   (define row6 (ops-on-row ops 6))
   (check-true (ormap (λ (o) (and (eq? (op-kind o) 'text)
@@ -191,14 +189,10 @@
   ;; the bottom dock; explicit gap clearing must rewrite them as full blanks.
   (define ops (render-resize-ops old new 0 0 #:extra-clear-rows '(1 2 3)))
   (define row1 (ops-on-row ops 1))
-  (check-true (ormap (λ (o) (and (eq? (op-kind o) 'text)
-                                 (equal? (car (op-args o)) (make-string 12 #\space))))
-                     row1))
+  (check-true (ormap (λ (o) (eq? (op-kind o) 'clear-eol)) row1))
   ;; Newly exposed row 4 is also cleared even without explicit gap rows.
   (define row4 (ops-on-row ops 4))
-  (check-true (ormap (λ (o) (and (eq? (op-kind o) 'text)
-                                 (equal? (car (op-args o)) (make-string 12 #\space))))
-                     row4))
+  (check-true (ormap (λ (o) (eq? (op-kind o) 'clear-eol)) row4))
   ;; New doc row is painted after clearing.
   (define row6 (ops-on-row ops 6))
   (check-true (ormap (λ (o) (and (eq? (op-kind o) 'text)
@@ -221,9 +215,7 @@
   (check-true (ormap (λ (o) (and (eq? (op-kind o) 'move)
                                  (equal? (op-args o) (list 1 10))))
                      row1))
-  (check-true (ormap (λ (o) (and (eq? (op-kind o) 'text)
-                                 (equal? (car (op-args o)) (make-string 4 #\space))))
-                     row1)))
+  (check-true (ormap (λ (o) (eq? (op-kind o) 'clear-eol)) row1)))
 
 (test-case "resize presentation host writes clears for vacated rows"
   (define port (open-output-string))

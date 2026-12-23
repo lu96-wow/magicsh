@@ -123,23 +123,34 @@
     [(symbol? raw) (theme-face theme raw)]
     [else (theme-face theme 'default)]))
 
-;; Clip a string by character start/offset and display width, padding spaces.
+;; Clip a string by character start/offset and display width.  Trailing blanks
+;; are not materialized as spaces unless a visible fill face (background,
+;; reverse, underline) needs the full row width.
 (define (clip-line str left-col width)
   (define w (max 0 width))
   (define n (string-length str))
   (define start (min (max 0 left-col) n))
-  (define out
-    (let loop ([i start] [used 0] [acc '()])
-      (cond
-        [(>= i n) (list->string (reverse acc))]
-        [else
-         (define ch (string-ref str i))
-         (define cw (char-width ch))
-         (cond
-           [(> (+ used cw) w) (list->string (reverse acc))]
-           [else (loop (add1 i) (+ used cw) (cons ch acc))])])))
-  (define used (for/sum ([ch (in-string out)]) (char-width ch)))
-  (string-append out (make-string (max 0 (- w used)) #\space)))
+  (let loop ([i start] [used 0] [acc '()])
+    (cond
+      [(>= i n) (list->string (reverse acc))]
+      [else
+       (define ch (string-ref str i))
+       (define cw (char-width ch))
+       (cond
+         [(> (+ used cw) w) (list->string (reverse acc))]
+         [else (loop (add1 i) (+ used cw) (cons ch acc))])])))
+
+(define (face-visible-fill? face)
+  (and (face? face)
+       (or (face-bg face)
+           (memq 'reverse (face-attrs face))
+           (memq 'underline (face-attrs face)))))
+
+(define (pad-line-to-width text width face)
+  (if (face-visible-fill? face)
+      (let ([used (for/sum ([ch (in-string text)]) (char-width ch))])
+        (string-append text (make-string (max 0 (- width used)) #\space)))
+      text))
 
 (define (line-face-role meta line-index)
   (define raw (hash-ref meta 'line-faces '()))
@@ -166,8 +177,10 @@
     (for ([r (in-range height)])
       (define li (+ top r))
       (when (< li (length lines))
-        (define text (clip-line (list-ref lines li) left width))
         (define face (resolve-face theme (line-face-role meta li)))
+        (define text (pad-line-to-width
+                      (clip-line (list-ref lines li) left width)
+                      width face))
         (define row (+ (rect-y inner) r))
         ;; The grid is one cell per display column.  A wide character occupies
         ;; its own cell plus a 'tail cell; writing by char index would make
