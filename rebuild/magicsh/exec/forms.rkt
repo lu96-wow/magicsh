@@ -2,9 +2,17 @@
 
 ;;; rebuild/magicsh/exec/forms.rkt
 ;;;
-;;; First-class shell computation constructors used in s-expression mode.
-;;; They construct lazy computations; nothing runs until run-comp/run-source
-;;; is called.
+;;; Necessary first-class shell computation constructors used in s-expression
+;;; mode: command invocation plus the computation algebra (seq/and/or/not/
+;;; subshell/group/pipe).  These construct lazy computations; nothing runs
+;;; until run-comp/run-source is called.
+;;;
+;;; Deliberately NOT here: redirections, heredoc/here-string, background,
+;;; shell control-flow/function syntax, assignments, arithmetic commands and
+;;; word expansion syntax.  Those belong to shell surface syntax and are
+;;; bridged through exec/parse.rkt (shell-parse) / the AST layer; only add a
+;;; native form when it has no shell equivalent or must interoperate with
+;;; Racket values/context.
 
 (require racket/list
          racket/string

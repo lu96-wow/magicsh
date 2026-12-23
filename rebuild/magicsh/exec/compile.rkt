@@ -25,7 +25,8 @@
          "context.rkt"
          "host.rkt"
          "io.rkt"
-         "effect.rkt")
+         "effect.rkt"
+         "lookup.rkt")
 
 (provide
  compile-command-spec
@@ -138,18 +139,10 @@
       (sh-ctx-add-effect ctx 'process/spawn spawn-argv))
     (values ctx* status)))
 
-(define (alias-target-spec target cfg)
-  (cond
-    [(symbol? target) (config-env-def cfg target)]
-    [(command-ref? target) (config-env-resolve-ref cfg target)]
-    [(command-spec? target) target]
-    [else
-     (error 'alias-handler "invalid alias target: ~s" target)]))
-
 (define (alias-handler spec rctx)
   (define target (command-spec-payload spec))
   (λ (args ctx)
-    (define resolved (alias-target-spec target (sh-ctx-config ctx)))
+    (define resolved (resolve-alias-target (sh-ctx-config ctx) target))
     (cond
       [(not resolved)
        (io-write-err (sh-ctx-io ctx)

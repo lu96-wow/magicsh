@@ -12,10 +12,14 @@
          racket/port
          "../ast/model.rkt"
          "../syntax/parser.rkt"
-         "../syntax/pattern.rkt"
+         "../posix/pattern.rkt"
          "../env/command-spec.rkt"
          "../env/config.rkt"
          "../env/runtime.rkt"
+         "../env/effective.rkt"
+         "../posix/options.rkt"
+         "../syntax/arithmetic.rkt"
+         "assign.rkt"
          "context.rkt"
          "computation.rkt"
          "control.rkt"
@@ -35,6 +39,31 @@
 
 (define (finish-status ctx status)
   (values (sh-ctx-with-status ctx status) status))
+
+(define (maybe-errexit-exit! ctx status)
+  (when (and (not (zero? status))
+             (not (current-errexit-suppressed?))
+             (shell-option-enabled? (sh-ctx-runtime ctx) 'errexit))
+    (raise (shell-exit (format "errexit: status ~a" status)
+                       (current-continuation-marks)
+                       status
+                       ctx))))
+
+(define (command-negated? cmd)
+  (cond
+    [(simple-command? cmd) (simple-command-negated? cmd)]
+    [(compound-command? cmd) (compound-command-negated? cmd)]
+    [(if-command? cmd) (if-command-negated? cmd)]
+    [(for-command? cmd) (for-command-negated? cmd)]
+    [(while-command? cmd) (while-command-negated? cmd)]
+    [(case-command? cmd) (case-command-negated? cmd)]
+    [(arith-command? cmd) (arith-command-negated? cmd)]
+    [(arith-for-command? cmd) (arith-for-command-negated? cmd)]
+    [else #f]))
+
+(define (pipeline-negated? pl)
+  (and (pair? (pipeline-commands pl))
+       (command-negated? (car (pipeline-commands pl)))))
 
 (define (source->computation source)
   (program->computation (parse-shell source)))
@@ -66,6 +95,8 @@
                 [status (sh-ctx-status ctx)])
        (cond
          [(null? cs) (values ctx status)]
+         [(shell-option-enabled? (sh-ctx-runtime ctx) 'noexec)
+          (loop (cdr cs) ctx status)]
          [else
           (define-values (ctx* status*) (run-comp (car cs) ctx))
           (loop (cdr cs) ctx* status*)])))
@@ -78,7 +109,7 @@
         (unless (and (= (length items) 1)
                      (eq? (caar items) 'start))
           (error 'magicsh
-                 "background command lists (&&/||/;) are not supported yet"))
+                 "background compound command lists (&&/||/;) are not supported; only a single pipeline may be backgrounded"))
         (pipeline->comp (cdar items) #t))
       (make-comp
        (λ (ctx)
@@ -90,6 +121,8 @@
               (values ctx status)]
              [else
               (define conn (caar items))
+              (define last? (null? (cdr items)))
+              (define pl (cdar items))
               (define run?
                 (case conn
                   [(start) #t]
@@ -97,8 +130,18 @@
                   [(or) (not (zero? status))]
                   [else #f]))
               (if run?
-                  (let-values ([(ctx* status*)
-                                (run-comp (pipeline->comp (cdar items) #f) ctx)])
+                  (let-values
+                      ([(ctx* status*)
+                        (parameterize
+                            ([current-errexit-suppressed?
+                              (or (current-errexit-suppressed?)
+                                  (not last?)
+                                  (pipeline-negated? pl))])
+                          (run-comp (pipeline->comp pl #f) ctx))])
+                    (when (and last?
+                               (not (pipeline-negated? pl))
+                               (not (current-errexit-suppressed?)))
+                      (maybe-errexit-exit! ctx* status*))
                     (loop (cdr items) ctx* status*))
                   (loop (cdr items) ctx status))])))
        "")))
@@ -125,6 +168,8 @@
     [(for-command? cmd) (for-command->comp cmd)]
     [(while-command? cmd) (while-command->comp cmd)]
     [(case-command? cmd) (case-command->comp cmd)]
+    [(arith-command? cmd) (arith-command->comp cmd)]
+    [(arith-for-command? cmd) (arith-for-command->comp cmd)]
     [(function-def? cmd) (function-def->comp cmd)]
     [else (error 'stage-command->comp "unknown command: ~a" cmd)]))
 
@@ -191,7 +236,8 @@
                 (finish-status ctx 0))]
            [else
             (define-values (ctx* cond-status)
-              (run-comp (caar bs) ctx))
+              (parameterize ([current-errexit-suppressed? #t])
+                (run-comp (caar bs) ctx)))
             (if (zero? cond-status)
                 (run-comp (cdar bs) ctx*)
                 (loop (cdr bs) ctx*))])))
@@ -206,15 +252,17 @@
     (make-comp
      (λ (ctx)
        (define rt (sh-ctx-runtime ctx))
-       (define iterable
+       (define-values (iterable ctx0)
          (if (eq? words 'default)
-             (runtime-env-args rt)
-             (append-map (λ (wt) (expand-word-token/ctx wt ctx)) words)))
-       (let loop ([rest iterable] [ctx ctx] [last-status 0])
+             (values (runtime-env-args rt) ctx)
+             (expand-words/ctx-result words ctx)))
+       (let loop ([rest iterable] [ctx ctx0] [last-status 0])
          (cond
            [(null? rest) (finish-status ctx last-status)]
            [else
-            (define cfg* (config-env-set-var (sh-ctx-config ctx) var (car rest)))
+            (define cfg* (assign-var (sh-ctx-config ctx)
+                                     (sh-ctx-runtime ctx)
+                                     var (car rest)))
             (define ctx-entry (sh-ctx-with-config ctx cfg*))
             (define-values (ctx-body body-status flow)
               (run-loop-step body-comp ctx-entry))
@@ -235,7 +283,8 @@
      (λ (ctx)
        (let loop ([ctx ctx] [last-status 0])
          (define-values (ctx-cond cond-status cond-flow)
-           (run-loop-step cond-comp ctx))
+           (parameterize ([current-errexit-suppressed? #t])
+             (run-loop-step cond-comp ctx)))
          (cond
            [(eq? cond-flow 'break) (finish-status ctx-cond 0)]
            [(eq? cond-flow 'continue) (loop ctx-cond last-status)]
@@ -261,22 +310,84 @@
   (define core
     (make-comp
      (λ (ctx)
-       (define subject (expand-word-token->string/ctx subject-wt ctx))
-       (define matched
-         (for/first ([cl (in-list clauses)]
-                     #:when (ormap
-                             (λ (p)
-                               (glob-match?
-                                (expand-word-token->string/ctx p ctx)
-                                subject))
-                             (car cl)))
-           cl))
-       (cond
-         [(not matched) (finish-status ctx 0)]
-         [(not (cdr matched)) (finish-status ctx 0)]
-         [else (run-comp (cdr matched) ctx)]))
+       (define-values (subject ctx1)
+         (expand-word-token->string/ctx-result subject-wt ctx))
+       (let loop ([cls clauses] [ctx ctx1])
+         (cond
+           [(null? cls) (finish-status ctx 0)]
+           [else
+            (define-values (matched? ctx2)
+              (for/fold ([hit? #f] [c ctx])
+                        ([p (in-list (car (car cls)))])
+                (define-values (ptext c*) (expand-word-token->string/ctx-result p c))
+                (values (or hit? (glob-match? ptext subject)) c*)))
+            (cond
+              [matched?
+               (if (cdr (car cls))
+                   (run-comp (cdr (car cls)) ctx2)
+                   (finish-status ctx2 0))]
+              [else (loop (cdr cls) ctx2)])])))
      "case ... esac"))
   (wrap-comp core (case-command-redirs cmd) (case-command-negated? cmd)))
+
+;; ── arithmetic command ────────────────────────────────────────────────
+
+(define (eval-arith-ctx source ctx)
+  ;; Evaluate arithmetic source against ctx's config/runtime and apply any
+  ;; variable assignments back to config-env.  Returns (values ctx' value).
+  (define-values (expanded ctx0) (expand-word-fragment/ctx-result source ctx))
+  (define cfg (sh-ctx-config ctx0))
+  (define rt (sh-ctx-runtime ctx0))
+  (define-values (val overrides)
+    (eval-arith expanded (λ (name) (shell-var-value cfg rt name))))
+  (define cfg*
+    (for/fold ([c cfg]) ([(name v) (in-hash overrides)])
+      (assign-var c rt name (number->string v))))
+  (define ctx1 (sh-ctx-with-config ctx0 cfg*))
+  (define ctx2 (sh-ctx-add-effect ctx1 'arith/eval
+                                  (list source val (hash->list overrides))))
+  (values ctx2 val))
+
+(define (arith-command->comp cmd)
+  (define source (arith-command-source cmd))
+  (define core
+    (make-comp
+     (λ (ctx)
+       (define-values (ctx* val) (eval-arith-ctx source ctx))
+       (finish-status ctx* (if (= val 0) 1 0)))
+     (format "(( ~a ))" source)))
+  (wrap-comp core (arith-command-redirs cmd) (arith-command-negated? cmd)))
+
+(define (arith-for-command->comp cmd)
+  (define init (arith-for-command-init cmd))
+  (define test (arith-for-command-cond cmd))
+  (define update (arith-for-command-update cmd))
+  (define body-comp (lines->comp (arith-for-command-body cmd)))
+  (define (run-step-expr source ctx default-val)
+    (if (string=? (string-trim source) "")
+        (values ctx default-val)
+        (eval-arith-ctx source ctx)))
+  (define core
+    (make-comp
+     (λ (ctx)
+       (define-values (ctx0 _v0) (run-step-expr init ctx 0))
+       (let loop ([ctx ctx0] [last-status 0])
+         (define-values (ctx-c cond-val) (run-step-expr test ctx 1))
+         (if (= cond-val 0)
+             (finish-status ctx-c last-status)
+             (let-values ([(ctx-body body-status flow)
+                           (run-loop-step body-comp ctx-c)])
+               (case flow
+                 [(break) (finish-status ctx-body 0)]
+                 [(continue)
+                  (define-values (ctx-up _) (run-step-expr update ctx-body 0))
+                  (loop ctx-up last-status)]
+                 [else
+                  (define-values (ctx-up _) (run-step-expr update ctx-body 0))
+                  (loop ctx-up body-status)])))))
+     "for ((...))"))
+  (wrap-comp core (arith-for-command-redirs cmd)
+             (arith-for-command-negated? cmd)))
 
 ;; ── shell functions ───────────────────────────────────────────────────
 

@@ -12,13 +12,14 @@
          "../os/linux/process.rkt"
          "../os/linux/signal.rkt"
          "../env/process-env.rkt"
+         "../env/fd.rkt"
          "io.rkt"
          "../os/process-ops.rkt"
          "foreground.rkt"
          "resolve.rkt"
          "../os/linux/child-manager.rkt")
 
-(provide linux-process-ops linux-spawn-external)
+(provide linux-process-ops linux-spawn-external linux-exec-replace!)
 
 (define linux-process-ops
   (process-ops install-signal-policy!
@@ -180,3 +181,85 @@
     (when (thread? err-pump) (thread-wait err-pump))
     (define status (hash-ref statuses pid 1))
     (if (exact-integer? status) status 1)))
+
+;; Replace the shell process image with an external command (POSIX exec).
+;; Resolve the executable using the effective environment/cwd, switch the
+;; host process cwd to runtime-env.cwd (magicsh keeps cwd out of the Racket
+;; process otherwise), then execve.  The terminal lease has already restored
+;; cooked mode before shell execution, so the replacement inherits a sane tty.
+(define (apply-exec-fd-table! table)
+  ;; Rewrite current process fds according to shell fd table entries before
+  ;; execve.  Snapshot all source fds to non-conflicting CLOEXEC fds first so
+  ;; dup2/close ordering cannot clobber a source.
+  (unless (hash-empty? table)
+    (define forbidden
+      (list->set (append '(0 1 2) (hash-keys table))))
+    (define min-temp
+      (add1 (apply max 10 (hash-keys table))))
+    (define temp-map (make-hash))   ; source-fd -> temp-fd
+    (define temp-fds '())
+    (define (snapshot! fd)
+      (cond
+        [(hash-ref temp-map fd #f)]
+        [else
+         (define t (dup-fd-from fd min-temp))
+         (hash-set! temp-map fd t)
+         (set! temp-fds (cons t temp-fds))
+         t]))
+    (dynamic-wind
+      void
+      (λ ()
+        (define entries (sort (hash->list table) < #:key car))
+        ;; Snapshot base targets and open-entry OS fds.
+        (for ([p (in-list entries)])
+          (define e (cdr p))
+          (case (fd-entry-kind e)
+            [(base)
+             (unless (memv (fd-entry-target e) '(0 1 2))
+               (error 'exec "invalid base fd target ~a" (fd-entry-target e)))
+             (snapshot! (fd-entry-target e))]
+            [(open)
+             (define osfd (fd-entry-os-fd e))
+             (unless osfd
+               (error 'exec "cannot propagate non-OS fd entry for fd ~a" (car p)))
+             (snapshot! osfd)]
+            [else (void)]))
+        (for ([p (in-list entries)])
+          (define fd (car p))
+          (define e (cdr p))
+          (case (fd-entry-kind e)
+            [(base)
+             (dup2-fd! (hash-ref temp-map (fd-entry-target e)) fd)]
+            [(open)
+             (define osfd (fd-entry-os-fd e))
+             (dup2-fd! (hash-ref temp-map osfd) fd)]
+            [(closed)
+             (close-fd fd)]
+            [else (void)])))
+      (λ ()
+        (for ([t (in-list temp-fds)])
+          (close-fd t))))))
+
+(define (linux-exec-replace! argv env cwd [fd-table (hash)])
+  (cond
+    [(null? argv) (error 'exec "missing command")]
+    [else
+     (define program (car argv))
+     (define resolved (resolve-executable program env cwd))
+     (unless resolved
+       (error 'exec "~a: command not found" program))
+     (define envp
+       (append
+        (for/list ([(name value) (in-hash env)])
+          (string-append name "=" (if (string? value) value (format "~a" value))))
+        (list #f)))
+     (define old-cwd (current-directory))
+     (dynamic-wind
+       void
+       (λ ()
+         (apply-exec-fd-table! fd-table)
+         (current-directory cwd)
+         (exec-process! resolved (append argv (list #f)) envp))
+       (λ ()
+         ;; Only reached when execve fails and the exception unwinds.
+         (current-directory old-cwd)))]))

@@ -7,7 +7,9 @@
 
 (require "model.rkt")
 
-(provide ast->sexpr sexpr->ast)
+(provide ast->sexpr sexpr->ast current-ir-version)
+
+(define current-ir-version 3)
 
 ;; ── encode ────────────────────────────────────────────────────────────
 
@@ -15,17 +17,40 @@
   (cond
     [(lit? p) `(lit ,(lit-text p) ,(lit-quoted? p))]
     [(var? p) `(var ,(var-name p) ,(var-split? p))]
-    [(cmdsub? p) `(cmdsub ,(cmdsub-source p) ,(cmdsub-split? p))]
+    [(cmdsub? p)
+     `(cmdsub
+       (source ,(cmdsub-source p))
+       (program ,(if (cmdsub-program p)
+                     (lines->sexpr (cmdsub-program p))
+                     '(none)))
+       (split ,(cmdsub-split? p)))]
+    [(param? p)
+     `(param
+       (name ,(param-name p))
+       (op ,(param-op p))
+       (operand ,(cond
+                   [(not (param-operand p)) '(none)]
+                   [(word-token? (param-operand p))
+                    `(word ,(word-token->sexpr (param-operand p)))]
+                   [else `(raw ,(param-operand p))]))
+       (split ,(param-split? p)))]
+    [(arith-exp? p) `(arith-exp ,(arith-exp-source p) ,(arith-exp-split? p))]
     [else (error 'ast->sexpr "unknown word piece: ~s" p)]))
 
 (define (word-token->sexpr wt)
   `(word-token ,@(map piece->sexpr (word-token-pieces wt))))
 
 (define (redir->sexpr r)
+  (define target (redir-target r))
   `(redir ,(redir-kind r) ,(redir-fd r)
-          ,(if (word-token? (redir-target r))
-               `(target-word ,(word-token->sexpr (redir-target r)))
-               `(target-value ,(redir-target r)))))
+          ,(cond
+             [(word-token? target)
+              `(target-word ,(word-token->sexpr target))]
+             [(heredoc-body? target)
+              `(target-heredoc ,(word-token->sexpr (heredoc-body-parts target))
+                               ,(heredoc-body-expand? target)
+                               ,(heredoc-body-strip? target))]
+             [else `(target-value ,target)])))
 
 (define (assignments->sexpr assignments)
   (for/list ([a (in-list assignments)])
@@ -103,16 +128,43 @@
      `(function-def
        (name ,(function-def-name cmd))
        (body ,(command->sexpr (function-def-body cmd))))]
+    [(direct-command? cmd)
+     (when (procedure? (direct-command-handler cmd))
+       (error 'ast->sexpr "cannot serialize direct-command with procedure handler"))
+     `(direct-command
+       (name ,(direct-command-name cmd))
+       (args ,@(direct-command-args cmd))
+       (program ,(direct-command-program cmd))
+       (handler ,(direct-command-handler cmd))
+       (redirs ,@(map redir->sexpr (direct-command-redirs cmd))))]
+    [(arith-command? cmd)
+     `(arith-command
+       (source ,(arith-command-source cmd))
+       (redirs ,@(map redir->sexpr (arith-command-redirs cmd)))
+       (negated ,(arith-command-negated? cmd)))]
+    [(arith-for-command? cmd)
+     `(arith-for-command
+       (init ,(arith-for-command-init cmd))
+       (cond ,(arith-for-command-cond cmd))
+       (update ,(arith-for-command-update cmd))
+       (body ,(lines->sexpr (arith-for-command-body cmd)))
+       (redirs ,@(map redir->sexpr (arith-for-command-redirs cmd)))
+       (negated ,(arith-for-command-negated? cmd)))]
     [else
      (error 'ast->sexpr "unsupported AST node for serialization: ~s" cmd)]))
 
-(define (ast->sexpr ast)
+(define (ast->node-sexpr ast)
   (cond
     [(command-line? ast) (command-line->sexpr ast)]
     [(pipeline? ast) (pipeline->sexpr ast)]
     [(and (list? ast) (andmap command-line? ast))
      (lines->sexpr ast)]
     [else (command->sexpr ast)]))
+
+(define (ast->sexpr ast)
+  `(ir
+    (version ,current-ir-version)
+    (node ,(ast->node-sexpr ast))))
 
 ;; ── decode ────────────────────────────────────────────────────────────
 
@@ -141,7 +193,34 @@
   (cond
     [(tagged? p 'lit) (lit (cadr p) (caddr p))]
     [(tagged? p 'var) (var (cadr p) (caddr p))]
-    [(tagged? p 'cmdsub) (cmdsub (cadr p) (caddr p))]
+    [(tagged? p 'cmdsub)
+     (cond
+       [(= (length p) 3)
+        ;; legacy (cmdsub "source" split)
+        (cmdsub (cadr p) #f (caddr p))]
+       [else
+        (define fs (fields p))
+        (define prog-node (field fs 'program))
+        (define prog
+          (cond
+            [(equal? prog-node '(none)) #f]
+            [(tagged? prog-node 'lines) (sexpr->lines prog-node)]
+            [else (error 'sexpr->ast "bad cmdsub program: ~s" prog-node)]))
+        (cmdsub (field fs 'source) prog (field fs 'split))])]
+    [(tagged? p 'param)
+     (define fs (fields p))
+     (define operand-node (field fs 'operand))
+     (define operand
+       (cond
+         [(equal? operand-node '(none)) #f]
+         [(tagged? operand-node 'word) (sexpr->word-token (cadr operand-node))]
+         [(tagged? operand-node 'raw) (cadr operand-node)]
+         [else (error 'sexpr->ast "bad param operand: ~s" operand-node)]))
+     (param (field fs 'name)
+            (field fs 'op)
+            operand
+            (field fs 'split))]
+    [(tagged? p 'arith-exp) (arith-exp (cadr p) (caddr p))]
     [else (error 'sexpr->ast "unknown word piece: ~s" p)]))
 
 (define (sexpr->word-token wt)
@@ -159,6 +238,10 @@
     (cond
       [(tagged? target-node 'target-word)
        (sexpr->word-token (cadr target-node))]
+      [(tagged? target-node 'target-heredoc)
+       (heredoc-body (sexpr->word-token (cadr target-node))
+                     (caddr target-node)
+                     (cadddr target-node))]
       [(tagged? target-node 'target-value)
        (cadr target-node)]
       [else (error 'sexpr->ast "bad redir target: ~s" target-node)]))
@@ -278,12 +361,45 @@
         (define fs (fields cmd))
         (function-def (field fs 'name)
                       (sexpr->command (field fs 'body)))]
+       [(direct-command)
+        (define fs (fields cmd))
+        (define handler (field fs 'handler))
+        (when (procedure? handler)
+          (error 'sexpr->ast "cannot deserialize procedure direct-command handler"))
+        (direct-command (field fs 'name)
+                        (list-field fs 'args)
+                        handler
+                        (field fs 'program)
+                        (map sexpr->redir (list-field fs 'redirs)))]
+       [(arith-command)
+        (define fs (fields cmd))
+        (arith-command (field fs 'source)
+                       (field fs 'negated)
+                       (map sexpr->redir (list-field fs 'redirs)))]
+       [(arith-for-command)
+        (define fs (fields cmd))
+        (arith-for-command (field fs 'init)
+                           (field fs 'cond)
+                           (field fs 'update)
+                           (sexpr->lines (field fs 'body))
+                           (map sexpr->redir (list-field fs 'redirs))
+                           (field fs 'negated))]
        [else
         (error 'sexpr->ast "unsupported serialized command tag: ~s" (car cmd))])]))
 
-(define (sexpr->ast data)
+(define (sexpr->ast-node data)
   (cond
     [(tagged? data 'command-line) (sexpr->command-line data)]
     [(tagged? data 'pipeline) (sexpr->pipeline data)]
     [(tagged? data 'lines) (sexpr->lines data)]
     [else (sexpr->command data)]))
+
+(define (sexpr->ast data)
+  (cond
+    [(tagged? data 'ir)
+     (define fs (fields data))
+     (define version (field fs 'version))
+     (unless (and (exact-integer? version) (<= 1 version current-ir-version))
+       (error 'sexpr->ast "unsupported IR version: ~s" version))
+     (sexpr->ast-node (field fs 'node))]
+    [else (sexpr->ast-node data)]))

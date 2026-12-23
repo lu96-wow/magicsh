@@ -8,6 +8,10 @@
 ;;;   * render pure screen via ui-render and present via frame diff/sink
 ;;;   * forward SIGTERM/SIGHUP shutdown and SIGCHLD job notices
 ;;;   * release/restore the terminal lease through injected capabilities
+;;;
+;;; The loop threads immutable values explicitly: ui-state, ui-context, job
+;;; notice tracker, mask-warning flag and screen.  The only local box is the
+;;; redraw side-channel consumed by terminal-control capabilities.
 
 (require racket/list
          racket/string
@@ -39,23 +43,22 @@
   (define redraw? (box #f))
   (define capabilities (make-session-capabilities lease term display-host redraw?))
   (define ctx0 (make-ui-context session0 profile capabilities))
-  (define tracker (make-job-notice-tracker))
   (define sig-wake (signal-monitor-evt))
   (define pump (make-input-pump (λ () (tui:read-event))))
   (define input-wake (input-pump-evt pump))
   (define docs-wake ((ui-capabilities-docs-ready capabilities)))
-  (define active-session (box session0))
-  (define mask-warned? (box #f))
 
   (define (session-jr sess)
     (runtime-env-job-runtime (session-runtime-env sess)))
 
-  (define (sync-jobs! sess)
-    (job-notice-tracker-sync! tracker (session-jr sess)))
+  (define (sync-jobs tracker sess)
+    (job-notice-tracker-sync tracker (session-jr sess)))
 
-  (define (poll-notice-lines! sess)
+  (define (poll-notice-lines tracker sess)
     (define jr (session-jr sess))
-    (if jr (job-notice-tracker-poll! tracker jr) '()))
+    (if jr
+        (job-notice-tracker-poll tracker jr)
+        (values tracker '())))
 
   (define (render-and-present! state ctx rows cols last-screen force-redraw?)
     (define screen (ui-render state ctx))
@@ -74,7 +77,6 @@
   (define (finish! code sess)
     (input-pump-stop! pump)
     (with-handlers ([exn? void]) ((ui-capabilities-docs-stop capabilities)))
-    (sync-jobs! sess)
     (with-handlers ([exn? void]) (session-hup-jobs! sess))
     code)
 
@@ -90,25 +92,43 @@
       [else
        (values (ui-resize state nr nc) nr nc #f)]))
 
-  (define (finish-action state ctx exit-code rows cols last-screen)
+  (define (finish-action state ctx tracker exit-code rows cols last-screen)
     (cond
       [exit-code
-       (values state ctx (finish! exit-code (ui-context-session ctx)) last-screen)]
+       (values state ctx tracker
+               (finish! exit-code (ui-context-session ctx))
+               last-screen)]
       [else
-       (sync-jobs! (ui-context-session ctx))
+       (define tracker* (sync-jobs tracker (ui-context-session ctx)))
        (define-values (state* rows* cols* last*)
          (sync-size! state rows cols last-screen))
        (define screen
          (render-and-present! state* ctx rows* cols* last* #f))
-       (values state* ctx #f screen)]))
+       (values state* ctx tracker* #f screen)]))
 
   (define-values (r0 c0) (current-size))
   (define last0 (ui-render state0 ctx0))
   (present-screen! display-host #f last0 0 0)
-  (sync-jobs! session0)
+  (define tracker0 (sync-jobs (make-job-notice-tracker) session0))
 
-  (define (loop state ctx rows cols need-reap? last-screen)
-    (set-box! active-session (ui-context-session ctx))
+  ;; Each iteration installs its own handler so an exception always has the
+  ;; current ctx available for cleanup without a mutable "active session" box.
+  (define (loop state ctx rows cols tracker mask-warned? need-reap? last-screen)
+    (with-handlers
+        ([(λ (e) (shell-signaled? e))
+          (λ (e)
+            (finish! (+ 128 (shell-signaled-signal e))
+                     (ui-context-session ctx)))]
+         [(λ (_) #t)
+          (λ (e)
+            ;; Unexpected host-loop exception: still stop docs helper, refresh
+            ;; jobs and HUP live jobs before boot restores the terminal.
+            (with-handlers ([exn? void])
+              (finish! 1 (ui-context-session ctx)))
+            (raise e))])
+      (loop-step state ctx rows cols tracker mask-warned? need-reap? last-screen)))
+
+  (define (loop-step state ctx rows cols tracker mask-warned? need-reap? last-screen)
     (input-pump-arm! pump)
     ;; Normal event path is signalfd/input/docs only.  A 5-minute watchdog is
     ;; a last-resort health check, not a periodic poll loop.  It rescans job
@@ -125,24 +145,26 @@
        ;; 5-minute watchdog: recover job state by per-job waitpid rescan if a
        ;; SIGCHLD invariant was somehow broken, and warn once if any
        ;; main-process thread unblocked shell signals.
-       (define lines (poll-notice-lines! (ui-context-session ctx)))
+       (define-values (tracker1 lines)
+         (poll-notice-lines tracker (ui-context-session ctx)))
        (define violations (shell-signal-mask-violations))
+       (define warn?
+         (and (pair? violations) (not mask-warned?)))
        (define lines*
-         (if (and (pair? violations) (not (unbox mask-warned?)))
-             (begin
-               (set-box! mask-warned? #t)
-               (append lines
-                       (list (format "warning: shell signal mask invariant broken (threads: ~a)"
-                                     (string-join violations " ")))))
+         (if warn?
+             (append lines
+                     (list (format "warning: shell signal mask invariant broken (threads: ~a)"
+                                   (string-join violations " "))))
              lines))
-       (define state* (if (null? lines*) state (ui-notice state lines*)))
+       (define mask-warned?* (or mask-warned? warn?))
        (cond
          [(null? lines*)
-          (loop state* ctx rows cols #f last-screen)]
+          (loop state ctx rows cols tracker1 mask-warned?* #f last-screen)]
          [else
+          (define state* (ui-notice state lines*))
           (define screen
             (render-and-present! state* ctx rows cols last-screen #f))
-          (loop state* ctx rows cols #f screen)])]
+          (loop state* ctx rows cols tracker1 mask-warned?* #f screen)])]
       [(eq? ready 'docs)
        (define results ((ui-capabilities-docs-drain
                          (ui-context-capabilities ctx))))
@@ -151,7 +173,7 @@
            (ui-docs-receive s res)))
        (define screen
          (render-and-present! state* ctx rows cols last-screen #f))
-       (loop state* ctx rows cols #f screen)]
+       (loop state* ctx rows cols tracker mask-warned? #f screen)]
       [(eq? ready 'signal)
        (define-values (shutdown chld?) (drain-shell-signals!))
        (cond
@@ -159,11 +181,14 @@
           (finish! shutdown (ui-context-session ctx))]
          [else
           (define reap? (or need-reap? chld?))
-          (define lines (if reap? (poll-notice-lines! (ui-context-session ctx)) '()))
+          (define-values (tracker1 lines)
+            (if reap?
+                (poll-notice-lines tracker (ui-context-session ctx))
+                (values tracker '())))
           (define state* (if (null? lines) state (ui-notice state lines)))
           (define screen
             (render-and-present! state* ctx rows cols last-screen #f))
-          (loop state* ctx rows cols #f screen)])]
+          (loop state* ctx rows cols tracker1 mask-warned? #f screen)])]
       [else
        (define ev (input-pump-take! pump))
        (cond
@@ -172,19 +197,19 @@
             (ui-handle-key state ctx
                            (tui:key-event-key ev)
                            (tui:key-event-mods ev)))
-          (define-values (state2 ctx2 exit2 last2)
-            (finish-action state1 ctx1 exit1 rows cols last-screen))
+          (define-values (state2 ctx2 tracker2 exit2 last2)
+            (finish-action state1 ctx1 tracker exit1 rows cols last-screen))
           (if exit2
               exit2
-              (loop state2 ctx2 rows cols #t last2))]
+              (loop state2 ctx2 rows cols tracker2 mask-warned? #t last2))]
          [(tui:paste-event? ev)
           (define-values (state1 ctx1 exit1)
             (ui-handle-paste state ctx (tui:paste-event-text ev)))
-          (define-values (state2 ctx2 exit2 last2)
-            (finish-action state1 ctx1 exit1 rows cols last-screen))
+          (define-values (state2 ctx2 tracker2 exit2 last2)
+            (finish-action state1 ctx1 tracker exit1 rows cols last-screen))
           (if exit2
               exit2
-              (loop state2 ctx2 rows cols #t last2))]
+              (loop state2 ctx2 rows cols tracker2 mask-warned? #t last2))]
          [(tui:resize-event? ev)
           (with-handlers ([exn? void]) (terminal-update-size! term))
           (define rows* (tui:resize-event-rows ev))
@@ -192,20 +217,8 @@
           (define state* (ui-resize state rows* cols*))
           (define screen
             (render-and-present! state* ctx rows* cols* last-screen #f))
-          (loop state* ctx rows* cols* #t screen)]
+          (loop state* ctx rows* cols* tracker mask-warned? #t screen)]
          [else
-          (loop state ctx rows cols need-reap? last-screen)])]))
+          (loop state ctx rows cols tracker mask-warned? need-reap? last-screen)])]))
 
-  (with-handlers
-      ([(λ (e) (shell-signaled? e))
-        (λ (e)
-          (finish! (+ 128 (shell-signaled-signal e))
-                   (unbox active-session)))]
-       [(λ (_) #t)
-        (λ (e)
-          ;; Unexpected host-loop exception: still stop docs helper, refresh
-          ;; jobs and HUP live jobs before boot restores the terminal.
-          (with-handlers ([exn? void])
-            (finish! 1 (unbox active-session)))
-          (raise e))])
-    (loop state0 ctx0 r0 c0 #t last0)))
+  (loop state0 ctx0 r0 c0 tracker0 #f #t last0))

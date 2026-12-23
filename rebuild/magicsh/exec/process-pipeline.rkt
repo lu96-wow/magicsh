@@ -11,10 +11,15 @@
          racket/string
          "../ast/model.rkt"
          "../env/command-spec.rkt"
+         "../posix/builtin-meta.rkt"
          "../env/config.rkt"
          "../env/runtime.rkt"
          "../env/effective.rkt"
-         "../os/linux/fd.rkt"
+         "../env/fd.rkt"
+         "../posix/options.rkt"
+         (only-in "../os/linux/fd.rkt"
+                  dup-fd-from call-with-process-umask
+                  O_RDONLY O_RDWR O_WRONLY O_CREAT O_TRUNC O_APPEND O_CLOEXEC)
          "../jobs/table.rkt"
          "context.rkt"
          "expand.rkt"
@@ -23,7 +28,11 @@
          "host.rkt"
          "../os/process-ops.rkt"
          "resolve.rkt"
+         "lookup.rkt"
+         "../posix/alias-expand.rkt"
          "../syntax/display.rkt"
+         "../syntax/word-expand.rkt"
+         "trace.rkt"
          "stage.rkt")
 
 (provide run-process-pipeline!)
@@ -70,12 +79,62 @@
        (flush-output p)
        (close-output-port p)))))
 
+;; Snapshot OS descriptors referenced by shell fd-table entries to high
+;; CLOEXEC temp fds before building posix_spawn file actions.  This prevents
+;; a target dup2/close action from clobbering a source fd used by a later
+;; action.  Returns (values osfd->temp-fd temp-fds); caller closes temp-fds
+;; after spawn (the child closes them at exec via CLOEXEC).
+(define (snapshot-fd-table-sources table)
+  (define max-target (apply max 10 (append '(0 1 2) (hash-keys table))))
+  (define min-temp (add1 max-target))
+  (define temp-map (make-hash))
+  (define temp-fds '())
+  (for ([(fd e) (in-hash table)])
+    (when (eq? (fd-entry-kind e) 'open)
+      (define osfd (fd-entry-os-fd e))
+      (when (and osfd (not (hash-has-key? temp-map osfd)))
+        (define temp (dup-fd-from osfd min-temp))
+        (hash-set! temp-map osfd temp)
+        (set! temp-fds (cons temp temp-fds)))))
+  (values temp-map temp-fds))
+
+(define (add-fd-table-actions! ops fa table temp-map)
+  ;; Apply shell fd table entries to the child after stdio bridges and before
+  ;; command-local redirections (which override them in order).
+  (define adddup2! (process-ops-fa-adddup2! ops))
+  (define addclose! (process-ops-fa-addclose! ops))
+  (define entries
+    (sort (hash->list table) < #:key car))
+  (define (entry-kind p) (fd-entry-kind (cdr p)))
+  ;; base dups first so they observe the original child stdio fds.
+  (for ([p (in-list entries)]
+        #:when (eq? (entry-kind p) 'base))
+    (adddup2! fa (fd-entry-target (cdr p)) (car p)))
+  (for ([p (in-list entries)]
+        #:unless (eq? (entry-kind p) 'base))
+    (define fd (car p))
+    (define e (cdr p))
+    (case (entry-kind p)
+      [(closed) (addclose! fa fd)]
+      [(open)
+       (define osfd (fd-entry-os-fd e))
+       (when osfd
+         (adddup2! fa (hash-ref temp-map osfd osfd) fd))]
+      [else (void)])))
+
 ;; ── external redirection file actions ──────────────────────────────────
 
-(define (add-external-redirs! ops fa redirs)
+(define (add-external-redirs! ops fa redirs pipe!
+                             #:noclobber? [noclobber? #f]
+                             #:umask [umask 0]
+                             #:cwd [cwd #f])
+  ;; Returns a list of (read-fd write-fd bytes) for here-doc input pipes;
+  ;; the caller closes read-fd after spawn and starts writing bytes.
   (define addopen! (process-ops-fa-addopen! ops))
   (define addclose! (process-ops-fa-addclose! ops))
   (define adddup2! (process-ops-fa-adddup2! ops))
+  (define file-mode (bitwise-and #o666 (bitwise-not umask)))
+  (define heredoc-pending '())
   (for ([r (in-list redirs)])
     (define kind (car r))
     (define fd (cadr r))
@@ -86,55 +145,37 @@
       [(in)
        (addopen! fa fd val O_RDONLY 0)]
       [(inout)
-       (addopen! fa fd val (bitwise-ior O_RDWR O_CREAT) #o666)]
-      [(out append)
+       (addopen! fa fd val (bitwise-ior O_RDWR O_CREAT) file-mode)]
+      [(out clobber append)
+       (when (and noclobber? (eq? kind 'out))
+         (define path
+           (if (and cwd (not (absolute-path? val)))
+               (path->string (build-path cwd val))
+               val))
+         (when (and (file-exists? path) (not (directory-exists? path)))
+           (raise-expansion-error!
+            (format "cannot overwrite existing file: ~a" val) 1)))
        (define flags
          (bitwise-ior O_WRONLY O_CREAT
-                      (if (eq? kind 'append) O_APPEND O_TRUNC)))
-       (addopen! fa fd val flags #o666)]
+                      (cond
+                        [(eq? kind 'append) O_APPEND]
+                        [(and (eq? kind 'out) noclobber?) 0]
+                        [else O_TRUNC])))
+       (addopen! fa fd val flags file-mode)]
+      [(heredoc)
+       (define-values (rd fd-w) (pipe!))
+       (adddup2! fa rd fd)
+       (set! heredoc-pending
+             (cons (list rd fd-w (string->bytes/utf-8 val))
+                   heredoc-pending))]
       [(dup)
        (cond
          [(and (exact-integer? val) (= val -1))
           (addclose! fa fd)]
          [(and (exact-nonnegative-integer? val) (>= val 0))
           (adddup2! fa val fd)]
-         [else (error 'magicsh "unsupported fd dup target ~a" val)])])))
-
-;; ── command resolution for stage planning ──────────────────────────────
-
-(define (resolve-alias-target cfg payload)
-  (cond
-    [(symbol? payload) (config-env-def cfg payload)]
-    [(command-ref? payload) (config-env-resolve-ref cfg payload)]
-    [(command-spec? payload) payload]
-    [else #f]))
-
-(define (classify-command cfg name)
-  ;; -> (values kind program-name-or-#f)
-  ;; kind = 'external | 'in-process | 'missing-command | 'missing-def
-  (define entry (config-env-binding-entry cfg name))
-  (cond
-    [(config-tombstone? entry)
-     (values 'missing-command name)]
-    [(not entry)
-     (values 'external name)]
-    [else
-     (define binding entry)
-     (define spec (and binding (config-env-resolve-ref cfg binding)))
-     (cond
-       [(not spec) (values 'missing-def name)]
-       [else
-        (let loop ([spec spec] [depth 0])
-          (cond
-            [(>= depth 20) (values 'in-process #f)]
-            [(eq? (command-spec-kind spec) 'external)
-             (values 'external (command-spec-payload spec))]
-            [(eq? (command-spec-kind spec) 'alias)
-             (define target (resolve-alias-target cfg (command-spec-payload spec)))
-             (if target
-                 (loop target (add1 depth))
-                 (values 'missing-def name))]
-            [else (values 'in-process #f)]))])]))
+         [else (error 'magicsh "unsupported fd dup target ~a" val)])]))
+  (reverse heredoc-pending))
 
 ;; ── stage plans ───────────────────────────────────────────────────────
 
@@ -147,69 +188,79 @@
    redirs
    assignments
    negated?
+   special?
    display-name)
   #:transparent)
 
 (define (expanded-stage-commands cmd ctx)
   (cond
     [(simple-command? cmd)
-     (define words (simple-command-words cmd))
-     (define argv (append-map (λ (wt) (expand-word-token/ctx wt ctx)) words))
-     (define redirs (expand-redirs/ctx (simple-command-redirs cmd) ctx))
-     (define assignments
-       (for/list ([a (in-list (simple-command-assignments cmd))])
-         (cons (car a) (expand-word-token->string/ctx (cdr a) ctx))))
-     (values argv redirs assignments (simple-command-negated? cmd))]
+     (define-values (words ctx0)
+       (expand-command-aliases (simple-command-words cmd) ctx))
+     (define-values (argv ctx1) (expand-words/ctx-result words ctx0))
+     (define-values (redirs ctx2)
+       (expand-redirs/ctx-result (simple-command-redirs cmd) ctx1))
+     (define-values (assignments ctx3)
+       (expand-assignments/ctx-result (simple-command-assignments cmd) ctx2))
+     (values argv redirs assignments (simple-command-negated? cmd) ctx3)]
     [else
      (error 'process-pipeline "stage command must be lowered first: ~s" cmd)]))
 
 (define (plan-stage cmd ctx)
   (cond
     [(direct-command? cmd)
-     (define redirs (expand-redirs/ctx (direct-command-redirs cmd) ctx))
+     (define-values (redirs ctx1)
+       (expand-redirs/ctx-result (direct-command-redirs cmd) ctx))
      (define handler (direct-command-handler cmd))
      (define args (direct-command-args cmd))
      (define name (direct-command-name cmd))
      (cond
        [(procedure? handler)
-        (pplan 'inproc-direct '() #f handler args redirs '() #f name)]
+        (values (pplan 'inproc-direct '() #f handler args redirs '() #f #f name) ctx1)]
        [else
         (define program (direct-command-program cmd))
         (define argv (cons program args))
-        (define env (effective-process-env (sh-ctx-config ctx) (sh-ctx-runtime ctx)))
-        (define cwd (runtime-env-cwd (sh-ctx-runtime ctx)))
+        (define env (effective-process-env (sh-ctx-config ctx1) (sh-ctx-runtime ctx1)))
+        (define cwd (runtime-env-cwd (sh-ctx-runtime ctx1)))
         (define exe (resolve-executable program env cwd))
-        (if exe
-            (pplan 'external argv exe #f '() redirs '() #f name)
-            (pplan 'missing-command argv #f #f '() redirs '() #f program))])]
+        (values (if exe
+                    (pplan 'external argv exe #f '() redirs '() #f #f name)
+                    (pplan 'missing-command argv #f #f '() redirs '() #f #f program))
+                ctx1)])]
     [(simple-command? cmd)
-     (define-values (argv redirs assignments negated?)
+     (define-values (argv redirs assignments negated? ctx1)
        (expanded-stage-commands cmd ctx))
-     (cond
-       [(null? argv)
-        (pplan 'noop '() #f #f '() redirs assignments negated? "")]
-       [else
-        (define cfg (sh-ctx-config ctx))
-        (define name (car argv))
-        (define-values (kind program-name) (classify-command cfg name))
-        (case kind
-          ;; Tombstone / missing definition are reported by the invoker through
-          ;; the stage's redirected stderr (never fallback to external).
-          [(missing-command missing-def)
-           (pplan 'inproc-command argv #f #f '() redirs assignments negated? name)]
-          [(in-process)
-           (pplan 'inproc-command argv #f #f '() redirs assignments negated? name)]
-          [(external)
-           (define stage-cfg (apply-temp-assignments cfg assignments))
-           (define env (effective-process-env stage-cfg (sh-ctx-runtime ctx)))
-           (define cwd (runtime-env-cwd (sh-ctx-runtime ctx)))
-           (define exe (resolve-executable program-name env cwd))
-           (define exec-argv (cons program-name (cdr argv)))
-           (if exe
-               (pplan 'external exec-argv exe #f '() redirs assignments negated? name)
-               ;; Unresolved program: route through invoker/host so the error
-               ;; respects stage redirections and returns status 127.
-               (pplan 'inproc-command argv #f #f '() redirs assignments negated? program-name))])])]
+     (define plan
+       (cond
+         [(null? argv)
+          (pplan 'noop '() #f #f '() redirs assignments negated? #f "")]
+         [else
+          (define cfg (sh-ctx-config ctx1))
+          (define name (car argv))
+          (define-values (kind program-name) (classify-command cfg name))
+          (define special?
+            (and (eq? kind 'in-process)
+                 (command-spec? program-name)
+                 (command-spec-special? program-name)))
+          (case kind
+            ;; Tombstone / missing definition are reported by the invoker through
+            ;; the stage's redirected stderr (never fallback to external).
+            [(missing-command missing-def)
+             (pplan 'inproc-command argv #f #f '() redirs assignments negated? #f name)]
+            [(in-process)
+             (pplan 'inproc-command argv #f #f '() redirs assignments negated? special? name)]
+            [(external)
+             (define stage-cfg (apply-temp-assignments cfg assignments))
+             (define env (effective-process-env stage-cfg (sh-ctx-runtime ctx1)))
+             (define cwd (runtime-env-cwd (sh-ctx-runtime ctx1)))
+             (define exe (resolve-executable program-name env cwd))
+             (define exec-argv (cons program-name (cdr argv)))
+             (if exe
+                 (pplan 'external exec-argv exe #f '() redirs assignments negated? #f name)
+                 ;; Unresolved program: route through invoker/host so the error
+                 ;; respects stage redirections and returns status 127.
+                 (pplan 'inproc-command argv #f #f '() redirs assignments negated? #f program-name))])]))
+     (values plan ctx1)]
     [else
      (error 'process-pipeline "unsupported stage command: ~s" cmd)]))
 
@@ -242,7 +293,19 @@
     (and (< i (sub1 n))
          (< i (length stderr-pipes))
          (list-ref stderr-pipes i)))
-  (define plans (map (λ (cmd) (plan-stage cmd ctx)) cmds))
+  (define isolated? (> n 1))
+  (define plan-ctxs (make-vector n #f))
+  (define-values (plans ctx-after-expansion)
+    (if isolated?
+        (values
+         (for/list ([i (in-range n)])
+           (define-values (plan c*) (plan-stage (list-ref cmds i) ctx))
+           (vector-set! plan-ctxs i c*)
+           plan)
+         ctx)
+        (for/fold ([acc '()] [c ctx]) ([cmd (in-list cmds)])
+          (define-values (plan c*) (plan-stage cmd c))
+          (values (append acc (list plan)) c*))))
 
     (define plan-vec (list->vector plans))
      (define external? (make-vector n #f))
@@ -255,7 +318,7 @@
      (define pump-threads '())      ; foreground output/err pump threads
      (define input-pumps '())       ; top stdin pump threads
      (define pgid #f)
-     (define state-cur ctx)
+     (define state-cur ctx-after-expansion)
      (define extra-effects '())
 
      ;; Create OS pipes for connections touching at least one external stage.
@@ -269,6 +332,12 @@
        (define p (vector-ref plan-vec i))
        (define last? (= i (sub1 n)))
        (define kind (pplan-kind p))
+       (define trace-ctx (if isolated? (vector-ref plan-ctxs i) state-cur))
+       (define trace-items
+         (case kind
+           [(external inproc-command missing-command) (pplan-argv p)]
+           [else '()]))
+       (maybe-trace-command trace-ctx trace-items (pplan-assignments p))
        (if (eq? kind 'external)
            ;; ── external stage: spawn via posix_spawnp ──
            (let ()
@@ -313,11 +382,12 @@
                   (define-values (r w) (pipe!))
                   (set! bridge-err-r r) (set! bridge-err-w w)
                   (fa-adddup2! fa w 2)]))
-             (define cwd (runtime-env-cwd (sh-ctx-runtime state-cur)))
+             (define stage-ctx (if isolated? (vector-ref plan-ctxs i) state-cur))
+             (define cwd (runtime-env-cwd (sh-ctx-runtime stage-ctx)))
              (define cfg-env
-               (apply-temp-assignments (sh-ctx-config state-cur)
+               (apply-temp-assignments (sh-ctx-config stage-ctx)
                                        (pplan-assignments p)))
-             (define env (effective-process-env cfg-env (sh-ctx-runtime state-cur)))
+             (define env (effective-process-env cfg-env (sh-ctx-runtime stage-ctx)))
              (define envp
                (append
                 (for/list ([(name value) (in-hash env)])
@@ -327,11 +397,36 @@
              (maybe-bridge-in!)
              (maybe-bridge-out!)
              (maybe-bridge-err!)
-             (add-external-redirs! ops fa (pplan-redirs p))
+             (define shell-fds
+               (merge-fd-tables
+                (runtime-env-fd-table (sh-ctx-runtime stage-ctx))
+                (io-fds (sh-ctx-io stage-ctx))))
+             (define-values (fd-temp-map fd-temp-fds)
+               (snapshot-fd-table-sources shell-fds))
+             (add-fd-table-actions! ops fa shell-fds fd-temp-map)
+             (define heredoc-pending
+               (add-external-redirs!
+                ops fa (pplan-redirs p) pipe!
+                #:noclobber? (shell-option-enabled?
+                              (sh-ctx-runtime stage-ctx) 'noclobber)
+                #:umask (runtime-env-umask (sh-ctx-runtime stage-ctx))
+                #:cwd cwd))
              (define use-pgid (or pgid 0))
              (define argv-with-null (append (pplan-argv p) (list #f)))
-             (define pid (spawn! (pplan-exe p) argv-with-null envp fa use-pgid))
-             (destroy-fa! fa)
+             (define pid
+               (call-with-process-umask
+                (runtime-env-umask (sh-ctx-runtime stage-ctx))
+                (λ ()
+                  (dynamic-wind
+                    void
+                    (λ ()
+                      (spawn! (pplan-exe p) argv-with-null envp fa use-pgid))
+                    (λ ()
+                      (destroy-fa! fa)
+                      (for ([t (in-list fd-temp-fds)]) (close-fd! t)))))))
+             (for ([hp (in-list heredoc-pending)])
+               (close-fd! (car hp))
+               (write-fd-thread! ops (cadr hp) (caddr hp)))
              (unless pgid (set! pgid pid))
              (vector-set! stage-pids i pid)
              (set! extra-effects
@@ -396,26 +491,43 @@
                    base-write
                    (λ (v) (io-write-err top-io v))))
              (define assignments (pplan-assignments p))
-             (define base-cfg (sh-ctx-config state-cur))
+             (define stage-input-ctx
+               (if isolated? (vector-ref plan-ctxs i) state-cur))
+             (define base-cfg (sh-ctx-config stage-input-ctx))
              (define-values (ctx* status)
                (call-with-stage-io
-                state-cur (pplan-redirs p)
+                stage-input-ctx (pplan-redirs p)
                 base-read base-write base-err top-io
+                #:read-buffer (if (zero? i)
+                                  (io-read-buffer top-io)
+                                  (io-new-read-buffer))
                 (λ (stage-io)
-                  (define stage-base-ctx (sh-ctx-with-io state-cur stage-io))
+                  (define stage-base-ctx (sh-ctx-with-io stage-input-ctx stage-io))
                   (case kind
                     [(noop)
-                     (define cfg* (apply-standalone-assignments base-cfg assignments))
+                     (define cfg* (apply-standalone-assignments
+                                   base-cfg (sh-ctx-runtime stage-base-ctx) assignments))
                      (values (sh-ctx-with-config stage-base-ctx cfg*) 0)]
                     [(inproc-direct)
                      ((pplan-handler p) (pplan-handler-args p) stage-base-ctx)]
                     [(inproc-command)
-                     (define stage-cfg (apply-temp-assignments base-cfg assignments))
+                     (define special? (pplan-special? p))
+                     (define export-special?
+                       (and special?
+                            (equal? (car (pplan-argv p)) "exec")))
+                     (define stage-cfg
+                       (cond
+                         [export-special? (apply-temp-assignments base-cfg assignments)]
+                         [special? (apply-standalone-assignments
+                                    base-cfg (sh-ctx-runtime stage-base-ctx) assignments)]
+                         [else (apply-temp-assignments base-cfg assignments)]))
                      (define c0 (sh-ctx-with-config stage-base-ctx stage-cfg))
                      (define invoker (sh-ctx-invoker c0))
                      (define-values (c1 status1) (invoker c0 (pplan-argv p)))
                      (define cfg1
-                       (strip-temp-assignments base-cfg (sh-ctx-config c1) assignments))
+                       (if special?
+                           (sh-ctx-config c1)
+                           (strip-temp-assignments base-cfg (sh-ctx-config c1) assignments)))
                      (values (sh-ctx-with-config c1 cfg1) status1)]
                     [else (error 'process-pipeline "bad inproc kind: ~a" kind)]))))
              (when prev-port
@@ -450,10 +562,14 @@
           [else
            (define-values (jr rt*) (runtime-env-ensure-job-runtime
                                     (sh-ctx-runtime state-cur)))
+           (define bg-pid
+             (and (pair? ext-pids) (car (reverse ext-pids))))
+           (define rt-with-bg
+             (if bg-pid (runtime-env-with-last-bg-pid rt* bg-pid) rt*))
            (define state0
-             (if (eq? rt* (sh-ctx-runtime state-cur))
+             (if (eq? rt-with-bg (sh-ctx-runtime state-cur))
                  state-cur
-                 (sh-ctx-with-runtime state-cur rt*)))
+                 (sh-ctx-with-runtime state-cur rt-with-bg)))
            (define job
              (runtime-add-job! jr pgid ext-pids
                                (pipeline->display pl) 'running 0))
@@ -478,16 +594,25 @@
         (when (null? stopped-pids)
           (for ([t (in-list pump-threads)])
             (with-handlers ([exn? void]) (thread-wait t))))
-        (define last-plan (vector-ref plan-vec (sub1 n)))
-        (define last-external? (vector-ref external? (sub1 n)))
-        (define raw-status
-          (if last-external?
-              (hash-ref statuses (vector-ref stage-pids (sub1 n)) 1)
-              (vector-ref builtin-statuses (sub1 n))))
+        (define (stage-effective-status i)
+          (if (vector-ref external? i)
+              (let ([raw (hash-ref statuses (vector-ref stage-pids i) 1)])
+                (if (pplan-negated? (vector-ref plan-vec i))
+                    (if (zero? raw) 1 0)
+                    raw))
+              (vector-ref builtin-statuses i)))
+        (define last-status (stage-effective-status (sub1 n)))
         (define base-status
-          (if (and last-external? (pplan-negated? last-plan))
-              (if (zero? raw-status) 1 0)
-              raw-status))
+          (cond
+            [(and (shell-option-enabled? (sh-ctx-runtime state-cur) 'pipefail)
+                  (null? stopped-pids))
+             (let loop ([i (sub1 n)])
+               (cond
+                 [(< i 0) 0]
+                 [else
+                  (define st (stage-effective-status i))
+                  (if (zero? st) (loop (sub1 i)) st)]))]
+            [else last-status]))
         (io-flush top-io)
         (cond
           [(pair? stopped-pids)
@@ -516,10 +641,14 @@
                                    (list (effect 'job/stopped (job-id job))))]))
            (values (sh-ctx-with-status with-fx stop-status) stop-status)]
           [else
+           (define base-ctx
+             (if isolated?
+                 (sh-ctx-restore-isolated ctx state-cur base-status)
+                 state-cur))
            (define with-fx
              (if (null? extra-effects)
-                 state-cur
-                 (struct-copy sh-ctx state-cur
-                              [effects (append (sh-ctx-effects state-cur)
+                 base-ctx
+                 (struct-copy sh-ctx base-ctx
+                              [effects (append (sh-ctx-effects base-ctx)
                                                extra-effects)])))
            (values (sh-ctx-with-status with-fx base-status) base-status)])]))

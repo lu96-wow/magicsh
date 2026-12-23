@@ -21,10 +21,12 @@
          "computation.rkt"
          "control.rkt"
          "../os/signals.rkt"
+         "../syntax/word-expand.rkt"
          "compile.rkt"
          "transform.rkt"
          "host.rkt"
-         "io.rkt")
+         "io.rkt"
+         "../posix/builtins.rkt")
 
 (provide
  run-source
@@ -82,9 +84,27 @@
         (handler (cdr argv) ctx1)])]))
 
 (define (eval-source-in-ctx ctx source)
-  (run-comp (source->computation source) ctx))
+  (define comp
+    (cond
+      [(string? source) (source->computation source)]
+      [else (program->computation source)]))
+  (run-comp comp ctx))
 
 ;; Execute an explicit computation/command-spec source value.
+;; Run the EXIT trap at the top-level boundary (natural script completion,
+;; errexit, or a special-builtin error).  Explicit `exit` already ran and
+;; cleared the trap in builtin-exit, so the call there is a no-op.  Restore the
+;; original exit status unless the trap itself calls `exit`.
+(define (run-exit-trap/final ctx code)
+  (with-handlers
+      ([shell-exit?
+        (λ (e)
+          (define c (shell-exit-ctx e))
+          (define new-code (shell-exit-code e))
+          (values (sh-ctx-with-status c new-code) new-code))])
+    (define ctx-after (run-exit-trap ctx code))
+    (values (sh-ctx-with-status ctx-after code) code)))
+
 (define (run-command cfg rt rctx comp
                      #:io [io (current-io)]
                      #:host [host default-host])
@@ -99,24 +119,35 @@
                  #:invoker invoke-argv
                  #:source-runner eval-source-in-ctx))
   (with-handlers
-      ([shell-exit?
+      ([readonly-error?
+        (λ (e)
+          (io-write-err io (format "magicsh: ~a\n" (exn-message e)))
+          (values cfg rt 2 '()))]
+       [shell-exit?
         (λ (e)
           (define c (shell-exit-ctx e))
           (define code (shell-exit-code e))
-          (values (sh-ctx-config c)
-                  (sh-ctx-runtime c)
-                  code
-                  (append (sh-ctx-effects c)
-                          (list (effect 'shell/exit code)))))]
+          (define-values (c* final-code) (run-exit-trap/final c code))
+          (values (sh-ctx-config c*)
+                  (sh-ctx-runtime c*)
+                  final-code
+                  (append (sh-ctx-effects c*)
+                          (list (effect 'shell/exit final-code)))))]
+       [shell-expansion-error?
+        (λ (e)
+          (io-write-err io (format "magicsh: ~a\n" (exn-message e)))
+          (values cfg rt (shell-expansion-error-status e) '()))]
        [shell-interrupted?
         (λ (e)
           (values cfg rt (+ 128 (shell-interrupted-signal e)) '()))])
     (define-values (ctx* status)
       (run-comp (normalize-comp comp) ctx0))
-    (values (sh-ctx-config ctx*)
-            (sh-ctx-runtime ctx*)
-            status
-            (sh-ctx-effects ctx*))))
+    (define-values (ctx-final final-status)
+      (run-exit-trap/final ctx* status))
+    (values (sh-ctx-config ctx-final)
+            (sh-ctx-runtime ctx-final)
+            final-status
+            (sh-ctx-effects ctx-final))))
 
 ;; Public boundary used by shell/s-exp modes.
 (define (run-source cfg rt rctx source
@@ -124,6 +155,7 @@
                     #:host [host default-host])
   (define comp
     (cond
-      [(string? source) (source->computation source)]
+      [(string? source)
+       (source->computation source)]
       [else (normalize-comp source)]))
   (run-command cfg rt rctx comp #:io io #:host host))

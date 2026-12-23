@@ -24,6 +24,7 @@
 (provide
  (struct-out config-env)
  (struct-out config-tombstone)
+ (struct-out readonly-error)
  tombstone tombstone?
 
  empty-config-env config-env?
@@ -54,6 +55,8 @@
  ;; options / meta
  config-env-option config-env-set-option config-env-unset-option
  config-env-options config-env-meta config-env-with-meta
+ config-env-readonly-vars config-env-readonly?
+ config-env-set-readonly-var
  config-env-overlay)
 
 ;; ── tombstones ────────────────────────────────────────────────────────
@@ -70,6 +73,37 @@
 
 (define empty-config-env
   (config-env (hash) (hash) (hash) (hash) (hash) (hash)))
+
+;; A shell variable's readonly attribute lives in config metadata as a
+;; canonical sorted list of variable names (serializable/snapshot-friendly).
+(define readonly-vars-meta-key 'readonly-vars)
+
+(struct readonly-error exn:fail (name) #:transparent)
+
+(define (raise-readonly! name)
+  (raise (readonly-error (format "~a: is read only" name)
+                         (current-continuation-marks)
+                         name)))
+
+(define (config-env-readonly-vars cfg)
+  (assert-config-env 'config-env-readonly-vars cfg)
+  (define raw (hash-ref (config-env-metadata cfg) readonly-vars-meta-key '()))
+  (if (list? raw) raw '()))
+
+(define (config-env-readonly? cfg name)
+  (assert-config-env 'config-env-readonly? cfg)
+  (assert-name-string 'config-env-readonly? name)
+  (and (member name (config-env-readonly-vars cfg)) #t))
+
+(define (config-env-set-readonly-var cfg name)
+  (assert-config-env 'config-env-set-readonly-var cfg)
+  (assert-name-string 'config-env-set-readonly-var name)
+  (define vars (sort (remove-duplicates
+                      (cons name (config-env-readonly-vars cfg)))
+                     string<?))
+  (config-env-with-meta
+   cfg
+   (hash-set (config-env-metadata cfg) readonly-vars-meta-key vars)))
 
 (define (active? v)
   (and v (not (tombstone? v))))
@@ -272,12 +306,16 @@
   (assert-name-string 'config-env-set-var name)
   (when (tombstone? value)
     (error 'config-env-set-var "use config-env-unset-var for tombstone"))
+  (when (config-env-readonly? cfg name)
+    (raise-readonly! name))
   (struct-copy config-env cfg
                [var-table (hash-set (config-env-var-table cfg) name value)]))
 
 (define (config-env-unset-var cfg name)
   (assert-config-env 'config-env-unset-var cfg)
   (assert-name-string 'config-env-unset-var name)
+  (when (config-env-readonly? cfg name)
+    (raise-readonly! name))
   (struct-copy config-env cfg
                [var-table (hash-set (config-env-var-table cfg) name tombstone)]
                [export-table (hash-set (config-env-export-table cfg) name tombstone)]))

@@ -11,7 +11,8 @@
  (struct-out shell-continue)
  (struct-out shell-return)
  raise-break! raise-continue! raise-return!
- current-loop-depth current-return-depth)
+ current-loop-depth current-return-depth
+ current-errexit-suppressed?)
 
 (struct shell-exit exn:fail (code ctx) #:transparent)
 (struct shell-break exn:fail (levels ctx) #:transparent)
@@ -38,3 +39,8 @@
 
 (define current-loop-depth (make-parameter 0))
 (define current-return-depth (make-parameter 0))
+
+;; Dynamic suppression for `set -e` errexit: conditions of if/while/until,
+;; non-last AND-OR items, negated pipelines, and function/source bodies called
+;; from those contexts must not terminate the shell on failure.
+(define current-errexit-suppressed? (make-parameter #f))

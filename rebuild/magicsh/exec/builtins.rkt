@@ -19,11 +19,18 @@
          "../env/runtime.rkt"
          "../env/process-env.rkt"
          "../env/effective.rkt"
+         "../env/fd.rkt"
+         "../posix/options.rkt"
+         "../syntax/word-expand.rkt"
          "context.rkt"
+         "host.rkt"
          "io.rkt"
          "control.rkt"
+         "../posix/common.rkt"
          "builtin-test.rkt"
-         "builtin-jobs.rkt")
+         "builtin-jobs.rkt"
+         "../posix/builtins.rkt"
+         "../posix/printf.rkt")
 
 (provide
  builtin-handler
@@ -33,17 +40,14 @@
  builtin-test builtin-bracket
  builtin-source builtin-eval builtin-set builtin-shift
  builtin-break builtin-continue builtin-return builtin-exit builtin-help
- builtin-jobs builtin-fg builtin-bg builtin-wait builtin-kill)
+ builtin-jobs builtin-fg builtin-bg builtin-wait builtin-kill
+ builtin-exec builtin-command builtin-read builtin-getopts
+ builtin-umask builtin-readonly builtin-times builtin-hash builtin-printf
+ builtin-trap builtin-alias builtin-unalias builtin-type)
 
 (define colon-id (string->symbol ":"))
 (define bracket-id (string->symbol "["))
 (define dot-id (string->symbol "."))
-
-(define (write-out ctx v)
-  (io-write (sh-ctx-io ctx) v))
-
-(define (write-err ctx v)
-  (io-write-err (sh-ctx-io ctx) v))
 
 ;; ── observation commands ──────────────────────────────────────────────
 
@@ -107,56 +111,168 @@
 
 ;; ── configuration-affecting commands ───────────────────────────────────
 
-(define name=value-rx #px"^([A-Za-z_][A-Za-z0-9_]*)=(.*)$")
-(define name-only-rx #px"^[A-Za-z_][A-Za-z0-9_]*$")
+(define (print-exported-vars ctx cfg)
+  (for ([name (in-list (config-env-exports cfg))])
+    (define raw (config-env-var-entry cfg name))
+    (write-out ctx
+               (cond
+                 [(and raw (not (config-tombstone? raw)))
+                  (format "export ~a=~a\n" name raw)]
+                 [else (format "export ~a\n" name)]))))
 
 (define (builtin-export argv ctx)
-  (define-values (cfg ok?)
-    (for/fold ([cfg (sh-ctx-config ctx)] [ok? #t])
-              ([arg (in-list argv)])
-      (define m (regexp-match name=value-rx arg))
-      (cond
-        [m
-         (values (config-env-set-exported-var cfg (cadr m) (caddr m))
-                 ok?)]
-        [(regexp-match? name-only-rx arg)
-         (values (config-env-set-exported cfg arg #t) ok?)]
-        [else
-         (write-err ctx (format "export: invalid name: ~a\n" arg))
-         (values cfg #f)])))
-  (define ctx* (sh-ctx-with-config ctx cfg))
-  (define ctx-e (if (pair? argv)
-                    (sh-ctx-add-effect ctx* 'config/export argv)
-                    ctx*))
-  (values ctx-e (if ok? 0 1)))
+  (cond
+    [(null? argv)
+     (print-exported-vars ctx (sh-ctx-config ctx))
+     (values ctx 0)]
+    [else
+     (define-values (cfg ok?)
+       (for/fold ([cfg (sh-ctx-config ctx)] [ok? #t])
+                 ([arg (in-list argv)])
+         (define m (regexp-match name=value-rx arg))
+         (cond
+           [m
+            (with-handlers ([readonly-error?
+                             (λ (e)
+                               (write-err ctx (readonly-error-message e "export"))
+                               (values cfg #f))])
+              (values (config-env-set-exported-var cfg (cadr m) (caddr m))
+                      ok?))]
+           [(regexp-match? name-only-rx arg)
+            (values (config-env-set-exported cfg arg #t) ok?)]
+           [else
+            (write-err ctx (format "export: invalid name: ~a\n" arg))
+            (values cfg #f)])))
+     (define ctx* (sh-ctx-with-config ctx cfg))
+     (define ctx-e (sh-ctx-add-effect ctx* 'config/export argv))
+     (if ok?
+         (values ctx-e 0)
+         (special-fail ctx-e 2 1))]))
 
 (define (builtin-unset argv ctx)
-  (define cfg
-    (for/fold ([cfg (sh-ctx-config ctx)]) ([arg (in-list argv)])
-      (if (and (string? arg) (positive? (string-length arg)))
-          (config-env-unset-var cfg arg)
-          cfg)))
-  (define ctx* (sh-ctx-with-config ctx cfg))
-  (define ctx-e (if (pair? argv)
-                    (sh-ctx-add-effect ctx* 'config/unset argv)
-                    ctx*))
-  (values ctx-e 0))
+  (define-values (mode args)
+    (let loop ([rest argv] [mode 'var] [seen? #f])
+      (cond
+        [(null? rest) (values mode '())]
+        [(and (not seen?) (string=? (car rest) "--"))
+         (loop (cdr rest) mode #t)]
+        [(and (not seen?) (string=? (car rest) "-v"))
+         (loop (cdr rest) 'var #t)]
+        [(and (not seen?) (string=? (car rest) "-f"))
+         (loop (cdr rest) 'func #t)]
+        [(and (not seen?) (string-prefix? (car rest) "-"))
+         (write-err ctx (format "unset: invalid option: ~a\n" (car rest)))
+         (values 'error '())]
+        [else (values mode rest)])))
+  (cond
+    [(eq? mode 'error) (special-fail ctx 2 2)]
+    [else
+     (define-values (cfg* ok?)
+       (for/fold ([cfg (sh-ctx-config ctx)] [ok? #t])
+                 ([arg (in-list args)])
+         (cond
+           [(not (regexp-match? name-only-rx arg))
+            (write-err ctx (format "unset: invalid name: ~a\n" arg))
+            (values cfg #f)]
+           [(eq? mode 'func)
+            (define key (string->symbol arg))
+            (values (config-env-unbind-shell-command
+                     (config-env-remove-def cfg key) arg)
+                    ok?)]
+           [else
+            (with-handlers ([readonly-error?
+                             (λ (e)
+                               (write-err ctx (readonly-error-message e "unset"))
+                               (values cfg #f))])
+              (values (config-env-unset-var cfg arg) ok?))])))
+     (define ctx* (sh-ctx-with-config ctx cfg*))
+     (define ctx-e (if (pair? args)
+                       (sh-ctx-add-effect ctx* 'config/unset args)
+                       ctx*))
+     (if ok?
+         (values ctx-e 0)
+         (special-fail ctx-e 2 1))]))
 
 ;; ── positional parameters ─────────────────────────────────────────────
 
+(define (print-shell-options ctx rt)
+  (for ([opt (in-list (shell-option-names))])
+    (write-out ctx
+               (format "~a ~a\n" opt
+                       (if (shell-option-enabled? rt opt) "on" "off")))))
+
 (define (builtin-set argv ctx)
-  (define rt (sh-ctx-runtime ctx))
+  (define rt0 (sh-ctx-runtime ctx))
   (cond
     [(null? argv)
      (define cfg (sh-ctx-config ctx))
      (for ([name (in-list (config-env-var-keys cfg))])
        (write-out ctx (format "~a=~a\n" name (config-env-var cfg name))))
      (values ctx 0)]
-    [(string=? (car argv) "--")
-     (values (sh-ctx-with-runtime ctx (runtime-env-with-args rt (cdr argv))) 0)]
     [else
-     (write-err ctx (format "set: unsupported argument: ~a\n" (car argv)))
-     (values ctx 1)]))
+     (let loop ([rest argv]
+                [rt rt0]
+                [rev-args '()]
+                [args-mode? #f]
+                [ok? #t])
+       (cond
+         [(null? rest)
+          (define rt* (if args-mode?
+                          (runtime-env-with-args rt (reverse rev-args))
+                          rt))
+          (define ctx* (sh-ctx-with-runtime ctx rt*))
+          (if ok?
+              (values ctx* 0)
+              (special-fail ctx* 2 2))]
+         [(and (not args-mode?) (string=? (car rest) "--"))
+          (loop (cdr rest) rt '() #t ok?)]
+         [(and (not args-mode?)
+               (> (string-length (car rest)) 1)
+               (memv (string-ref (car rest) 0) '(#\- #\+)))
+          (define arg (car rest))
+          (define enable? (char=? (string-ref arg 0) #\-))
+          (cond
+            [(or (string=? arg "-o") (string=? arg "+o"))
+             (cond
+               [(null? (cdr rest))
+                (print-shell-options ctx rt)
+                (loop '() rt rev-args args-mode? ok?)]
+               [else
+                (define opt-name (cadr rest))
+                (define opt (shell-option-name-from-long opt-name))
+                (cond
+                  [opt
+                   (loop (cddr rest)
+                         (runtime-env-with-shell-option rt opt enable?)
+                         rev-args args-mode? ok?)]
+                  [else
+                   (write-err ctx (format "set: unknown option: ~a\n" opt-name))
+                   (loop (cddr rest) rt rev-args args-mode? #f)])])]
+            [else
+             (define chars (string->list (substring arg 1)))
+             (define (apply-flags chars rt ok?)
+               (cond
+                 [(null? chars) (values rt ok?)]
+                 [(char=? (car chars) #\o)
+                  ;; Support combined `-o` followed by option name in the
+                  ;; next loop iteration is not possible for attached form;
+                  ;; accept `set -o pipefail` above and reject `-opipefail`.
+                  (write-err ctx "set: option name required after -o\n")
+                  (apply-flags (cdr chars) rt #f)]
+                 [else
+                  (define opt (shell-option-name-from-letter (car chars)))
+                  (if opt
+                      (apply-flags (cdr chars)
+                                   (runtime-env-with-shell-option rt opt enable?)
+                                   ok?)
+                      (begin
+                        (write-err ctx (format "set: invalid option: ~a\n"
+                                               (car chars)))
+                        (apply-flags (cdr chars) rt #f)))]))
+             (define-values (rt* ok?*) (apply-flags chars rt ok?))
+             (loop (cdr rest) rt* rev-args args-mode? ok?*)])]
+         [else
+          (loop (cdr rest) rt (cons (car rest) rev-args) #t ok?)]))]))
 
 (define (builtin-shift argv ctx)
   (define n
@@ -172,7 +288,8 @@
      (write-err ctx (format "shift: invalid count: ~a\n" (car argv)))
      (values ctx 1)]
     [(> n (length cur))
-     (values ctx 1)]
+     (write-err ctx "shift: can't shift that many\n")
+     (special-fail ctx 2 1)]
     [else
      (values (sh-ctx-with-runtime ctx
                                   (runtime-env-with-args rt (list-tail cur n)))
@@ -195,20 +312,20 @@
   (define depth (current-loop-depth))
   (define n (parse-positive-count (and (pair? argv) (car argv)) "break" ctx))
   (cond
-    [(not n) (values ctx 1)]
+    [(not n) (special-fail ctx 2 1)]
     [(<= depth 0)
      (write-err ctx "break: only meaningful in a for, while, or until loop\n")
-     (values ctx 1)]
+     (special-fail ctx 2 1)]
     [else (raise-break! (min n depth) ctx)]))
 
 (define (builtin-continue argv ctx)
   (define depth (current-loop-depth))
   (define n (parse-positive-count (and (pair? argv) (car argv)) "continue" ctx))
   (cond
-    [(not n) (values ctx 1)]
+    [(not n) (special-fail ctx 2 1)]
     [(<= depth 0)
      (write-err ctx "continue: only meaningful in a for, while, or until loop\n")
-     (values ctx 1)]
+     (special-fail ctx 2 1)]
     [else (raise-continue! (min n depth) ctx)]))
 
 (define (builtin-return argv ctx)
@@ -222,10 +339,10 @@
   (cond
     [(<= (current-return-depth) 0)
      (write-err ctx "return: can only return from a function or sourced script\n")
-     (values ctx 1)]
+     (special-fail ctx 2 1)]
     [(not valid?)
      (write-err ctx "return: numeric argument required\n")
-     (values ctx 2)]
+     (special-fail ctx 2 2)]
     [else (raise-return! code ctx)]))
 
 (define (builtin-exit argv ctx)
@@ -239,10 +356,11 @@
            (begin
              (write-err ctx "exit: numeric argument required\n")
              2))]))
+  (define ctx* (run-exit-trap ctx code))
   (raise (shell-exit (format "exit ~a" code)
                      (current-continuation-marks)
                      code
-                     ctx)))
+                     ctx*)))
 
 ;; ── source / eval ─────────────────────────────────────────────────────
 
@@ -250,7 +368,7 @@
   (cond
     [(null? argv)
      (write-err ctx "source: filename argument required\n")
-     (values ctx 2)]
+     (special-fail ctx 2 2)]
     [else
      (define file (car argv))
      (define cwd (runtime-env-cwd (sh-ctx-runtime ctx)))
@@ -258,10 +376,10 @@
      (cond
        [(directory-exists? src-path)
         (write-err ctx (format "source: ~a: Is a directory\n" file))
-        (values ctx 1)]
+        (special-fail ctx 2 1)]
        [(not (file-exists? src-path))
         (write-err ctx (format "source: ~a: No such file or directory\n" file))
-        (values ctx 1)]
+        (special-fail ctx 2 1)]
        [else
         (define source (file->string src-path))
         (define rt (sh-ctx-runtime ctx))
@@ -289,7 +407,58 @@
 (define (builtin-eval argv ctx)
   (cond
     [(null? argv) (values ctx 0)]
-    [else (sh-ctx-eval-source ctx (string-join argv " "))]))
+    [else
+     (with-handlers
+         ([(λ (e)
+             (and (exn:fail? e)
+                  (not (shell-exit? e))
+                  (not (shell-return? e))
+                  (not (shell-break? e))
+                  (not (shell-continue? e))
+                  (not (shell-expansion-error? e))))
+           (λ (e)
+             (write-err ctx (format "eval: ~a\n" (exn-message e)))
+             (special-fail ctx 2 2))])
+       (sh-ctx-eval-source ctx (string-join argv " ")))]))
+
+;; ── exec ──────────────────────────────────────────────────────────────
+
+(define (builtin-exec argv ctx)
+  (cond
+    [(null? argv)
+     ;; POSIX `exec` without a command persistently applies this command's
+     ;; shell-level redirections (the stage-io fd table already reflects them).
+     (define fds (io-fds (sh-ctx-io ctx)))
+     (define rt* (runtime-env-with-fd-table (sh-ctx-runtime ctx) fds))
+     (values (sh-ctx-with-runtime ctx rt*) 0)]
+    [else
+     (define host (sh-ctx-host ctx))
+     (define exec-replace (host-exec-replace host))
+     (cond
+       [(not (procedure? exec-replace))
+        (write-err ctx "exec: host does not support process replacement\n")
+        (special-fail ctx 126 126)]
+       [else
+        (define cfg (sh-ctx-config ctx))
+        (define rt (sh-ctx-runtime ctx))
+        (define env (effective-process-env cfg rt))
+        (define cwd (runtime-env-cwd rt))
+        (define fds (io-fds (sh-ctx-io ctx)))
+        (with-handlers
+            ([exn:fail?
+              (λ (e)
+                (write-err ctx (format "exec: ~a\n" (exn-message e)))
+                (define code
+                  (if (regexp-match? #rx"not found" (exn-message e)) 127 126))
+                (special-fail ctx code code))])
+          (if (procedure-arity-includes? exec-replace 4)
+              (exec-replace argv env cwd fds)
+              (exec-replace argv env cwd))
+          ;; exec-replace only returns if replacement failed silently.
+          (values ctx 1))])]))
+
+(define (builtin-command argv ctx)
+  ((make-builtin-command builtin-handler) argv ctx))
 
 ;; ── help ──────────────────────────────────────────────────────────────
 
@@ -297,7 +466,12 @@
   (string-append
    "magicsh rebuild builtins: echo pwd cd export unset true false :\n"
    "  test [ expr | set -- args... shift [n] | source FILE [args] | eval ARGS...\n"
-   "  break [n] continue [n] return [code] exit [code] help\n"))
+   "  break [n] continue [n] return [code] exit [code] exec CMD [ARG...]\n"
+   "  command [-p|-v|-V] ... read [-r] [VAR...] getopts OPTSTRING VAR [ARG...]\n"
+   "  umask [MODE] readonly [NAME[=VALUE]...] times hash [-r] [NAME...] printf FORMAT [ARG...]\n"
+   "  trap [ACTION] COND... | trap -l | trap -p | alias [NAME[=VALUE]...] | unalias [-a] NAME...\n"
+   "  type NAME...\n"
+   "  help\n"))
 
 (define (builtin-help _argv ctx)
   (write-out ctx help-text)
@@ -307,7 +481,8 @@
 
 (define builtin-handlers
   (make-immutable-hash
-   (list (cons 'echo builtin-echo)
+   (append
+    (list (cons 'echo builtin-echo)
          (cons 'pwd builtin-pwd)
          (cons 'cd builtin-cd)
          (cons 'export builtin-export)
@@ -326,12 +501,16 @@
          (cons 'continue builtin-continue)
          (cons 'return builtin-return)
          (cons 'exit builtin-exit)
+         (cons 'exec builtin-exec)
          (cons 'help builtin-help)
          (cons 'jobs builtin-jobs)
          (cons 'fg builtin-fg)
          (cons 'bg builtin-bg)
          (cons 'wait builtin-wait)
-         (cons 'kill builtin-kill))))
+         (cons 'kill builtin-kill)
+         (cons 'printf builtin-printf)
+         (cons 'type builtin-type))
+    (posix-builtin-entries (λ (id) (hash-ref builtin-handlers id #f))))))
 
 (define builtin-ids (map car (hash->list builtin-handlers)))
 

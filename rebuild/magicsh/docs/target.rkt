@@ -12,6 +12,8 @@
 ;;;        -> async man(1) lookup
 ;;;   'sexp-builtin
 ;;;        -> local static docs for magicsh s-exp API
+;;;   'racket-local
+;;;        -> local Racket definition snippet from current input/session
 ;;;   'racket-library
 ;;;        -> async setup/xref + bluebox + HTML lookup
 
@@ -20,6 +22,10 @@
          racket/string
          "../env/config.rkt"
          "../env/command-spec.rkt"
+         "../racket/source.rkt"
+         "../racket/analysis.rkt"
+         "../racket/local-docs.rkt"
+         "../racket/pool.rkt"
          "command-docs.rkt")
 
 (provide
@@ -79,32 +85,34 @@
 ;; This is deliberately heuristic and handles incomplete input.
 (define (shell-segments line)
   (define n (string-length line))
-  (define segs '())
-  (define seg-start 0)
-  (define quote-ch #f)
-  (define i 0)
-  (define (flush! end)
-    (unless (= seg-start end)
-      (set! segs (cons (list seg-start end) segs))))
-  (let loop ()
-    (when (< i n)
-      (define ch (string-ref line i))
+  (define (flush segs seg-start end)
+    (if (= seg-start end)
+        segs
+        (cons (list seg-start end) segs)))
+  (define-values (segs _seg-start _quote-ch)
+    (let loop ([i 0] [seg-start 0] [quote-ch #f] [segs '()])
       (cond
-        [quote-ch
+        [(>= i n)
+         (values (flush segs seg-start n) seg-start quote-ch)]
+        [else
+         (define ch (string-ref line i))
          (cond
-           [(and (char=? ch #\\) (< (add1 i) n)) (set! i (+ i 2))]
-           [(char=? ch quote-ch) (set! quote-ch #f) (set! i (add1 i))]
-           [else (set! i (add1 i))])]
-        [(and (char=? ch #\\) (< (add1 i) n)) (set! i (+ i 2))]
-        [(or (char=? ch #\') (char=? ch #\"))
-         (set! quote-ch ch) (set! i (add1 i))]
-        [(delimiter? shell-command-ops ch)
-         (flush! i)
-         (set! i (add1 i))
-         (set! seg-start i)]
-        [else (set! i (add1 i))])
-      (loop)))
-  (flush! n)
+           [quote-ch
+            (cond
+              [(and (char=? ch #\\) (< (add1 i) n))
+               (loop (+ i 2) seg-start quote-ch segs)]
+              [(char=? ch quote-ch)
+               (loop (add1 i) seg-start #f segs)]
+              [else
+               (loop (add1 i) seg-start quote-ch segs)])]
+           [(and (char=? ch #\\) (< (add1 i) n))
+            (loop (+ i 2) seg-start quote-ch segs)]
+           [(or (char=? ch #\') (char=? ch #\"))
+            (loop (add1 i) seg-start ch segs)]
+           [(delimiter? shell-command-ops ch)
+            (loop (add1 i) (add1 i) #f (flush segs seg-start i))]
+           [else
+            (loop (add1 i) seg-start #f segs)])])))
   (reverse segs))
 
 (define (segment-at line col)
@@ -192,10 +200,63 @@
         (local-target name (command-spec-kind spec) 'shell lines
                       (hash 'spec-kind (command-spec-kind spec)))])]))
 
-(define (docs-target-for-sexp-name cfg name modules)
+(define (normalize-def-key k)
+  (if (string? k) k (format "~a" k)))
+
+(define (local-defs-from-analysis text src)
+  (if (not (and text src))
+      (hash)
+      (let ([raw
+             (with-handlers ([exn? (λ (_) (hash))])
+               (define entries (module-analysis-entries src))
+               (if entries
+                   (local-defs-of-entries text entries)
+                   (local-defs-of-forms (module-analysis-forms src))))])
+        (for/hash ([(k v) (in-hash raw)])
+          (values (normalize-def-key k) v)))))
+
+;; Merge session-recorded definition snippets with definitions in the current
+;; input text (current text wins for the same name).  `src` is the already
+;; parsed analysis for `text` so the source is not parsed twice per query.
+(define (merged-local-defs text src session-defs)
+  (define base
+    (if (hash? session-defs)
+        (for/hash ([(k v) (in-hash session-defs)])
+          (values (normalize-def-key k) v))
+        (hash)))
+  (define from-text (local-defs-from-analysis text src))
+  (for/fold ([h base]) ([(k v) (in-hash from-text)])
+    (hash-set h k v)))
+
+(define (safe-binding-module m)
+  (cond
+    [(symbol? m) m]
+    [(path? m) (list 'file (path->string m))]
+    [(string? m) (list 'file m)]
+    [else m]))
+
+(define (docs-target-for-sexp-name cfg name modules
+                                   #:text [text #f]
+                                   #:session-defs [session-defs (hash)]
+                                   #:specs [specs '()]
+                                   #:base-dir [base-dir (current-directory)]
+                                   #:cache [cache #f])
   (define sym (with-handlers ([exn? (λ (_) #f)])
                 (string->symbol name)))
   (define spec (and sym (config-env-def cfg sym)))
+  (define src
+    (if (and text (not (string=? text "")))
+        (with-handlers ([exn:fail? (λ (_) #f)])
+          (analyze-source #f text))
+        #f))
+  (define defs (merged-local-defs text src session-defs))
+  (define text-specs (if src (module-analysis-specs src) '()))
+  (define text-requires (if src (module-analysis-requires src) '()))
+  (define all-specs (remove-duplicates (append text-specs specs) equal?))
+  (define binding
+    (and (pair? all-specs)
+         (with-handlers ([exn:fail? (λ (_) #f)])
+           (spec-binding-of name all-specs base-dir #f cache))))
   (cond
     [spec
      (define lines (command-spec-local-lines spec))
@@ -203,19 +264,38 @@
          (local-target name (command-spec-kind spec) 'sexp lines
                        (hash 'def sym))
          (doc-target name 'racket-library 'sexp #f
-                     (hash 'modules modules)))]
+                     (hash 'modules (list 'racket/base 'racket))))]
+    [(hash-ref defs name #f)
+     => (λ (snippet)
+          (define lines
+            (append (list name "── 本地定义 ──")
+                    (string-split snippet "\n" #:trim? #f)))
+          (local-target name 'racket-local 'sexp lines
+                        (hash 'local-name name)))]
     [(sexp-builtin-doc-lines name)
      => (λ (lines)
           (local-target name 'sexp-builtin 'sexp lines (hash)))]
     [else
+     (define query-name (if binding (cadr binding) name))
+     (define binding-module (and binding (safe-binding-module (car binding))))
      (define mods
        (remove-duplicates
-        (append (list 'racket/base 'racket)
-                (filter (λ (m) (or (symbol? m) (pair? m))) modules))))
+        (append (if binding-module (list binding-module) '())
+                text-requires
+                (filter (λ (m) (or (symbol? m) (pair? m))) modules)
+                (list 'racket/base 'racket))
+        equal?))
      (doc-target name 'racket-library 'sexp #f
-                 (hash 'modules mods))]))
+                 (hash 'query-name query-name
+                       'modules mods
+                       'binding binding))]))
 
-(define (docs-target-at mode line col cfg modules)
+(define (docs-target-at mode line col cfg modules
+                        #:text [text #f]
+                        #:session-defs [session-defs (hash)]
+                        #:specs [specs '()]
+                        #:base-dir [base-dir (current-directory)]
+                        #:cache [cache #f])
   (unless (memq mode '(shell sexp))
     (error 'docs-target-at "expected shell or sexp mode, got: ~s" mode))
   (define word
@@ -225,4 +305,9 @@
   (cond
     [(or (not word) (string=? word "")) #f]
     [(eq? mode 'shell) (docs-target-for-shell-name cfg word)]
-    [else (docs-target-for-sexp-name cfg word modules)]))
+    [else (docs-target-for-sexp-name cfg word modules
+                                     #:text text
+                                     #:session-defs session-defs
+                                     #:specs specs
+                                     #:base-dir base-dir
+                                     #:cache cache)]))

@@ -27,10 +27,10 @@
 (define (exception-notice e)
   (format "magicsh: ~a" (exn-message e)))
 
-(define (collect-notices exception-box read-err-lines)
+(define (collect-notices exception-message read-err-lines)
   (define stderr-lines (read-err-lines))
-  (if (unbox exception-box)
-      (cons (unbox exception-box) stderr-lines)
+  (if exception-message
+      (cons exception-message stderr-lines)
       stderr-lines))
 
 ;; Run shell source in a foreground lease.  Returns
@@ -38,14 +38,12 @@
 (define (lease-run-command lease term sess source)
   (define-values (io* read-err-lines)
     (make-error-capturing-io (session-io sess)))
-  (define exception-box (box #f))
-  (define-values (sess* status exit-code)
+  (define-values (sess* status exit-code exception-message)
     (with-handlers
         ([(λ (e) (shell-signaled? e)) (λ (e) (raise e))]
          [exn:fail?
           (λ (e)
-            (set-box! exception-box (exception-notice e))
-            (values sess 1 #f))])
+            (values sess 1 #f (exception-notice e)))])
       (define-values (sess1 status1 exit-code1)
         (lease-run! lease
                     (λ ()
@@ -53,8 +51,8 @@
                         (session-run-source sess source #:io io*))
                       (values s2 st (effects-shell-exit-code fx)))))
       (with-handlers ([exn? void]) (terminal-update-size! term))
-      (values sess1 status1 exit-code1)))
-  (define notices (collect-notices exception-box read-err-lines))
+      (values sess1 status1 exit-code1 #f)))
+  (define notices (collect-notices exception-message read-err-lines))
   (values sess* status exit-code notices))
 
 ;; Run s-expression source in a foreground lease.  Returns
@@ -62,14 +60,12 @@
 (define (lease-run-sexp lease term sess source)
   (define-values (io* read-err-lines)
     (make-error-capturing-io (session-io sess)))
-  (define exception-box (box #f))
-  (define-values (sess* status vals exit-code)
+  (define-values (sess* status vals exit-code exception-message)
     (with-handlers
         ([(λ (e) (shell-signaled? e)) (λ (e) (raise e))]
          [exn:fail?
           (λ (e)
-            (set-box! exception-box (exception-notice e))
-            (values sess 1 '() #f))])
+            (values sess 1 '() #f (exception-notice e)))])
       (define-values (sess1 status1 vals1 exit-code1)
         (lease-run! lease
                     (λ ()
@@ -77,6 +73,6 @@
                         (session-eval-sexp sess source #:io io*))
                       (values s2 st vs (effects-shell-exit-code fx)))))
       (with-handlers ([exn? void]) (terminal-update-size! term))
-      (values sess1 status1 vals1 exit-code1)))
-  (define notices (collect-notices exception-box read-err-lines))
+      (values sess1 status1 vals1 exit-code1 #f)))
+  (define notices (collect-notices exception-message read-err-lines))
   (values sess* status vals exit-code notices))

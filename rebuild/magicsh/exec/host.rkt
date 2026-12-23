@@ -20,13 +20,16 @@
  make-host
  default-host)
 
-(struct host (spawn-external process-ops) #:transparent)
+(struct host (spawn-external process-ops exec-replace) #:transparent)
 
-(define (make-host spawn-external [process-ops #f])
+(define (make-host spawn-external [process-ops #f] [exec-replace #f])
   (unless (procedure? spawn-external)
     (error 'make-host "spawn-external must be a procedure"))
   (unless (or (not process-ops) (process-ops? process-ops))
     (error 'make-host "process-ops must be process-ops or #f"))
-  (host spawn-external process-ops))
+  (unless (or (not exec-replace) (procedure? exec-replace))
+    (error 'make-host "exec-replace must be a procedure or #f"))
+  (host spawn-external process-ops exec-replace))
 
-(define default-host (host linux-spawn-external linux-process-ops))
+(define default-host
+  (host linux-spawn-external linux-process-ops linux-exec-replace!))

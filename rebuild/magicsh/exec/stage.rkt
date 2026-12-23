@@ -13,8 +13,12 @@
          racket/port
          "../env/config.rkt"
          "../env/runtime.rkt"
+         "../env/fd.rkt"
+         "../posix/options.rkt"
+         "assign.rkt"
          "context.rkt"
-         "io.rkt")
+         "io.rkt"
+         "../syntax/word-expand.rkt")
 
 (provide
  bytes-reader
@@ -48,16 +52,76 @@
         [(output-port? p) (close-output-port p)]))))
 
 ;; Build a stage IO by applying expanded redirections left-to-right over base
-;; callbacks.  Opened ports are flushed/closed after thunk returns.
+;; callbacks and the shell fd table.  Supports arbitrary fd redirections and
+;; preserves ports retained by persistent `exec` redirections in the returned
+;; context.
 (define (call-with-stage-io ctx expanded-redirs
-                            base-read base-write base-err top-io thunk)
+                            base-read base-write base-err top-io thunk
+                            #:read-buffer [shared-read-buf #f])
+  (define read-buf (or shared-read-buf (io-new-read-buffer)))
+  (define umask (runtime-env-umask (sh-ctx-runtime ctx)))
+  (define file-mode (bitwise-and #o666 (bitwise-not umask)))
+  (define table
+    (make-hash
+     (hash->list
+      (merge-fd-tables (runtime-env-fd-table (sh-ctx-runtime ctx))
+                       (io-fds top-io)))))
   (define rfun base-read)
   (define wfun base-write)
   (define efun base-err)
   (define opened '())
-  (define stdout-redirected? #f)
   (define redir-applied? #f)
+  (define result #f)
   (define (remember p) (set! opened (cons p opened)) p)
+  (define (base-read-fn fd)
+    (if (= fd 0) base-read
+        (error 'magicsh "fd ~a is not open for reading" fd)))
+  (define (base-write-fn fd)
+    (cond
+      [(= fd 1) base-write]
+      [(= fd 2) base-err]
+      [else (error 'magicsh "fd ~a is not open for writing" fd)]))
+  (define (entry-read-fn e)
+    (case (fd-entry-kind e)
+      [(open) (fd-entry-read-fn e)]
+      [(base) (base-read-fn (fd-entry-target e))]
+      [(closed) (λ () eof)]))
+  (define (entry-write-fn e)
+    (case (fd-entry-kind e)
+      [(open) (fd-entry-write-fn e)]
+      [(base) (base-write-fn (fd-entry-target e))]
+      [(closed) (λ (_v) (void))]))
+  (define (install-entry! fd e)
+    (hash-set! table fd e)
+    (cond
+      [(= fd 0)
+       (set! read-buf (io-new-read-buffer))
+       (set! rfun (or (entry-read-fn e)
+                      (error 'magicsh "fd 0 redirection is not readable")))]
+      [(= fd 1)
+       (set! wfun (or (entry-write-fn e)
+                      (error 'magicsh "fd 1 redirection is not writable")))]
+      [(= fd 2)
+       (set! efun (or (entry-write-fn e)
+                      (error 'magicsh "fd 2 redirection is not writable")))]
+      [else (void)]))
+  ;; Apply persistent fd table entries for the standard streams first.
+  (for ([fd (in-list '(0 1 2))])
+    (define e (hash-ref table fd #f))
+    (when e
+      (cond
+        [(= fd 0)
+         ;; Inherited open fd0 shares the parent's read-ahead buffer (passed
+         ;; via #:read-buffer); do not reset it here or buffered lines are
+         ;; lost between nested stages/loop iterations.
+         (set! rfun (or (entry-read-fn e)
+                        (error 'magicsh "fd 0 is not readable")))]
+        [(= fd 1)
+         (set! wfun (or (entry-write-fn e)
+                        (error 'magicsh "fd 1 is not writable")))]
+        [(= fd 2)
+         (set! efun (or (entry-write-fn e)
+                        (error 'magicsh "fd 2 is not writable")))])))
   (for ([r (in-list expanded-redirs)])
     (set! redir-applied? #t)
     (define kind (car r))
@@ -65,73 +129,85 @@
     (define val (caddr r))
     (case kind
       [(in)
-       (unless (= fd 0) (error 'magicsh "unsupported input fd ~a" fd))
        (define p (remember (open-input-file (resolve-stage-path ctx val))))
-       (set! rfun (λ () (read-bytes 65536 p)))]
+       (install-entry! fd
+                       (fd-open-entry p #f
+                                      (λ () (read-bytes 65536 p))
+                                      #f))]
       [(inout)
        (define-values (pin pout)
-         (open-input-output-file (resolve-stage-path ctx val) #:exists 'can-update))
+         (open-input-output-file (resolve-stage-path ctx val)
+                                 #:exists 'can-update
+                                 #:permissions file-mode))
        (remember pin)
        (remember pout)
-       (cond
-         [(= fd 0) (set! rfun (λ () (read-bytes 65536 pin)))]
-         [(= fd 1)
-          (set! wfun (λ (v) (io-write-value! pout v)))
-          (set! stdout-redirected? #t)]
-         [(= fd 2)
-          (set! efun (λ (v) (io-write-value! pout v)))]
-         [else (error 'magicsh "unsupported inout fd ~a" fd)])]
-      [(out append)
+       (install-entry! fd
+                       (fd-open-entry pin pout
+                                      (λ () (read-bytes 65536 pin))
+                                      (λ (v) (io-write-value! pout v))))]
+      [(out clobber append)
+       (define path (resolve-stage-path ctx val))
+       (when (and (eq? kind 'out)
+                  (shell-option-enabled? (sh-ctx-runtime ctx) 'noclobber)
+                  (file-exists? path)
+                  (not (directory-exists? path)))
+         (raise-expansion-error!
+          (format "cannot overwrite existing file: ~a" val) 1))
        (define p
          (remember
-          (open-output-file (resolve-stage-path ctx val)
-                            #:exists (if (eq? kind 'append) 'append 'truncate))))
-       (define wf (λ (v) (io-write-value! p v)))
-       (cond
-         [(= fd 1)
-          (set! wfun wf)
-          (set! stdout-redirected? #t)]
-         [(= fd 2) (set! efun wf)]
-         [else (error 'magicsh "unsupported output fd ~a" fd)])]
+          (open-output-file path
+                            #:exists (if (eq? kind 'append) 'append 'truncate)
+                            #:permissions file-mode)))
+       (install-entry! fd
+                       (fd-open-entry #f p
+                                      #f
+                                      (λ (v) (io-write-value! p v))))]
+      [(heredoc)
+       (install-entry! fd
+                       (fd-open-entry #f #f
+                                      (bytes-reader (string->bytes/utf-8 val))
+                                      #f))]
       [(dup)
        (cond
          [(= val -1)
-          (cond
-            [(= fd 0) (set! rfun (λ () eof))]
-            [(= fd 1)
-             (set! wfun (λ (v) (void)))
-             (set! stdout-redirected? #t)]
-            [(= fd 2) (set! efun (λ (v) (void)))]
-            [else (error 'magicsh "unsupported fd close ~a" fd)])]
-         [(memv val '(0 1 2))
-          (define target-fn
-            (case val
-              [(0) rfun]
-              [(1) wfun]
-              [(2) efun]))
-          (cond
-            [(= fd 0) (set! rfun target-fn)]
-            [(= fd 1)
-             (set! wfun target-fn)
-             (set! stdout-redirected? #t)]
-            [(= fd 2) (set! efun target-fn)]
-            [else (error 'magicsh "unsupported redirection fd ~a" fd)])]
+          (install-entry! fd fd-closed-entry)]
          [else
-          (error 'magicsh "unsupported fd dup target ~a" val)])]))
+          (define target-entry (hash-ref table val #f))
+          (define e
+            (cond
+              [target-entry target-entry]
+              [(memv val '(0 1 2)) (fd-base-entry val)]
+              [else (error 'magicsh "bad fd ~a" val)]))
+          (install-entry! fd e)])]))
   (define stage-io
     (io rfun wfun efun
         (λ () (io-flush top-io))
         (λ () (void))
         (and (io-terminal? top-io) (not redir-applied?))
-        #f #f #f))
+        (io-in-port top-io) (io-out-port top-io) (io-err-port top-io)
+        (make-immutable-hash (hash->list table))
+        read-buf))
   (dynamic-wind
     void
-    (λ () (thunk stage-io))
     (λ ()
+      (define values*
+        (call-with-values (λ () (thunk stage-io)) list))
+      (set! result values*)
+      (apply values values*))
+    (λ ()
+      (define retained-table
+        (if (and (pair? result) (sh-ctx? (car result)))
+            (runtime-env-fd-table (sh-ctx-runtime (car result)))
+            (hash)))
+      (define retained (fd-table-retained-ports retained-table))
       (for ([p (in-list opened)])
         (with-handlers ([exn? void])
           (when (output-port? p) (flush-output p))
-          (close-port-silently! p)))
+          (unless (memq p retained)
+            (close-port-silently! p))))
+      (for ([p (in-list retained)])
+        (with-handlers ([exn? void])
+          (when (output-port? p) (flush-output p))))
       (io-flush top-io))))
 
 ;; Apply prefix assignments for a command stage (exported temporarily).
@@ -155,6 +231,6 @@
         name base-exp)]
       [else cfg])))
 
-(define (apply-standalone-assignments cfg assignments)
+(define (apply-standalone-assignments cfg rt assignments)
   (for/fold ([cfg cfg]) ([a (in-list assignments)])
-    (config-env-set-var cfg (car a) (cdr a))))
+    (assign-var cfg rt (car a) (cdr a))))

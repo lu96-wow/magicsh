@@ -13,7 +13,11 @@
  racket-context-cache-ref
  racket-context-cache-set!
  racket-context-with-require
- racket-context-add-require!)
+ racket-context-add-require!
+ racket-context-require-specs
+ racket-context-add-require-specs!
+ racket-context-local-defs
+ racket-context-record-local-defs!)
 
 ;; cache and generation are session-local mutable registers; they never enter
 ;; config snapshots.
@@ -44,6 +48,33 @@
 ;; Pure update: returns a context with the dependency recorded and the cache
 ;; generation bumped so compiled handlers are rebuilt.  The mutable compile
 ;; cache object is shared with the original context.
+;; Raw require specs (including only-in / prefix-in / rename-in wrappers) are
+;; kept in the session-local cache for completion/docs name resolution.  They
+;; are runtime data only and never enter config snapshots.
+(define (racket-context-require-specs rctx)
+  (racket-context-cache-ref rctx 'racket-require-specs '()))
+
+(define (racket-context-add-require-specs! rctx specs)
+  (define old (racket-context-require-specs rctx))
+  (define new (remove-duplicates (append old specs) equal?))
+  (racket-context-cache-set! rctx 'racket-require-specs new)
+  rctx)
+
+;; Top-level Racket definitions recorded from evaluated s-exp source, used to
+;; show local definition snippets in the docs window across submissions.
+(define (racket-context-local-defs rctx)
+  (racket-context-cache-ref rctx 'racket-local-defs (hash)))
+
+(define (racket-context-record-local-defs! rctx defs)
+  (unless (hash? defs)
+    (error 'racket-context-record-local-defs! "expected hash, got: ~s" defs))
+  (define old (racket-context-local-defs rctx))
+  (define merged
+    (for/fold ([h old]) ([(name snippet) (in-hash defs)])
+      (hash-set h (if (string? name) name (format "~a" name)) snippet)))
+  (racket-context-cache-set! rctx 'racket-local-defs merged)
+  rctx)
+
 (define (racket-context-with-require rctx dep)
   (if (member dep (racket-context-requires rctx))
       rctx

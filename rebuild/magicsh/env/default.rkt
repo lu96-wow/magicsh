@@ -7,7 +7,8 @@
 ;;; User/project configs can overlay or tombstone any of these entries.
 
 (require "config.rkt"
-         "command-spec.rkt")
+         "command-spec.rkt"
+         "../posix/builtin-meta.rkt")
 
 (provide
  default-config-env
@@ -23,7 +24,8 @@
          [sym (if (symbol? name) name (string->symbol name))])
     (cons sym
           (case kind
-            [(builtin) (make-builtin-spec sym str)]
+            [(builtin) (make-builtin-spec sym str
+                                         #:meta (builtin-special-meta sym))]
             [(external) (make-external-spec str str)]
             [else (error 'default-config-env "unknown kind: ~a" kind)]))))
 
@@ -48,6 +50,19 @@
    (def 'continue 'builtin)
    (def 'return 'builtin)
    (def 'exit 'builtin)
+   (def 'exec 'builtin)
+   (def 'command 'builtin)
+   (def 'read 'builtin)
+   (def 'getopts 'builtin)
+   (def 'umask 'builtin)
+   (def 'readonly 'builtin)
+   (def 'times 'builtin)
+   (def 'hash 'builtin)
+   (def 'printf 'builtin)
+   (def 'trap 'builtin)
+   (def 'alias 'builtin)
+   (def 'unalias 'builtin)
+   (def 'type 'builtin)
    (def 'help 'builtin)
    (def 'jobs 'builtin)
    (def 'fg 'builtin)

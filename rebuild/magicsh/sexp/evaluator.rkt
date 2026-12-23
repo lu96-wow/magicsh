@@ -27,6 +27,7 @@
          "../env/config.rkt"
          "../env/runtime.rkt"
          "../racket/context.rkt"
+         "../racket/local-docs.rkt"
          "../exec/runner.rkt"
          "../exec/compile.rkt"
          "../exec/io.rkt"
@@ -128,6 +129,26 @@
             "expected (define-sh (name params ...) body ...), (define-sh name body ...), or (define-sh name (lambda (params ...) body ...)); got: ~s"
             form)]))
 
+; Immutable evaluator state threaded through the evaluation loop.  Racket
+;; eval may call `(sh-run ...)` at arbitrary points, so the boundary needs a
+;; single cell holding the current immutable state value; all updates go
+;; through the pure transitions below.
+(struct eval-state (config runtime effects) #:transparent)
+
+(define (make-eval-state config runtime)
+  (eval-state config runtime '()))
+
+(define (eval-state-with-config st cfg)
+  (struct-copy eval-state st [config cfg]))
+
+(define (eval-state-with-runtime st rt)
+  (struct-copy eval-state st [runtime rt]))
+
+(define (eval-state-add-effects st fx)
+  (if (null? fx)
+      st
+      (struct-copy eval-state st [effects (append (eval-state-effects st) fx)])))
+
 (define (eval-sexp-source cfg rt rctx source
                           #:io [io (current-io)]
                           #:host [host default-host])
@@ -140,34 +161,45 @@
   (ensure-racket-api! rctx)
 
   (define ns (racket-context-namespace rctx))
-  (define cfg-box (box cfg))
-  (define rt-box (box rt))
-  (define fx-box (box '()))
+  (define session-cell (box (make-eval-state cfg rt)))
 
+  (define (current-state) (unbox session-cell))
+  (define (commit-state! st)
+    (set-box! session-cell st)
+    st)
+  (define (update-state! proc)
+    (commit-state! (proc (current-state))))
+  (define (set-config! cfg)
+    (update-state! (λ (st) (eval-state-with-config st cfg)))
+    cfg)
   (define (record-effect! kind detail)
-    (set-box! fx-box
-              (append (unbox fx-box) (list (effect kind detail)))))
+    (update-state! (λ (st)
+                     (eval-state-add-effects st (list (effect kind detail))))))
 
   ;; Session-local execution hook used by (sh-run ...) in evaluated code.
   (define (run-hook spec #:io [io* #f] #:host [host* #f])
+    (define st (current-state))
     (define-values (cfg1 rt1 status fx)
-      (run-source (unbox cfg-box) (unbox rt-box) rctx spec
+      (run-source (eval-state-config st) (eval-state-runtime st) rctx spec
                   #:io (or io* io)
                   #:host (or host* host)))
-    (set-box! cfg-box cfg1)
-    (set-box! rt-box rt1)
-    (unless (null? fx)
-      (set-box! fx-box (append (unbox fx-box) fx)))
+    (update-state!
+     (λ (st*)
+       (eval-state-add-effects
+        (eval-state-with-runtime
+         (eval-state-with-config st* cfg1)
+         rt1)
+        fx)))
     status)
 
   (define (env-hook)
-    (values (unbox cfg-box) (unbox rt-box) rctx))
+    (define st (current-state))
+    (values (eval-state-config st) (eval-state-runtime st) rctx))
 
   (define (config-set-hook cfg)
     (unless (config-env? cfg)
       (error 'env-use "expected config-env, got: ~s" cfg))
-    (set-box! cfg-box cfg)
-    cfg)
+    (set-config! cfg))
 
   ;; Use the IO capability's ports for Racket-level current-*-port when
   ;; available, otherwise keep the ambient ports.
@@ -194,8 +226,8 @@
   (define (handle-define-sh form)
     (define-values (header body) (normalize-define-sh-form form))
     (define cfg1
-      (apply config-env-define-sh (unbox cfg-box) header body))
-    (set-box! cfg-box cfg1)
+      (apply config-env-define-sh (eval-state-config (current-state)) header body))
+    (set-config! cfg1)
     (define name (if (symbol? header) header (car header)))
     (define spec (config-env-def cfg1 name))
     ;; Compile once in this racket-context and expose the s-exp callable in
@@ -232,8 +264,8 @@
                    "target must be a definition symbol or command-spec/ref; got: ~s"
                    v)])]))
     (define cfg1
-      (config-env-bind-shell-command (unbox cfg-box) name target))
-    (set-box! cfg-box cfg1)
+      (config-env-bind-shell-command (eval-state-config (current-state)) name target))
+    (set-config! cfg1)
     (record-effect! 'config/bind-shell-command name)
     (void))
 
@@ -245,8 +277,9 @@
              "expected (unbind-shell-command \"name\"): ~s"
              form))
     (define cfg1
-      (config-env-unbind-shell-command (unbox cfg-box) (car rest)))
-    (set-box! cfg-box cfg1)
+      (config-env-unbind-shell-command (eval-state-config (current-state))
+                                       (car rest)))
+    (set-config! cfg1)
     (record-effect! 'config/unbind-shell-command (car rest))
     (void))
 
@@ -266,6 +299,8 @@
     (for ([dep (in-list (require-form-deps form))])
       (racket-context-add-require! rctx dep)
       (record-effect! 'racket/require dep))
+    ;; Keep raw specs for completion/docs prefix-in / rename-in resolution.
+    (racket-context-add-require-specs! rctx (cdr form))
     (void))
 
   (define forms
@@ -277,6 +312,11 @@
                       'read-error)])
       (sexp-source->forms source)))
 
+  (define (invalidate-completion-namespace-cache!)
+    ;; The completion app caches namespace-mapped-symbols per racket-context;
+    ;; any evaluated form may add bindings or require modules.
+    (racket-context-cache-set! rctx 'racket-completion-namespace-symbols #f))
+
   (cond
     [(eq? forms 'read-error)
      (values cfg rt 1 '() '())]
@@ -284,12 +324,18 @@
      (let loop ([remaining forms] [results '()])
        (cond
          [(null? remaining)
-          (define cfg* (unbox cfg-box))
-          (define rt* (unbox rt-box))
-          (values cfg* rt*
-                  (runtime-env-status rt*)
+          (define st (current-state))
+          ;; Remember local Racket definition snippets for docs lookups in
+          ;; later REPL submissions (runtime-only cache, not snapshot state).
+          (with-handlers ([exn? void])
+            (racket-context-record-local-defs!
+             rctx (local-defs source)))
+          (invalidate-completion-namespace-cache!)
+          (values (eval-state-config st)
+                  (eval-state-runtime st)
+                  (runtime-env-status (eval-state-runtime st))
                   (reverse results)
-                  (unbox fx-box))]
+                  (eval-state-effects st))]
          [else
           (define form (car remaining))
           (define outcome
@@ -305,8 +351,10 @@
                       [else (racket-eval form)]))))
           (cond
             [(eq? (car outcome) 'error)
-             (define cfg* (unbox cfg-box))
-             (define rt* (runtime-env-with-status (unbox rt-box) 1))
-             (values cfg* rt* 1 (reverse results) (unbox fx-box))]
+             (define st (current-state))
+             (define rt* (runtime-env-with-status (eval-state-runtime st) 1))
+             (invalidate-completion-namespace-cache!)
+             (values (eval-state-config st) rt* 1
+                     (reverse results) (eval-state-effects st))]
             [else
              (loop (cdr remaining) (cons (cdr outcome) results))])]))]))

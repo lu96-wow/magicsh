@@ -14,6 +14,7 @@
 
 (require "../env/config.rkt"
          "../env/runtime.rkt"
+         "../jobs/table.rkt"
          "../racket/context.rkt"
          "io.rkt"
          "host.rkt"
@@ -33,6 +34,7 @@
  sh-ctx-eval-source
  sh-ctx-status
  sh-ctx-with-status
+ sh-ctx-restore-isolated
  sh-ctx-add-effect)
 
 (struct sh-ctx
@@ -80,6 +82,27 @@
     [(= status (sh-ctx-status ctx)) ctx]
     [else (sh-ctx-with-runtime ctx
                                (runtime-env-with-status (sh-ctx-runtime ctx) status))]))
+
+;; Restore parent shell state after an isolated stage/pipeline (subshell
+;; semantics).  Keep the stage result's status and effects, and preserve the
+;; shared mutable job-runtime register; do not leak config, cwd, args,
+;; shell options, or the shell fd table back to the parent.
+(define (sh-ctx-restore-isolated parent result status)
+  (define pr (sh-ctx-runtime parent))
+  (define rr (sh-ctx-runtime result))
+  (define result-extra (runtime-env-extra rr))
+  (define parent-extra (runtime-env-extra pr))
+  (define extra*
+    (if (hash-has-key? result-extra job-runtime-extra-key)
+        (hash-set parent-extra job-runtime-extra-key
+                  (hash-ref result-extra job-runtime-extra-key))
+        parent-extra))
+  (define rt* (struct-copy runtime-env pr
+                           [status status]
+                           [extra extra*]))
+  (struct-copy sh-ctx result
+               [config (sh-ctx-config parent)]
+               [runtime rt*]))
 
 (define (sh-ctx-add-effect ctx kind detail)
   (struct-copy sh-ctx ctx

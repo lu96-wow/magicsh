@@ -14,29 +14,17 @@
 (provide run!)
 
 (define (run!)
-  (define final-code 0)
-  (define term #f)
-  (define cleaned? #f)
-
-  (define (cleanup! code)
-    (unless cleaned?
-      (set! cleaned? #t)
-      (when term
-        (with-handlers ([exn? void]) (terminal-close! term))))
-    code)
-
-  ;; Install the shell signal policy BEFORE tui starts its resize monitor
-  ;; (tui saves/restores the surrounding signal mask around signalfd).
   (void (install-signal-policy!))
-
-  (set! term (terminal-open!))
-  (with-handlers
-      ([(λ (e) (shell-signaled? e))
-        (λ (e) (set! final-code (+ 128 (shell-signaled-signal e))))]
-       [(λ (_) #t)
-        (λ (e)
-          (cleanup! 1)
-          (raise e))])
-    (set! final-code (run-repl term)))
-  (void (cleanup! final-code))
+  (define term (terminal-open!))
+  (define final-code
+    (dynamic-wind
+      void
+      (λ ()
+        (with-handlers
+            ([(λ (e) (shell-signaled? e))
+              (λ (e) (+ 128 (shell-signaled-signal e)))])
+          (run-repl term)))
+      (λ ()
+        (with-handlers ([exn? void])
+          (terminal-close! term)))))
   (exit final-code))

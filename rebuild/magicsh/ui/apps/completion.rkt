@@ -19,6 +19,9 @@
          racket/string
          (prefix-in tui: tui)
          "../../env/config.rkt"
+         "../../env/runtime.rkt"
+         "../../racket/context.rkt"
+         "../../racket/completion.rkt"
          "../../session.rkt"
          "../../editor/model.rkt"
          "../../editor/state.rkt"
@@ -261,21 +264,38 @@
 
 ;; ── controller-facing actions ─────────────────────────────────────────
 
-(define sexp-completion-keywords
-  '("begin" "bind-shell-command" "cond" "define" "define-sh" "filter"
-    "format" "if" "lambda" "let" "let*" "map" "require" "sh-cmd"
-    "sh-pipe" "sh-run" "sh-seq" "string-append"))
-
-(define (completion-pool-for ctx mode)
+(define (shell-completion-pool ctx)
   (define cfg (session-config-env (ui-context-session ctx)))
-  (case mode
-    [(shell)
-     (append (config-env-binding-keys cfg)
-             (config-env-var-keys cfg))]
-    [(sexp)
-     (append (map symbol->string (config-env-def-keys cfg))
-             sexp-completion-keywords)]
-    [else '()]))
+  (append (config-env-binding-keys cfg)
+          (config-env-var-keys cfg)))
+
+;; Namespace symbol names are cached per session context and invalidated by
+;; the evaluator after each executed submission (namespace-mapped-symbols can
+;; be several thousand names after large requires).
+(define (cached-namespace-completion-names rctx)
+  (or (racket-context-cache-ref rctx 'racket-completion-namespace-symbols #f)
+      (let ([names (racket-namespace-completion-names
+                    (racket-context-namespace rctx))])
+        (racket-context-cache-set! rctx 'racket-completion-namespace-symbols names)
+        names)))
+
+;; Racket s-exp completion: namespace bindings + require exports + current
+;; input local defs/bindings/symbols + keywords/API + module paths.
+(define (sexp-completion-candidates ctx iv line col prefix)
+  (define session (ui-context-session ctx))
+  (define cfg (session-config-env session))
+  (define rctx (session-racket-context session))
+  (define rt (session-runtime-env session))
+  (define seed
+    (append (map symbol->string (config-env-def-keys cfg))
+            (cached-namespace-completion-names rctx)))
+  (racket-completion-candidates
+   (input-view-text iv) line col
+   #:prefix prefix
+   #:seed seed
+   #:session-specs (racket-context-require-specs rctx)
+   #:base-dir (runtime-env-cwd rt)
+   #:cache (racket-context-cache rctx)))
 
 (define (ui-completion-refresh st ctx)
   (define iv (ui-state-input st))
@@ -286,12 +306,23 @@
   (define line-text (input-view-line-text iv line))
   (define-values (prefix prefix-start)
     (completion-prefix-at line-text col mode))
-  (define candidates
-    (completion-filter (completion-pool-for ctx mode) prefix))
-  (define cs
-    (completion-update-state (ui-state-completion st)
-                             candidates prefix prefix-start line col))
-  (ui-state-set-completion st cs))
+  (cond
+    ;; Empty prefix can never open completion; skip all candidate-pool work on
+    ;; newline / space / bare paren edits.
+    [(string=? prefix "")
+     (ui-state-set-completion st (completion-closed-state))]
+    [else
+     (define candidates
+       (case mode
+         [(shell)
+          (completion-filter (shell-completion-pool ctx) prefix)]
+         [(sexp)
+          (sexp-completion-candidates ctx iv line col prefix)]
+         [else '()]))
+     (define cs
+       (completion-update-state (ui-state-completion st)
+                                candidates prefix prefix-start line col))
+     (ui-state-set-completion st cs)]))
 
 (define (ui-completion-open? st)
   (completion-state-open? (ui-state-completion st)))

@@ -18,7 +18,29 @@
      (cond
        [(lit? p) (lit-text p)]
        [(var? p) (string-append "$" (var-name p))]
-       [(cmdsub? p) (string-append "$[" (cmdsub-source p) "]")]
+       [(cmdsub? p) (string-append "$(" (cmdsub-source p) ")")]
+       [(param? p)
+        (define op (param-op p))
+        (define name (param-name p))
+        (define operand (param-operand p))
+        (define operand-text
+          (cond
+            [(word-token? operand) (word-token->display operand)]
+            [(string? operand) operand]
+            [else ""]))
+        (string-append
+         "${"
+         (case op
+           [(length) (string-append "#" name)]
+           [(ref) name]
+           [(trim-prefix) (string-append name "#" operand-text)]
+           [(trim-prefix-long) (string-append name "##" operand-text)]
+           [(trim-suffix) (string-append name "%" operand-text)]
+           [(trim-suffix-long) (string-append name "%%" operand-text)]
+           [(substring) (string-append name ":" operand-text)]
+           [else (string-append name (symbol->string op) operand-text)])
+         "}")]
+       [(arith-exp? p) (string-append "$((" (arith-exp-source p) "))")]
        [else ""]))
    ""))
 
@@ -27,17 +49,30 @@
   (define fd (redir-fd r))
   (cond
     [(eq? kind 'dup)
+     (define t (redir-target r))
      (format "~a>&~a" fd
+             (cond
+               [(word-token? t) (word-token->display t)]
+               [(and (exact-integer? t) (= t -1)) "-"]
+               [else t]))]
+    [(eq? kind 'heredoc)
+     (format "~a<< ~a" fd
              (let ([t (redir-target r)])
-               (if (= t -1) "-" t)))]
+               (cond
+                 [(heredoc-body? t) (word-token->display (heredoc-body-parts t))]
+                 [(word-token? t) (word-token->display t)]
+                 [else t])))]
+    [(eq? kind 'herestring)
+     (format "~a<<< ~a" fd (word-token->display (redir-target r)))]
     [else
      (define op (case kind
                   [(in) "<"]
                   [(inout) "<>"]
                   [(append) ">>"]
+                  [(clobber) ">|"]
                   [else ">"]))
      (define prefix
-       (if (and (= fd 1) (memq kind '(out append))) "" (number->string fd)))
+       (if (and (= fd 1) (memq kind '(out clobber append))) "" (number->string fd)))
      (format "~a~a ~a" prefix op
              (word-token->display (redir-target r)))]))
 
@@ -76,8 +111,8 @@
 
 (define (compound-command->display cmd)
   (define group? (eq? (compound-command-kind cmd) 'group))
-  (define open (if group? "{" "["))
-  (define close (if group? "}" "]"))
+  (define open (if group? "{" "("))
+  (define close (if group? "}" ")"))
   (string-append
    (if (compound-command-negated? cmd) "! " "")
    open " "
@@ -144,8 +179,27 @@
           (function-def-name cmd)
           (stage-command->display (function-def-body cmd))))
 
+(define (arith-command->display cmd)
+  (string-append
+   (if (arith-command-negated? cmd) "! " "")
+   "(( " (arith-command-source cmd) " ))"
+   (string-join
+    (for/list ([r (in-list (arith-command-redirs cmd))])
+      (string-append " " (redir->display r)))
+    "")))
+
+(define (arith-for-command->display cmd)
+  (string-append
+   (if (arith-for-command-negated? cmd) "! " "")
+   "for ((" (arith-for-command-init cmd) "; "
+   (arith-for-command-cond cmd) "; "
+   (arith-for-command-update cmd) ")); do "
+   (lines->display (arith-for-command-body cmd)) "; done"))
+
 (define (stage-command->display cmd)
   (cond
+    [(arith-command? cmd) (arith-command->display cmd)]
+    [(arith-for-command? cmd) (arith-for-command->display cmd)]
     [(direct-command? cmd) (direct-command->display cmd)]
     [(compound-command? cmd) (compound-command->display cmd)]
     [(if-command? cmd) (if-command->display cmd)]

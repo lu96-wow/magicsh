@@ -430,7 +430,9 @@
      (field-line "status" (format "~a" (runtime-env-status rt))
                  col-runtime 6)
      (field-line "args" (value-string (runtime-env-args rt) maxw)
-                 col-runtime 6)))
+                 col-runtime 6)
+     (field-line "options" (value-string (runtime-env-options rt) maxw)
+                 col-runtime 7)))
    (counted-section
     opts 'inherited "inherited" col-inherited
     (for/list ([p (in-list (sorted-entries inherited values))])

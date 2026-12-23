@@ -10,7 +10,8 @@
 
 (provide
  effective-process-env
- shell-var-ref)
+ shell-var-ref
+ shell-var-value)
 
 (define (stringify-value v)
   (cond
@@ -82,4 +83,18 @@
      (cond
        [derived derived]
        [(config-tombstone? raw) ""]
+       [else (hash-ref (runtime-env-inherited-env rt) name #f)])]))
+
+;; Lookup with shell "unset" semantics: a tombstoned/absent variable returns
+;; #f instead of the empty-string expansion placeholder.  Used by parameter
+;; expansion operators where unset and set-to-empty must be distinguished.
+(define (shell-var-value cfg rt name)
+  (define raw (config-env-var-entry cfg name))
+  (cond
+    [(and raw (not (config-tombstone? raw))) raw]
+    [else
+     (define derived (runtime-derived-var rt name))
+     (cond
+       [derived derived]
+       [(config-tombstone? raw) #f]
        [else (hash-ref (runtime-env-inherited-env rt) name #f)])]))

@@ -391,10 +391,12 @@
 (test-case "docs history navigation and locks through focused window keys"
   (define-values (st0 ctx _log)
     (make-test-ui default-display-profile #:rows 16 #:cols 60))
-  ;; local builtin docs for echo and pwd create two history entries
-  (define st1 (type-text st0 ctx "echo"))
+  ;; local builtin docs for echo and pwd create two history entries.
+  ;; Set input directly so completion follow does not add extra history entries
+  ;; as the default builtin list grows.
+  (define st1 (ui-state-set-input-view-text st0 "echo"))
   (define-values (st2 c2 _e2) (query-docs st1 ctx))
-  (define st3 (type-text (clear-input-text st2) c2 "pwd"))
+  (define st3 (ui-state-set-input-view-text st2 "pwd"))
   (define-values (st4 c4 _e4) (query-docs st3 c2))
   (check-equal? (docs-state-name (ui-state-docs st4)) "pwd")
   (check-equal? (length (docs-state-entries (ui-state-docs st4))) 2)
@@ -610,3 +612,26 @@
        (check-false (child-manager-ref default-child-manager pid)))
      (check-equal? (shell-signal-mask-violations) '()))
    (λ () (putenv "MAGICSH_MAN" (or old-man "")))))
+
+(test-case "sexp completion uses Racket syntax and docs follow local defs"
+  (define-values (st0 ctx _log)
+    (make-test-ui default-display-profile #:rows 20 #:cols 60))
+  (define-values (st1 ctx1 _e1) (ui-handle-key st0 ctx #\t ctrl-mods))
+  (check-equal? (input-view-mode (ui-state-input st1)) 'sexp)
+  (define st2
+    (ui-state-set-input-view-text
+     st1 "(define (my-helper x) (+ x 1))\n(my-h"))
+  (define st3 (ui-completion-refresh st2 ctx1))
+  (define cs (ui-state-completion st3))
+  (check-true (completion-state-open? cs))
+  (check-not-false (member "my-helper" (completion-state-candidates cs)))
+  ;; typed prefix itself is not selected as a fake completion candidate
+  (check-false (member "my-h" (completion-state-candidates cs)))
+  ;; docs query for the selected local definition completes synchronously
+  (define st4 (ui-docs-query-name st3 ctx1 "my-helper"))
+  (define ds (ui-state-docs st4))
+  (check-equal? (docs-state-name ds) "my-helper")
+  (check-false (docs-state-request-id ds))
+  (check-true (string-contains?
+               (string-join (docs-state-lines ds) "\n")
+               "(define (my-helper x)")))

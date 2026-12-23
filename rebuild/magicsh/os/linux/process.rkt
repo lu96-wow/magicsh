@@ -31,6 +31,7 @@
  file-actions-adddup2! file-actions-addopen! file-actions-addclose!
  file-actions-addchdir!
  spawn-process!
+ exec-process!
  wait-pid-status
  decode-raw-status decode-wait-status
  WNOHANG WUNTRACED WCONTINUED)
@@ -62,6 +63,11 @@
                               (_list i _string*/utf-8)
                               (_list i _string*/utf-8)
                               -> _int)))
+
+(define execve-sys
+  (libc-fn 'execve
+           (_fun _string*/utf-8 (_list i _string*/utf-8) (_list i _string*/utf-8)
+                 -> _int)))
 
 (define POSIX_SPAWN_SETPGROUP 2)
 (define POSIX_SPAWN_SETSIGDEF 4)
@@ -180,6 +186,11 @@
       (free attr)
       (free defs)
       (free empty-mask))))
+
+;; Replace the current process image.  Only returns on failure.
+(define (exec-process! path argv envp)
+  (define r (execve-sys path argv envp))
+  (error 'exec-process! "execve failed (~a): ~a" r path))
 
 ;; ── wait / decode ─────────────────────────────────────────────────────
 

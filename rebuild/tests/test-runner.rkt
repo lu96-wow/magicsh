@@ -13,6 +13,7 @@
          "../magicsh/env/diff.rkt"
          "../magicsh/env/snapshot.rkt"
          "../magicsh/env/effective.rkt"
+         "../magicsh/env/fd.rkt"
          "../magicsh/exec/io.rkt"
          "../magicsh/exec/host.rkt"
          "../magicsh/exec/effect.rkt"
@@ -386,3 +387,31 @@
     (capture-run default-config-env rt0 rctx "false"))
   (check-equal? status2 1)
   (check-false (effects-shell-exit-code effects2)))
+
+
+(test-case "exec replaces host process via host capability"
+  (define cfg0 (config-env-set-var default-config-env "BASE" "v"))
+  (define rt0 (initial-runtime-env #:cwd "/tmp"
+                                   #:env (hash "PATH" "/bin")))
+  (define rctx (make-racket-context))
+  (define called (box #f))
+  (define out (open-output-string))
+  (define err (open-output-string))
+  (define io (io-ports (open-input-string "") out err))
+  (define host
+    (make-host
+     (λ (_argv _env _cwd _io) 127)
+     #f
+     (λ (argv env cwd)
+       (set-box! called (list argv env cwd))
+       (raise 'exec-replaced))))
+  (define caught
+    (with-handlers ([(λ (e) (eq? e 'exec-replaced)) (λ (_e) #t)])
+      (run-source cfg0 rt0 rctx "BASE=override exec mycmd arg1"
+                  #:io io #:host host)
+      #f))
+  (check-true caught)
+  (define call (unbox called))
+  (check-equal? (car call) '("mycmd" "arg1"))
+  (check-equal? (hash-ref (cadr call) "BASE") "override")
+  (check-equal? (caddr call) "/tmp"))

@@ -132,6 +132,78 @@
      "exit [状态码]"
      "── 说明 ──"
      "退出 magicsh 会话；状态码默认当前 $?。")
+   'exec
+   '("exec"
+     "── 用法 ──"
+     "exec [CMD [ARG...]]"
+     "── 说明 ──"
+     "无命令时持久化当前 fd 重定向；有命令时用 CMD 替换当前 shell 进程镜像。")
+   'command
+   '("command"
+     "── 用法 ──"
+     "command [-p] [-v|-V] [CMD [ARG...]]"
+     "── 说明 ──"
+     "绕过 shell function 执行命令，或报告命令解析位置/类型。")
+   'read
+   '("read"
+     "── 用法 ──"
+     "read [-r] [VAR...]"
+     "── 说明 ──"
+     "从标准输入读取一行，按 IFS 切分并赋值给变量；-r 禁止反斜杠转义。")
+   'getopts
+   '("getopts"
+     "── 用法 ──"
+     "getopts OPTSTRING VAR [ARG...]"
+     "── 说明 ──"
+     "解析位置参数或显式 ARG 中的短选项，更新 VAR、OPTARG、OPTIND。")
+   'umask
+   '("umask"
+     "── 用法 ──"
+     "umask [-S] [MODE]"
+     "── 说明 ──"
+     "查看或设置文件创建掩码（八进制或符号模式），影响重定向/外部进程文件权限。")
+   'readonly
+   '("readonly"
+     "── 用法 ──"
+     "readonly [NAME[=VALUE]...]"
+     "── 说明 ──"
+     "查看或标记只读变量；只读变量存入 config metadata 并随快照保存。")
+   'times
+   '("times"
+     "── 用法 ──"
+     "times"
+     "── 说明 ──"
+     "输出 shell/子进程耗时格式的两行统计。")
+   'hash
+   '("hash"
+     "── 用法 ──"
+     "hash [-r] [NAME...]"
+     "── 说明 ──"
+     "记录或查看命令 PATH 查找结果；-r 清空缓存。")
+   'printf
+   '("printf"
+     "── 用法 ──"
+     "printf FORMAT [ARG...]"
+     "── 说明 ──"
+     "按 printf 格式输出文本，支持常用数值/字符串/转义/宽精度与格式复用。")
+   'trap
+   '("trap"
+     "── 用法 ──"
+     "trap [ACTION] COND... | trap -l | trap -p"
+     "── 说明 ──"
+     "查看或设置信号/EXIT trap；脚本自然结束、errexit 或显式 exit 时执行 EXIT trap。")
+   'alias
+   '("alias"
+     "── 用法 ──"
+     "alias [NAME[=VALUE]...]"
+     "── 说明 ──"
+     "查看或定义 shell alias；普通 simple-command alias 在命令执行前展开。")
+   'unalias
+   '("unalias"
+     "── 用法 ──"
+     "unalias [-a] NAME..."
+     "── 说明 ──"
+     "删除 alias；-a 清空全部 alias。")
    'help
    '("help"
      "── 用法 ──"
@@ -269,7 +341,14 @@
      "── 签名 ──"
      "(shell-parse source arg ...)"
      "── 说明 ──"
-     "把 shell 源码解析成 lazy sh-comp；额外的 arg 按 ~a 占位顺序替换。")
+     "把 shell 源码解析成 lazy sh-comp；额外的 arg 按 ~a 占位顺序替换。"
+     "不读取 config-env/runtime-env；未实现的语法在解析阶段失败。")
+   "shell-parse-ast"
+   '("shell-parse-ast"
+     "── 签名 ──"
+     "(shell-parse-ast source)"
+     "── 说明 ──"
+     "把 shell 源码解析成 AST；不读取环境。")
    "define-sh"
    '("define-sh"
      "── 签名 ──"

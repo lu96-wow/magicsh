@@ -45,12 +45,23 @@ env/（纯数据，可快照）             │
   default.rkt       空配置 + core builtins/external = default-config-env
   diff.rkt          纯 config-env diff 代数（不依赖序列化/codec）
   snapshot.rkt      sexpr codec / sha1 digest / snapshot envelope
-  runtime.rkt       runtime-env（cwd / inherited env / $? / args）
+  runtime.rkt       runtime-env（cwd / inherited env / $? / args / shell-state / extra）
+  shell-state.rkt   不可变 shell 运行态寄存器（options/aliases/traps/hash/
+                    getopts/umask/$0/$!/fd-table），不进快照
+  fd.rkt            shell fd table entry（存于 shell-state.fd-table，不进快照）
   process-env.rkt   进程环境边界转换（非 shell 状态）
-  effective.rkt     effective-process-env（派生给子进程的环境）
+  effective.rkt     effective-process-env + shell-var-value（unset/empty 区分）
 
 racket/（Racket 侧环境，不快照）
   context.rkt       Racket namespace + requires + session 编译缓存
+                    （含 raw require specs / 本地定义摘要的运行期缓存）
+  source.rkt        Racket 源码顶层 form / require spec / 定义扫描
+  analysis.rkt      局部绑定（lambda/let/for/match/define-sh ...）分析
+  local-docs.rkt    当前输入/会话本地定义摘要
+  lex.rkt           Racket symbol token / identifier-at
+  pool.rkt          require spec（only-in/prefix-in/rename-in）-> 导出名 + 绑定反查
+  module-index.rkt  已安装模块路径索引（require/#lang 补全）
+  completion.rkt    s-exp Racket 语法补全候选池（namespace + 当前输入 + require）
 
 os/（OS 能力边界 + Linux FFI，完全绕开 Racket subprocess/signal 机制）
   process-ops.rkt   spawn/pipe/fd/fa/wait/signal 能力 bundle（jobs 依赖）
@@ -94,9 +105,11 @@ exec/（显式执行边界）
   linux-backend.rkt 默认 Linux process-ops + spawn-external 桥接
   foreground.rkt    前台 pgrp/tty 交接 + signalfd 信号转发等待
   resolve.rkt       PATH/相对路径 executable 解析
+  lookup.rkt        command binding/alias 分类解析（pipeline/compile 共享）
   context.rkt       sh-ctx(config,runtime,rctx,io,host,invoker,source-runner,effects)
+                    + 子 shell/pipeline 状态恢复辅助
   computation.rkt   sh-comp + 组合子（seq/and/or/not/subshell/pipe/sh-bind）
-  control.rkt       break/continue/return/exit 控制流条件
+  control.rkt       break/continue/return/exit 控制流条件 + errexit 抑制
   expand.rkt        带 ctx 的运行期 word/redir 展开（cmdsub/glob/tilde）
   pipeline.rkt      管道 dispatcher：有 process-ops 走真实并发，否则顺序回退
   process-pipeline.rkt 真实 OS pipe/posix_spawn/pgroup/job 执行引擎
@@ -104,7 +117,7 @@ exec/（显式执行边界）
   transform.rkt     完整 AST -> 计算值（控制流/函数/子shell/管道）
   builtins.rkt      builtin 协议 + 核心 handlers + 注册表
                     （echo/pwd/cd/export/unset/source/eval/set/shift/
-                    break/continue/return/exit/help/true/false/:）
+                    break/continue/return/exit/exec/help/true/false/:）
   builtin-test.rkt  test / [ 谓词表达式求值器
   builtin-jobs.rkt  jobs/fg/bg/wait/kill 作业控制适配
   compile.rkt       command-spec -> handler；sh-def/composition 在 racket-context
@@ -145,7 +158,24 @@ ui/
     notices.rkt         notices/error 窗口：默认隐藏，有 notice/error 才显示
 
 syntax/
-  lexer/parser/word-expand/pattern/display  shell 语法层
+  lexer/parser/word-expand/display  shell 语法层
+  arithmetic.rkt    shell 算术表达式（$((...))、((...))、for ((...))）
+
+posix/（POSIX 兼容实现：状态纯函数化 + 内建/模式/选项）
+  state.rkt         trap/hash/getopts cursor 的纯函数状态操作（基于 shell-state）
+  options.rkt       runtime shell 选项（set -a/-e/-u/-n/-f/-C/-x/-o pipefail）
+  alias.rkt         runtime alias table（纯函数更新 shell-state）
+  alias-expand.rkt  runtime first-word alias 展开（simple alias 值）
+  traps.rkt         signal 归一化/格式化 + trap 表状态操作
+  getopts.rkt       纯 getopts option-string 求值
+  umask.rkt         纯 umask 八进制/符号模式解析与格式化
+  pattern.rkt       POSIX pattern matcher（字符类/范围/取反/转义）
+  builtin-meta.rkt  POSIX special builtin 元数据/集合
+  common.rkt        builtin 共享 helper（输出/名正则/special-fail）
+  printf.rkt        printf 格式与转义实现
+  builtins.rkt      POSIX 工具 builtins 注册入口
+  builtins/         command/read/getopts/umask/misc(readonly/times/hash)/
+                    trap/alias handlers 拆分模块
 
 editor/
   model/ command/ commands/ dispatch/ edit/ keymap/ state/ motion/ indent
@@ -166,8 +196,9 @@ repl.rkt            交互 TUI 入口（make run-repl）
 依赖方向保持单向（已用 require 图核对：无模块级循环、无分层互指）：
 
 ```text
-ast/ 是最底层：env/snapshot、syntax/*、exec/*、ui/controller 都可依赖它
-env/ + syntax/ -> exec/（computation/forms/api -> compile -> runner）
+ast/ 是最底层：env/snapshot、syntax/*、posix/*、exec/*、ui/controller 都可依赖它
+env/ + syntax/ + posix/{pattern,state,options,alias} -> exec/
+  (computation/forms/api -> compile -> runner；runner/exec builtins 注册 posix/builtins)
 exec/ -> jobs/ -> os/（process-ops/signals/linux FFI）
 sexp/evaluator -> exec/（反向不再成立）
 ui/（纯状态 + 领域 API + 纯渲染）-> session/context；session 不依赖 ui
@@ -297,7 +328,8 @@ app/ 是唯一组合根：组装 session/profile/ui-context/capabilities
 - `runtime-env` 与 `effective-process-env`
 - 核心 builtins：`echo` `pwd` `cd` `export` `unset` `true` `false` `:`
   `test` `[` `source`/`.` `eval` `set` `shift` `break` `continue` `return`
-  `exit` `help` `jobs` `fg` `bg` `wait` `kill`
+  `exit` `exec` `command` `type` `read` `getopts` `umask` `readonly` `times` `hash`
+  `printf` `trap` `alias` `unalias` `help` `jobs` `fg` `bg` `wait` `kill`
 - 外部命令默认 host：Linux posix_spawnp/pipe/signalfd 后端（使用派生 env/cwd，
   不污染宿主；无 Racket subprocess/signal 机制依赖）
 - `sh-comp` 计算层与 seq/and/or/not/subshell/bind/pipe 组合子（`sh-pipe`
@@ -311,6 +343,9 @@ app/ 是唯一组合根：组装 session/profile/ui-context/capabilities
     可直接作为 `define-sh` body；额外参数按 Racket `format` 的 `~a` 占位
     顺序替换：
     `(define-sh (search pat) (shell-parse "ls -a | grep -- ~a" pat))`
+  - `shell-parse` / `shell-parse-ast` 是纯解析边界；它们不读取
+    `config-env`/`runtime-env`，也不做 dialect/profile 切换；当前实现的语法
+    子集见 [`SUBSET.md`](SUBSET.md)，未实现语法在解析阶段失败。
   - `(env-print)` / `(print-env)` / `(env->lines)` 分类打印环境：
     无参数打印当前会话（config-env/runtime-env/racket-context）；
     `(env-print env)` 打印 env 快照（带 digest，只含 vars/exports/options/
@@ -342,6 +377,56 @@ app/ 是唯一组合根：组装 session/profile/ui-context/capabilities
   缓存；不接受 argv（传参报错 status 2）；可快照往返；本地 docs 可展示描述
 - 完整 shell 语法层：上述 lexer/parser/expand/redirection/pipeline/control flow/
   function/source/eval/command-substitution/glob 已接通 `run-source`
+- POSIX 内建/运行期语义补充：
+  - POSIX special builtin 元数据（`posix/builtin-meta.rkt` + command-spec meta，
+    覆盖 `:` `.` `break` `continue` `eval` `exec` `exit` `export` `readonly`
+    `return` `set` `shift` `times` `trap` `unset` 等）；special builtin 前缀赋值
+    （除 `exec` 外不导出）在命令后保留。special builtin 失败在非交互会话中按
+    POSIX 中止并退出（对应状态）；交互会话（`runtime-env` `interactive?`）
+    返回状态并继续执行。
+  - `readonly` 变量属性存于 config-env metadata（可快照）；赋值/`unset`/`export`
+    受只读保护，`read`/`getopts` 等也遵守。
+  - `read [-r]` 带 IO 层共享行缓冲与 IFS 切分（支持反斜杠续行、`IFS=: read`）；
+    `getopts` 支持 option cluster、OPTARG/OPTIND/静默模式与前导 `:` 错误处理；
+    `command` 支持 `-p`/`-v`/`-V` 与绕过 shell function；`type` 报告关键字/alias/
+    builtin/function/外部文件路径（不存在返回非 0）；
+    `umask` 支持八进制/符号模式并作用到重定向文件权限与外部子进程继承；
+    `printf` 支持常用格式/宽度/精度/整数/浮点/`%b`/`\c`/八进制与 hex 转义；
+    `times`、`hash [-r]`、`alias`/`unalias`（含简单 first-word alias 展开与递归
+    防环）、`trap`（trap 表、`-l`/`-p`、脚本自然结束/errexit/显式 `exit` 时
+    执行 EXIT trap）。POSIX pattern matcher 支持 `[:alpha:]` 等字符类、范围、
+    `!`/`^` 取反、首字符 `]`、字面 `-`/`\` 与未闭合 `[` 的字面处理。
+- POSIX/bash 常用语法补充：`$(...)`、`$'...'`、`${var:-word}` / `${#var}` /
+  `${var#pat}` / `${var%pat}` / `${var:off:len}`、IFS 字段切分、`"$@"`/`"$*"`、
+  `<<`/`<<-` heredoc、`<<<` here-string、`&>`/`&>>`/`>|`、`[`/`test`、
+  `$((...))`/`$[...]`/`((...))`/`for ((...))` 算术命令；`[ ]` 不再被误当 group
+- runtime shell 选项受控子集：`set -a`（allexport，赋值自动导出）、`set -n`（noexec，不执行后续命令）、
+  `set -e`（errexit，条件/&&/||/!/pipeline 规则内抑制）、
+  `set -u`（nounset，未设置参数报错）、`set -f`（noglob）、`set -C`（noclobber，
+  `>|` 绕过）、`set -x`/`set -o xtrace`（展开后命令与赋值按 `PS4` 输出到 stderr）、
+  `set -o pipefail`（取最右非零 stage 状态）；支持组合短选项、`set +e`、
+  `set -o`/`+o` 与 `set -- args`；选项存 runtime-env.shell-state，不进快照。
+- 特殊参数：`$0`（runtime-env shell-name，默认 magicsh）、`$$`、`$!`（后台 pid）、
+  `$-`（当前短选项字母）；`$?`/`$#`/`$@`/`$*`/位置参数已接通；nounset 对未设
+  特殊参数（如初始 `$!`）生效，`${var:-default}` 等测试型算子不误报。
+- 已实现语法子集与非目标：当前单一语言是“已实现的 POSIX 子集 + 少量已实现
+  扩展”，不提供运行期 profile/dialect 切换；完整清单见 [`SUBSET.md`](SUBSET.md)。
+  **明确放弃**（不再列入路线图）：
+  - 数组/关联数组、`declare -a/-A`、`mapfile`/`readarray`、nameref、`${!var}`、
+    `${var@Q}`：扁平 string 变量表 + 可序列化快照不支持变量属性/下标/多字段切分；
+  - `[[ ... ]]`、`=~`、`select`、`time`、`case ;;&`/`;&`、`shopt`、完整 `set -o`、
+    `${var/pat/repl}`、brace expansion：非 POSIX 或需独立语法/求值器，低价值；
+  - 进程替换 `<(...)`/`>(...)`、`coproc`、zsh 扩展：需异步双向管道生命周期，与同步
+    纯 `sh-comp` 模型冲突；
+  - 复合后台命令列表（`cmd1 && cmd2 &` / `a; b &`）：后台 job 仅支持单条 pipeline，
+    任意 `sh-comp` 异步化需要 fork 整套 shell 求值循环，当前模型不支持；
+  - 完整词法 alias 展开：保持「简单 simple-command 首词 alias」；
+  - `local`/函数作用域：POSIX 不要求，需调用帧与作用域栈；
+  - 信号 trap 的实际 signalfd 派发：保留 trap 表/`-l`/`-p` 与 EXIT trap（显式
+    `exit`、脚本自然结束、errexit 时执行），不做 INT/TERM 等信号派发；
+  - `times` 子进程 CPU 精确统计保留占位 0；`ulimit` 等宿主资源接口不做。
+- 当前语法实现补充：算术展开 `$((...))` 已支持变量读写回写（`$((n=4))`）；
+  alias 支持解析为单个普通 simple command 的首词展开（递归防环）。
 - 未知命令名会按 POSIX shell 语义走 PATH 外部程序解析；显式 unbind tombstone
   和指向缺失定义的绑定仍然报 127，不会静默 fallback 到外部程序
 - 函数式 UI 核心（详见 [`DISPLAY.md`](DISPLAY.md)）：
@@ -358,9 +443,16 @@ app/ 是唯一组合根：组装 session/profile/ui-context/capabilities
     窗口，隐藏/移除回退 input
   - `ui/apps/completion.rkt`：补全应用（前缀/候选/滚动窗口 + 交互动作）；补全状态
     挂在 window.meta['completion]，候选投影到统一 window.editor
-    document/selection，窗口不显示光标，核心 state/stack/render 不认识 completion
+    document/selection，窗口不显示光标，核心 state/stack/render 不认识 completion。
+    s-exp 模式的候选是 Racket 语法补全：session namespace 绑定（racket/base +
+    已 require 模块 + 已 define 名字）、当前输入局部定义/绑定/symbol、当前
+    `(require ...)` 导出（支持 only-in / prefix-in / rename-in / prefix-rename-in）、
+    关键字与 magicsh s-exp API；在 `(require ...)` / `#lang` 模块路径位置补全
+    已安装模块和当前目录本地模块；按 exact-first + 短名优先排序
   - `ui/apps/docs.rkt`：文档窗口；状态在
-    window.meta['docs]，本地 builtin/sh-def/静态 s-exp 文档同步显示，
+    window.meta['docs]，本地 builtin/sh-def/静态 s-exp 文档以及当前输入/会话
+    记录的 Racket 本地定义同步显示；s-exp 模式的 Racket 库文档会合并当前输入
+    `(require ...)` 模块并按 prefix-in/rename-in 反查原始标识符与来源模块；
     外部命令 `man(1)` 与 Racket xref/bluebox/HTML 文档由独立 helper 进程
     异步查询，结果经 docs-ready 事件回到 tui-loop；`C-d` 唤出/关闭文档窗口，
     `C-x d` 查询输入光标处的词/前缀（即使补全展开，前缀不在候选里也照常查询）；
@@ -424,17 +516,24 @@ app/ 是唯一组合根：组装 session/profile/ui-context/capabilities
   - `app/session-capabilities.rkt`：真实 capability 实现（lease/terminal/snapshot）
   - `app/snapshot-ops.rkt`：会话快照文件 IO，加载只改 config-env
   - `app/repl-runner.rkt` / `app/boot.rkt` / `repl.rkt`：默认 TUI 入口
-- 154 个单元测试覆盖 env/语法/进程/作业控制、sh-pipe/composition/require
+- 175 个单元测试覆盖 env/语法/进程/作业控制、sh-pipe/composition/require
   记录、UI 状态/底部堆叠/焦点/补全/文档窗口/notices 窗口/执行错误汇入
   notices/通用 `C-w d` 关窗/窗口光标/两键前缀与异步结果、渲染/snapshot 与
   headless session 执行
 
+s-exp 形式边界（必要原生 vs shell-parse 桥接）：
+
+- **必要原生**：`sh-cmd`/`sh-seq`/`sh-and`/`sh-or`/`sh-not`/`sh-subshell`/`sh-group`/`sh-pipe`/`sh-bind`（`sh-comp` 组合原语）、Racket 控制流、`define-sh`/`bind-shell-command`、`env-*`/快照/查询 API、`sh-run`/`shell-parse` 边界。
+- **交给 shell-parse**：重定向、heredoc/here-string、后台 `&`、赋值/前缀赋值、算术命令、shell `if/for/while/case/function` 语法、`${...}`/glob/tilde/IFS 等 word 语法、shell builtin 调用。
+- **解析边界**：`shell-parse`/`shell-parse-ast` 是纯解析（source -> AST/sh-comp），不读取 `config-env`/`runtime-env`/alias/cwd/options；不要把环境传入解析器（不提供 `shell-parse-env`）。不存在显式 dialect/profile 切换：parser 只接受当前实现的语法子集，未实现语法自然解析失败；命令/变量/alias/展开等全部在执行期由 `sh-ctx` 解析。
+- 不新增 `sh-redir`/`sh-if`/`sh-case`/`sh-heredoc` 等重复 DSL；内部 AST / `ast->sexpr` 只做序列化/快照/显示，不作为第二套执行器。
+
 下一阶段（对应 DESIGN.md Phase 1-4）：
 
-1. **shell 语法剩余边界**：heredoc/here-string、算术 `(( ))`、高级参数展开
-   （`${VAR:-default}` 等）、`printf`/`read`、alias/trap。
-2. **补全更多 builtins**：`printf`/`read`、更多 shell builtins 与 `source`
-   脚本对 config-env 的更新（`alias` / `composition` / `sh-pipe` 已完成）。
+1. **shell 能力收敛**：不再扩展语法面；数组/`[[ ... ]]`/进程替换/coproc/
+   完整 alias 展开/`local`/信号 trap 派发等已列为明确非目标（见上）。
+   仅按需补低成本 POSIX 兼容项（如 `read`/`getopts`/`printf` 边角语义、
+   `source` 脚本支持）。
 3. **s-exp 求值增强**：当前已实现顶层 `define-sh` / `bind-shell-command` /
    `sh-run`、顶层 `require` 记录到 racket-context requires；后续补 `define-sh`
    嵌套/宏形式、s-exp 输出显示、动态 def 查找/capture 的更多语法。
@@ -451,14 +550,54 @@ app/ 是唯一组合根：组装 session/profile/ui-context/capabilities
 - `define-sh` 语法：纯配置 API 接受源码 datum（`'(greet who)` + body forms），
   s-exp 语法糖留到 evaluator 阶段。
 - 命令引用：`def-ref` 默认动态跟随重定义；`capture-ref` 稳定捕获。
+- canonical IR：`ast/io.rkt` 输出带 `(ir (version 3) (node ...))` 版本包装的
+  s-exp；`sexpr->ast` 兼容旧的无包装 node，所有当前 AST 节点（含结构化
+  param / cmdsub / heredoc / arith / direct-command）可 roundtrip。`${...}`
+  已升级为 `(param name op operand split?)`；`$(...)`/反引号 normalized 为嵌套
+  program IR；heredoc body 为结构化 word parts。
+- 单一语法子集：没有 `shell-mode`/profile 切换；当前 parser 只识别已实现语法，
+  未实现语法在解析阶段失败。支持范围、扩展项和架构性偏差记录在 [`SUBSET.md`](SUBSET.md)。
+- 展开副作用：`expand-word-token/result` 返回 fields + assignments；
+  `expand-word-token/ctx-result` / `expand-redirs/ctx-result` 把
+  `${var:=word}` / `${var=word}` / `$((x=...))` 的赋值回写到 `config-env`，
+  pipeline / process-pipeline / transform 的展开路径已线程化 `ctx`；
+  动态 fd 复制目标 `2>&$fd` 在运行期展开并解析。
+- Pipeline 子 shell 隔离：多 stage pipeline 的每个 stage 在独立 ctx 上展开/执行，
+  `${var:=}` / `$((x=...))` / 变量赋值不会泄漏到父 shell；单 stage 命令仍回写
+  config-env。隔离恢复由 `sh-ctx-restore-isolated` 统一处理，仅保留 status/
+  effects 与共享 job-runtime，不泄漏 config 或父 shell-state（options/fd table 等）；pipeline 展开与
+  assignment 辅助收敛到 `expand-words/ctx-result` / `expand-assignments/ctx-result`。
+- Shell fd table：`env/fd.rkt` + `io.fds` + `runtime-env.shell-state.fd-table`
+  支持任意 fd 重定向（`3>file` / `3>&1` / `2>&1` / `-` 关闭）、compound/function
+  内嵌套命令继承、外部进程通过 posix_spawn fd actions 传播；`exec` 无命令会
+  持久化 redirection（`exec >out` / `exec 3>file` / `exec 2>&1`），后续命令
+  与外部子进程都可见。`exec CMD ...` 会把当前 fd table 交给 host 替换 capability。
+  外部 spawn 前会把 fd table 中的 OS fd 快照到高位 CLOEXEC 临时 fd，避免 dup2/
+  close action 互相覆盖源 fd；父进程 spawn 后关闭临时 fd。
+- `exec` 替换：builtin `exec CMD ARG...` 通过 `host-exec-replace` capability
+  替换 shell 进程镜像（默认 Linux host 走 `execve`，先按 fd table 重写当前进程
+  fds（含 `exec cmd >file` / `3>file`），同步 runtime cwd/env，终端 lease 在
+  执行前已恢复 cooked mode）。
 - 独立赋值/`unset`：独立赋值写 `config-env-var-table`；`unset` 写 tombstone，
   因此能覆盖继承 env；`FOO=bar cmd` 前缀赋值只作为 stage 临时 overlay，不残留
   到 config-env。
 - `PWD` / `OLDPWD`：作为 runtime 派生值写入有效进程 env；`previous-cwd` 只存在
   runtime-env，不进配置快照。
+- POSIX special builtin：`command-spec` meta `'special?` 与 `builtin-meta.rkt`
+  静态集合双重识别旧快照；stage plan 记录 special? 决定前缀赋值保留方式。
+  失败时非交互会话按 POSIX 中止，交互会话返回普通状态继续执行。
+- readonly 属性存 config-env metadata（进快照）；alias/trap/umask/hash/
+  getopts 等 POSIX 运行时状态集中存于 `runtime-env.shell-state`（不可变结构化
+  寄存器，纯函数更新，不进快照）；仅 job-runtime 等宿主可变态留在
+  runtime-env.extra。
+- runtime shell 选项与特殊参数：options/`$0`/`$!`/umask/fd-table 均存于
+  runtime-env.shell-state，不进 config-env/snapshot；`set` 不写 config-env。
+- POSIX 兼容代码集中在 `magicsh/posix/`：state/options/alias/traps/getopts/
+  umask 负责纯状态转换，pattern 负责 POSIX pattern，builtins/ 与 builtins.rkt
+  负责内建注册；exec/builtins.rkt 只做注册，不再感知 magic extra key。
 - 显示 profile 与 config-env：二者独立，session 同时持有；各自可独立快照/overlay。
 - 文件边界：按 DESIGN.md §8 放在本目录 `magicsh/env/*`、`magicsh/exec/*`、
-  `magicsh/sexp/*`、`magicsh/ui/*`；稳定后再决定是否回填主目录。
+  `magicsh/posix/*`、`magicsh/sexp/*`、`magicsh/ui/*`；稳定后再决定是否回填主目录。
 
 ---
 

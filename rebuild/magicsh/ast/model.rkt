@@ -8,6 +8,11 @@
 
 (provide
  (struct-out word-token) (struct-out lit) (struct-out var) (struct-out cmdsub)
+ (struct-out param)
+ (struct-out heredoc-body)
+ (struct-out arith-exp)
+ (struct-out arith-command)
+ (struct-out arith-for-command)
  (struct-out redir) (struct-out simple-command)
  (struct-out direct-command)
  (struct-out compound-command)
@@ -24,10 +29,21 @@
 (struct word-token (pieces) #:transparent)
 (struct lit (text quoted?) #:transparent)
 (struct var (name split?) #:transparent)
-;; command substitution source: `...` or $[...]; split? #t when unquoted
-(struct cmdsub (source split?) #:transparent)
+;; Command substitution: source text plus parsed nested program IR.
+;; program is #f only on freshly lexed/runtime fragments until normalized.
+(struct cmdsub (source program split?) #:transparent)
+;; Structured parameter expansion: name, operator symbol, operand word/string
+(struct param (name op operand split?) #:transparent)
+;; Attached here-document body: structured word parts + expansion metadata.
+(struct heredoc-body (parts expand? strip?) #:transparent)
+;; Arithmetic expansion $((...)) / $[...]
+(struct arith-exp (source split?) #:transparent)
+;; Arithmetic command ((...)) with optional redirections
+(struct arith-command (source negated? redirs) #:transparent)
+;; for ((init; cond; update)) do ... done
+(struct arith-for-command (init cond update body redirs negated?) #:transparent)
 
-;; redir: kind = 'in | 'out | 'append | 'dup
+;; redir: kind = 'in | 'inout | 'out | 'clobber | 'append | 'dup | 'heredoc | 'herestring
 (struct redir (kind fd target) #:transparent)
 ;; assignments: list of (cons name value-word-token) before the command word
 ;; negated? : leading shell '!' prefixes toggled by parity

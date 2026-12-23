@@ -8,12 +8,12 @@
 ;;;
 ;;; Grammar:
 ;;;   shell      : line*
-;;;   line       : items ['&']
-;;;   items      : pipeline (('&&' | '||') pipeline)*
+;;;   line       : pipeline ['&'] | pipeline (('&&' | '||') pipeline)+
+;;;                (background '&' is limited to a single pipeline)
 ;;;   pipeline   : command (('|' | '|&') command)*
 ;;;   command    : prefix* (compound | function-def | simple-command)
 ;;;   prefix     : '!'+ | NAME=VALUE | redirection
-;;;   compound   : '{' lines '}' | '[' lines ']' | '(' lines ')'
+;;;   compound   : '{' lines '}' | '(' lines ')'
 ;;;              | if ... fi | for ... done | while/until ... done
 ;;;              | case ... esac
 ;;;   function   : NAME '(' ')' command | 'function' NAME ['(' ')'] command
@@ -22,7 +22,8 @@
 ;;;   unterminated quotes/substitutions from the lexer, missing redirection
 ;;;   targets, missing command after connectors, and unterminated compounds.
 
-(require "../ast/model.rkt"
+(require racket/list
+         "../ast/model.rkt"
          "lexer.rkt")
 
 (provide parse-shell parse-shell-line shell-incomplete-source?)
@@ -54,31 +55,25 @@
             [else #f])]
          [else (loop (cdr ps) (string-append acc txt))])])))
 
+(define (bang-only-word? wt)
+  ;; Negation is the reserved word `!` (possibly repeated as separate `!`
+  ;; words).  `!foo` is an ordinary command name, not negation.
+  (define ps (word-token-pieces wt))
+  (and (pair? ps)
+       (andmap (lambda (p)
+                 (and (lit? p)
+                      (not (lit-quoted? p))
+                      (regexp-match? #rx"^!+$" (lit-text p))))
+               ps)))
+
 (define (split-leading-bangs wt)
-  ;; Returns (values count remaining-word-token).
-  (define (bang-run p)
-    (and (lit? p) (not (lit-quoted? p))
-         (let loop ([i 0] [s (lit-text p)])
-           (if (and (< i (string-length s)) (char=? (string-ref s i) #\!))
-               (loop (add1 i) s)
-               i))))
-  (let loop ([ps (word-token-pieces wt)] [count 0])
-    (cond
-      [(null? ps) (values count (word-token '()))]
-      [else
-       (define p (car ps))
-       (define k (bang-run p))
-       (cond
-         [(and k (> k 0))
-          (define txt (lit-text p))
-          (define rest (substring txt k (string-length txt)))
-          (loop (append (if (string=? rest "") '() (list (lit rest #f)))
-                        (cdr ps))
-                (+ count k))]
-         [(and (>= count 1) (lit? p) (not (lit-quoted? p))
-               (string=? (lit-text p) ""))
-          (loop (cdr ps) count)]
-         [else (values count (word-token ps))])])))
+  ;; Returns (values count remaining-word-token).  Only an all-bang word is
+  ;; treated as shell negation; attached text such as `!foo` stays a command.
+  (if (bang-only-word? wt)
+      (values (apply + (map (lambda (p) (string-length (lit-text p)))
+                            (word-token-pieces wt)))
+              (word-token '()))
+      (values 0 wt)))
 
 (define (plain-word-text wt)
   (define ps (word-token-pieces wt))
@@ -134,27 +129,28 @@
       toks))
 
 (define (redir-op? op)
-  (or (member op '(">" ">>" "<" "<>" ">&" "<&"))
-      (regexp-match? #px"^[0-9]+(<>|<&|>&|>>|>|<)$" op)))
+  (or (member op '(">" ">>" "<" "<>" ">&" "<&" "&>" "&>>" ">|"
+                   "<<" "<<-" "<<<"))
+      (regexp-match? #px"^[0-9]+(<<<|<<-|<<|<>|<&|>&|>>|>\\||>|<)$" op)))
 
 (define (redir-token? t)
   (and (eq? (token-kind t) 'op) (redir-op? (token-value t))))
 
 (define (closing-token? t)
   (and (eq? (token-kind t) 'op)
-       (member (token-value t) '("}" "]" ")"))))
+       (member (token-value t) '("}" ")"))))
 
 (define (line-terminator? t)
   (or (eof-token? t)
       (eq? (token-kind t) 'newline)
       (and (eq? (token-kind t) 'op)
-           (member (token-value t) '(";" ";;" "}" "]" ")")))))
+           (member (token-value t) '(";" ";;" "}" ")")))))
 
 (define (command-terminator? t)
   (or (line-terminator? t)
       (and (eq? (token-kind t) 'op)
            (member (token-value t)
-                   '("|" "|&" "&&" "||" "&" "}" "]" ")")))))
+                   '("|" "|&" "&&" "||" "&" "}" ")")))))
 
 (define (unexpected-closing-error t)
   (parse-error (format "unexpected closing delimiter: ~a" (token-value t))))
@@ -191,60 +187,236 @@
          (parse-error (format "invalid fd target: ~a" txt)))]))
 
 (define (parse-redir toks op)
-  ;; toks starts at the target token; returns (values redir rest-tokens).
-  (define-values (fd kind)
+  ;; toks starts at the target token; returns (values redir-list rest-tokens).
+  ;; Compound forms like &>file expand into two primitive redirections.
+  (define-values (fd kind force-both?)
     (cond
-      [(string=? op ">") (values 1 ">")]
-      [(string=? op ">>") (values 1 ">>")]
-      [(string=? op "<") (values 0 "<")]
-      [(string=? op "<>") (values 0 "<>")]
-      [(string=? op ">&") (values 1 ">&")]
-      [(string=? op "<&") (values 0 "<&")]
+      [(string=? op ">") (values 1 ">" #f)]
+      [(string=? op ">|") (values 1 ">|" #f)]
+      [(string=? op ">>") (values 1 ">>" #f)]
+      [(string=? op "<") (values 0 "<" #f)]
+      [(string=? op "<>") (values 0 "<>" #f)]
+      [(string=? op ">&") (values 1 ">&" #f)]
+      [(string=? op "<&") (values 0 "<&" #f)]
+      [(string=? op "&>") (values 1 ">" #t)]
+      [(string=? op "&>>") (values 1 ">>" #t)]
+      [(string=? op "<<") (values 0 "<<" #f)]
+      [(string=? op "<<-") (values 0 "<<" #f)]
+      [(string=? op "<<<") (values 0 "<<<" #f)]
       [else
-       (define m (regexp-match #px"^([0-9]+)(<>|<&|>&|>>|>|<)$" op))
+       (define m (regexp-match #px"^([0-9]+)(<<<|<<-|<<|<>|<&|>&|>>|>\\||>|<)$" op))
        (unless m (parse-error (format "bad redirection operator: ~a" op)))
-       (values (string->number (cadr m)) (caddr m))]))
+       (define k (caddr m))
+       (values (string->number (cadr m))
+               (cond
+                 [(string=? k "<<-") "<<"]
+                 [else k])
+               #f)]))
   (define t (car toks))
   (when (eof-token? t) (raise-incomplete! "missing redirection target"))
   (unless (word-token-t? t) (parse-error "expected redirection target"))
   (define wt (token-value t))
   (define rest (cdr toks))
-  (case kind
-    [(">") (values (redir 'out fd wt) rest)]
-    [(">>") (values (redir 'append fd wt) rest)]
-    [("<") (values (redir 'in fd wt) rest)]
-    [("<>") (values (redir 'inout fd wt) rest)]
-    [else (values (redir 'dup fd (parse-dup-target wt)) rest)]))
+  (define primitive
+    (case kind
+      [(">") (list (redir 'out fd wt))]
+      [(">|") (list (redir 'clobber fd wt))]
+      [(">>") (list (redir 'append fd wt))]
+      [("<") (list (redir 'in fd wt))]
+      [("<>") (list (redir 'inout fd wt))]
+      [("<<") (list (redir 'heredoc fd wt))]
+      [("<<<") (list (redir 'herestring fd wt))]
+      [(">&" "<&") (list (redir 'dup fd wt))]
+      [else (parse-error (format "bad redirection operator: ~a" op))]))
+  (values (if force-both?
+              (append primitive (list (redir 'dup 2 1)))
+              primitive)
+          rest))
 
 (define (parse-trailing-redirs toks)
   (let loop ([toks toks] [acc '()])
     (define t (car toks))
     (if (redir-token? t)
-        (let-values ([(r rest) (parse-redir (cdr toks) (token-value t))])
-          (loop rest (cons r acc)))
-        (values (reverse acc) toks))))
+        (let-values ([(rs rest) (parse-redir (cdr toks) (token-value t))])
+          (loop rest (cons rs acc)))
+        (values (apply append (reverse acc)) toks))))
+
+;; ── here-document attachment ──────────────────────────────────────────
+
+(define (attach-redirs redirs bodies)
+  ;; Consume here-document bodies in lexical order for heredoc redirections.
+  (let loop ([rs redirs] [bs bodies] [acc '()])
+    (cond
+      [(null? rs) (values (reverse acc) bs)]
+      [else
+       (define r (car rs))
+       (if (eq? (redir-kind r) 'heredoc)
+           (cond
+             [(null? bs) (parse-error "missing here-document body")]
+             [else
+              (define spec (car bs))
+              (define strip? (car spec))
+              (define quoted? (cadr spec))
+              (define text (caddr spec))
+              (define parts
+                (if quoted?
+                    (word-token (list (lit text #t)))
+                    (scan-heredoc-fragment text)))
+              (define new-r
+                (redir 'heredoc (redir-fd r)
+                       (heredoc-body parts (not quoted?) strip?)))
+              (loop (cdr rs) (cdr bs) (cons new-r acc))])
+           (loop (cdr rs) bs (cons r acc)))])))
+
+(define (attach-lines lines bodies)
+  (attach-lines-to-bodies lines bodies))
+
+(define (attach-command cmd bodies)
+  (cond
+    [(simple-command? cmd)
+     (define-values (rs bs) (attach-redirs (simple-command-redirs cmd) bodies))
+     (values (struct-copy simple-command cmd [redirs rs]) bs)]
+    [(direct-command? cmd)
+     (define-values (rs bs) (attach-redirs (direct-command-redirs cmd) bodies))
+     (values (struct-copy direct-command cmd [redirs rs]) bs)]
+    [(arith-command? cmd)
+     (define-values (rs bs) (attach-redirs (arith-command-redirs cmd) bodies))
+     (values (struct-copy arith-command cmd [redirs rs]) bs)]
+    [(arith-for-command? cmd)
+     (define-values (body bs1) (attach-lines (arith-for-command-body cmd) bodies))
+     (define-values (rs bs2) (attach-redirs (arith-for-command-redirs cmd) bs1))
+     (values (struct-copy arith-for-command cmd [body body] [redirs rs]) bs2)]
+    [(compound-command? cmd)
+     (define-values (lines bs1) (attach-lines (compound-command-lines cmd) bodies))
+     (define-values (rs bs2) (attach-redirs (compound-command-redirs cmd) bs1))
+     (values (struct-copy compound-command cmd
+                          [lines lines]
+                          [redirs rs])
+             bs2)]
+    [(if-command? cmd)
+     (define-values (branches bs1)
+       (let loop ([bs (if-command-branches cmd)] [rest bodies] [acc '()])
+         (cond
+           [(null? bs) (values (reverse acc) rest)]
+           [else
+            (define-values (cond-lines r1)
+              (attach-lines (car (car bs)) rest))
+            (define-values (body-lines r2)
+              (attach-lines (cdr (car bs)) r1))
+            (loop (cdr bs) r2
+                  (cons (cons cond-lines body-lines) acc))])))
+     (define-values (else-lines bs2)
+       (if (if-command-else-lines cmd)
+           (attach-lines (if-command-else-lines cmd) bs1)
+           (values #f bs1)))
+     (define-values (rs bs3) (attach-redirs (if-command-redirs cmd) bs2))
+     (values (struct-copy if-command cmd
+                          [branches branches]
+                          [else-lines else-lines]
+                          [redirs rs])
+             bs3)]
+    [(for-command? cmd)
+     (define-values (body bs1) (attach-lines (for-command-body cmd) bodies))
+     (define-values (rs bs2) (attach-redirs (for-command-redirs cmd) bs1))
+     (values (struct-copy for-command cmd [body body] [redirs rs]) bs2)]
+    [(while-command? cmd)
+     (define-values (cond-lines bs1) (attach-lines (while-command-condition cmd) bodies))
+     (define-values (body bs2) (attach-lines (while-command-body cmd) bs1))
+     (define-values (rs bs3) (attach-redirs (while-command-redirs cmd) bs2))
+     (values (struct-copy while-command cmd
+                          [condition cond-lines]
+                          [body body]
+                          [redirs rs])
+             bs3)]
+    [(case-command? cmd)
+     (define-values (clauses bs1)
+       (let loop ([cs (case-command-clauses cmd)] [rest bodies] [acc '()])
+         (cond
+           [(null? cs) (values (reverse acc) rest)]
+           [else
+            (define-values (body r1) (attach-lines (cdr (car cs)) rest))
+            (loop (cdr cs) r1 (cons (cons (car (car cs)) body) acc))])))
+     (define-values (rs bs2) (attach-redirs (case-command-redirs cmd) bs1))
+     (values (struct-copy case-command cmd [clauses clauses] [redirs rs]) bs2)]
+    [(function-def? cmd)
+     (define-values (body bs) (attach-command (function-def-body cmd) bodies))
+     (values (struct-copy function-def cmd [body body]) bs)]
+    [else (values cmd bodies)]))
+
+(define (attach-pipeline pl bodies)
+  (define cmds (pipeline-commands pl))
+  (let loop ([cs cmds] [bs bodies] [acc '()])
+    (cond
+      [(null? cs)
+       (values (pipeline (reverse acc) (pipeline-stderr-pipes pl)) bs)]
+      [else
+       (define-values (cmd bs*) (attach-command (car cs) bs))
+       (loop (cdr cs) bs* (cons cmd acc))])))
+
+(define (attach-command-line cl bodies)
+  (define items (command-line-items cl))
+  (let loop ([its items] [bs bodies] [acc '()])
+    (cond
+      [(null? its)
+       (values (command-line (reverse acc) (command-line-background? cl)) bs)]
+      [else
+       (define-values (pl bs*) (attach-pipeline (cdr (car its)) bs))
+       (loop (cdr its) bs* (cons (cons (car (car its)) pl) acc))])))
+
+(define (attach-lines-to-bodies lines bodies)
+  (let loop ([ls lines] [bs bodies] [acc '()])
+    (cond
+      [(null? ls) (values (reverse acc) bs)]
+      [else
+       (define-values (cl bs*) (attach-command-line (car ls) bs))
+       (loop (cdr ls) bs* (cons cl acc))])))
 
 ;; ── lines and connectors ──────────────────────────────────────────────
 
 (define (parse-lines toks stop? desc)
   ;; Parse command lines until (stop? token).  Newlines and ';' separate
-  ;; lines; EOF before stop is incomplete input.
-  (let loop ([toks (skip-newlines toks)] [acc '()])
+  ;; lines; here-document bodies are attached to all command lines on the
+  ;; physical line that produced the terminating newline token.
+  (let loop ([toks toks] [acc '()] [line-acc '()])
     (define t (car toks))
     (cond
-      [(stop? t) (values (reverse acc) toks)]
-      [(eof-token? t) (raise-incomplete! desc)]
-      [(op-is? t ";") (loop (skip-newlines (cdr toks)) acc)]
+      [(and (eq? (token-kind t) 'newline) (null? line-acc))
+       (loop (cdr toks) acc '())]
+      [(stop? t)
+       (define new-lines (reverse line-acc))
+       (values (reverse (append (reverse new-lines) acc)) toks)]
+      [(eof-token? t)
+       (if (pair? line-acc)
+           (let ([new-lines (reverse line-acc)])
+             (values (reverse (append (reverse new-lines) acc)) toks))
+           (raise-incomplete! desc))]
+      [(op-is? t ";") (loop (cdr toks) acc line-acc)]
       [(op-is? t "&") (parse-error "unexpected &")]
       [(closing-token? t) (unexpected-closing-error t)]
+      [(eq? (token-kind t) 'newline)
+       (define raw-bodies (token-value t))
+       (define bodies (and (pair? raw-bodies) raw-bodies))
+       (define lines-in (reverse line-acc))
+       (define-values (new-lines leftover)
+         (if bodies
+             (attach-lines-to-bodies lines-in bodies)
+             (values lines-in '())))
+       (when (pair? leftover)
+         (parse-error "unused here-document body"))
+       (loop (cdr toks)
+             (append (reverse new-lines) acc)
+             '())]
       [else
        (define-values (cl rest) (parse-command-line toks))
-       (loop (skip-newlines rest) (cons cl acc))])))
+       (loop rest acc (cons cl line-acc))])))
 
 (define (parse-command-line toks)
   (define-values (items rest) (parse-items toks))
   (cond
     [(op-is? (car rest) "&")
+     (unless (and (= (length items) 1)
+                  (eq? (caar items) 'start))
+       (parse-error "background compound lists (&&/|| with &) are not supported"))
      (values (command-line items #t) (cdr rest))]
     [(line-terminator? (car rest))
      (values (command-line items #f) rest)]
@@ -296,7 +468,7 @@
       (and command-position? (null? assignments)))
     (cond
       ;; compound delimiter in command position
-      [(and empty-prefix? (or (op-is? t "{") (op-is? t "[") (op-is? t "(")))
+      [(and empty-prefix? (or (op-is? t "{") (op-is? t "(")))
        (parse-compound toks negated?)]
       ;; POSIX function definition: NAME ( ) BODY
       [(and empty-prefix? (function-def-name-at toks))
@@ -321,7 +493,8 @@
             [(eq? kw 'while) (parse-while rest 'while negated?*)]
             [(eq? kw 'until) (parse-while rest 'until negated?*)]
             [(eq? kw 'case) (parse-case rest negated?*)]
-            [(eq? kw 'function) (parse-function-keyword rest negated?*)]
+            [(eq? kw 'function)
+             (parse-function-keyword rest negated?*)]
             [(and kw (memq kw reserved-words))
              (parse-error (format "unexpected reserved word: ~a" kw))]
             [else
@@ -330,10 +503,15 @@
                [a (loop rest words redirs (cons a assignments) negated?* #f)]
                [else (loop rest (cons wt* words) redirs assignments
                            negated?* #t)])])])]
+      ;; arithmetic command ((...))
+      [(eq? (token-kind t) 'arith)
+       (define-values (rs rest) (parse-trailing-redirs (cdr toks)))
+       (values (arith-command (token-value t) negated? rs) rest)]
       ;; redirection
       [(redir-token? t)
-       (define-values (r rest) (parse-redir (cdr toks) (token-value t)))
-       (loop rest words (cons r redirs) assignments negated? started?)]
+       (define-values (rs rest) (parse-redir (cdr toks) (token-value t)))
+       (loop rest words (append (reverse rs) redirs) assignments
+             negated? started?)]
       ;; end of simple command
       [(command-terminator? t)
        (when (and (null? words) (null? redirs) (null? assignments))
@@ -348,7 +526,6 @@
   (define open (token-value (car toks)))
   (define close (cond
                   [(string=? open "{") "}"]
-                  [(string=? open "[") "]"]
                   [else ")"]))
   (define kind (if (string=? open "{") 'group 'subshell))
   (define-values (lines rest)
@@ -433,7 +610,30 @@
      (raise-incomplete! "unterminated for command (expected do)")]
     [else (parse-error "for: expected in or do")]))
 
+(define (split-arith-for-expr source)
+  (define parts (string-split source ";"))
+  (when (> (length parts) 3)
+    (parse-error "for ((...)): expected at most 3 expressions"))
+  (define padded
+    (append parts (make-list (- 3 (length parts)) "")))
+  (values (car padded) (cadr padded) (caddr padded)))
+
 (define (parse-for toks negated?)
+  (define t (car toks))
+  (cond
+    [(eq? (token-kind t) 'arith)
+     (define-values (init cond update) (split-arith-for-expr (token-value t)))
+     (define rest (skip-newlines (cdr toks)))
+     (define rest* (if (op-is? (car rest) ";") (cdr rest) rest))
+     (define rest** (consume-keyword (skip-newlines rest*) 'do "for: expected do"))
+     (define-values (body r) (parse-body rest** '(done) "for"))
+     (define r* (consume-keyword r 'done "for: expected done"))
+     (define-values (redirs end) (parse-trailing-redirs r*))
+     (values (arith-for-command init cond update body redirs negated?) end)]
+    [else
+     (parse-for-classic toks negated?)]))
+
+(define (parse-for-classic toks negated?)
   (define t (car toks))
   (define var (and (word-token-t? t) (plain-name (token-value t))))
   (unless var
@@ -505,7 +705,7 @@
            [(eof-token? t2)
             (raise-incomplete! "unterminated case command (expected esac)")]
            [else (parse-error "case: expected ;; or esac")]))
-       (loop next-toks (cons (cons patterns body) clauses))])))
+       (loop (skip-newlines next-toks) (cons (cons patterns body) clauses))])))
 
 ;; ── function definitions ──────────────────────────────────────────────
 
@@ -541,12 +741,118 @@
         rest))
   (parse-function-body rest* name))
 
+;; ── command-substitution normalization ────────────────────────────────
+
+(define (resolve-cmdsub-piece p)
+  (cond
+    [(cmdsub? p)
+     (if (cmdsub-program p)
+         p
+         (let ([prog (parse-shell (cmdsub-source p))])
+           (cmdsub (cmdsub-source p) prog (cmdsub-split? p))))]
+    [(param? p)
+     (define operand (param-operand p))
+     (if (word-token? operand)
+         (struct-copy param p [operand (resolve-word-token operand)])
+         p)]
+    [else p]))
+
+(define (resolve-word-token wt)
+  (word-token (map resolve-cmdsub-piece
+                   (word-token-pieces wt))))
+
+(define (resolve-redir r)
+  (define target (redir-target r))
+  (define target*
+    (cond
+      [(word-token? target) (resolve-word-token target)]
+      [(heredoc-body? target)
+       (struct-copy heredoc-body target
+                    [parts (resolve-word-token (heredoc-body-parts target))])]
+      [else target]))
+  (struct-copy redir r [target target*]))
+
+(define (resolve-redirs rs)
+  (map resolve-redir rs))
+
+(define (resolve-pipeline pl)
+  (pipeline (map resolve-command (pipeline-commands pl))
+            (pipeline-stderr-pipes pl)))
+
+(define (resolve-command-line cl)
+  (define items
+    (for/list ([it (in-list (command-line-items cl))])
+      (cons (car it) (resolve-pipeline (cdr it)))))
+  (command-line items (command-line-background? cl)))
+
+(define (resolve-lines lines)
+  (map resolve-command-line lines))
+
+(define (resolve-command cmd)
+  (cond
+    [(simple-command? cmd)
+     (struct-copy simple-command cmd
+                  [words (map resolve-word-token
+                              (simple-command-words cmd))]
+                  [redirs (resolve-redirs (simple-command-redirs cmd))]
+                  [assignments
+                   (for/list ([a (in-list (simple-command-assignments cmd))])
+                     (cons (car a) (resolve-word-token (cdr a))))])]
+    [(direct-command? cmd)
+     (struct-copy direct-command cmd
+                  [redirs (resolve-redirs (direct-command-redirs cmd))])]
+    [(compound-command? cmd)
+     (struct-copy compound-command cmd
+                  [lines (resolve-lines (compound-command-lines cmd))]
+                  [redirs (resolve-redirs (compound-command-redirs cmd))])]
+    [(if-command? cmd)
+     (struct-copy if-command cmd
+                  [branches
+                   (for/list ([b (in-list (if-command-branches cmd))])
+                     (cons (resolve-lines (car b))
+                           (resolve-lines (cdr b))))]
+                  [else-lines (and (if-command-else-lines cmd)
+                                   (resolve-lines (if-command-else-lines cmd)))]
+                  [redirs (resolve-redirs (if-command-redirs cmd))])]
+    [(for-command? cmd)
+     (struct-copy for-command cmd
+                  [words (if (eq? (for-command-words cmd) 'default)
+                             'default
+                             (map resolve-word-token
+                                  (for-command-words cmd)))]
+                  [body (resolve-lines (for-command-body cmd))]
+                  [redirs (resolve-redirs (for-command-redirs cmd))])]
+    [(while-command? cmd)
+     (struct-copy while-command cmd
+                  [condition (resolve-lines (while-command-condition cmd))]
+                  [body (resolve-lines (while-command-body cmd))]
+                  [redirs (resolve-redirs (while-command-redirs cmd))])]
+    [(case-command? cmd)
+     (struct-copy case-command cmd
+                  [word (resolve-word-token (case-command-word cmd))]
+                  [clauses
+                   (for/list ([cl (in-list (case-command-clauses cmd))])
+                     (cons (map resolve-word-token (car cl))
+                           (resolve-lines (cdr cl))))]
+                  [redirs (resolve-redirs (case-command-redirs cmd))])]
+    [(function-def? cmd)
+     (struct-copy function-def cmd
+                  [body (resolve-command (function-def-body cmd))])]
+    [(arith-command? cmd)
+     (struct-copy arith-command cmd
+                  [redirs (resolve-redirs (arith-command-redirs cmd))])]
+    [(arith-for-command? cmd)
+     (struct-copy arith-for-command cmd
+                  [body (resolve-lines (arith-for-command-body cmd))]
+                  [redirs (resolve-redirs (arith-for-command-redirs cmd))])]
+    [else cmd]))
+
 ;; ── entry point ───────────────────────────────────────────────────────
 
 (define (parse-shell source)
   (define-values (lines _)
     (parse-lines (lex-source source) eof-token? "unterminated command"))
-  lines)
+  (resolve-lines lines))
 
 (define (parse-shell-line source)
   (parse-shell source))

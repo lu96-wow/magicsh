@@ -7,8 +7,10 @@
 ;;; explicit values so definitions can be stored as data and compiled later.
 
 (require racket/string
+         "../env/config.rkt"
          "context.rkt"
-         "io.rkt")
+         "io.rkt"
+         "control.rkt")
 
 (provide
  (struct-out sh-comp)
@@ -40,7 +42,16 @@
 (define (run-comp comp ctx)
   (define c (normalize-comp comp))
   (define-values (ctx* status)
-    ((sh-comp-proc c) ctx))
+    (with-handlers
+        ([readonly-error?
+          (λ (e)
+            (io-write-err (sh-ctx-io ctx)
+                          (format "magicsh: ~a\n" (exn-message e)))
+            (raise (shell-exit (exn-message e)
+                               (current-continuation-marks)
+                               2
+                               ctx)))])
+      ((sh-comp-proc c) ctx)))
   (unless (exact-integer? status)
     (error 'run-comp "computation must return an integer status, got: ~s" status))
   (values (sh-ctx-with-status ctx* status) status))
@@ -106,7 +117,11 @@
   (define c (normalize-comp comp))
   (make-comp
    (λ (ctx)
-     (define-values (ctx* status) (run-comp c ctx))
+     ;; A negated pipeline is exempt from `set -e`; suppress errexit inside
+     ;; the negated computation as well.
+     (define-values (ctx* status)
+       (parameterize ([current-errexit-suppressed? #t])
+         (run-comp c ctx)))
      (values ctx* (if (zero? status) 1 0)))
    (format "! ~a" (comp-description c))))
 
@@ -172,7 +187,11 @@
                   (io stage-read stage-write stage-err
                       (λ () (io-flush top-io))
                       (λ () (void))
-                      #f #f #f #f))
+                      #f #f #f #f
+                      (io-fds top-io)
+                      (if (zero? index)
+                          (io-read-buffer top-io)
+                          (io-new-read-buffer))))
                 (define-values (ctx* _status*)
                   (run-comp comp (sh-ctx-with-io ctx stage-io)))
                 (define ctx-next (sh-ctx-with-io ctx* top-io))

@@ -51,7 +51,7 @@
 
       ;; external command substitution now captures through the real host
       (define-values (_c2 _r2 st2 _f2 out2 err2)
-        (capture-run default-config-env rt0 rctx "echo $[/bin/echo hi]"))
+        (capture-run default-config-env rt0 rctx "echo $(/bin/echo hi)"))
       (check-equal? st2 0)
       (check-equal? err2 "")
       (check-equal? out2 "hi\n"))

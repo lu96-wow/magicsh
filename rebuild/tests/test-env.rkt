@@ -7,6 +7,11 @@
          "../magicsh/env/config.rkt"
          "../magicsh/env/default.rkt"
          "../magicsh/env/runtime.rkt"
+         "../magicsh/env/shell-state.rkt"
+         "../magicsh/env/fd.rkt"
+         "../magicsh/posix/options.rkt"
+         "../magicsh/posix/alias.rkt"
+         "../magicsh/posix/state.rkt"
          "../magicsh/env/effective.rkt"
          "../magicsh/env/diff.rkt"
          "../magicsh/env/snapshot.rkt")
@@ -155,6 +160,42 @@
   ;; base untouched
   (check-equal? (display-profile-theme-ref default-display-profile 'accent)
                 'default))
+
+(test-case "shell runtime state is immutable and functionally threaded"
+  (define rt0 (initial-runtime-env #:cwd "/tmp" #:env (hash) #:umask #o022))
+  (define st0 (runtime-env-shell-state rt0))
+  (check-equal? (shell-state-options st0) (hash))
+  (check-equal? (shell-state-aliases st0) (hash))
+  (check-equal? (shell-state-traps st0) (hash))
+  (check-equal? (shell-state-hash-table st0) (hash))
+  (check-equal? (shell-state-getopts st0) #f)
+  (check-equal? (shell-state-umask st0) #o022)
+  (check-equal? (shell-state-fd-table st0) (hash))
+  (check-equal? (runtime-env-extra rt0) (hash))
+  (define rt1 (runtime-env-with-shell-option rt0 'errexit #t))
+  (check-true (shell-option-enabled? rt1 'errexit))
+  (check-false (shell-option-enabled? rt0 'errexit))
+  (define rt2 (runtime-env-with-alias rt1 "ll" "ls -l"))
+  (check-equal? (runtime-env-alias-ref rt2 "ll") "ls -l")
+  (check-false (runtime-env-alias-ref rt1 "ll"))
+  (define rt3 (runtime-env-set-trap rt2 "EXIT" "echo bye"))
+  (check-equal? (hash-ref (runtime-env-traps rt3) "EXIT") "echo bye")
+  (check-equal? (runtime-env-traps rt2) (hash))
+  (define rt4 (runtime-env-set-hash-entry rt3 "ls" "/bin/ls"))
+  (check-equal? (hash-ref (runtime-env-hash-table rt4) "ls") "/bin/ls")
+  (check-equal? (runtime-env-hash-table rt3) (hash))
+  (define rt5 (runtime-env-with-getopts-cursor rt4 (getopts-cursor 2 1)))
+  (define cursor (runtime-env-getopts-cursor rt5))
+  (check-equal? (getopts-cursor-optind cursor) 2)
+  (check-equal? (getopts-cursor-offset cursor) 1)
+  (check-equal? (runtime-env-getopts-cursor rt4) #f)
+  (define rt6 (runtime-env-with-umask rt5 #o077))
+  (check-equal? (runtime-env-umask rt6) #o077)
+  (check-equal? (runtime-env-umask rt5) #o022)
+  (define rt7 (runtime-env-with-fd-table rt6 (hash 3 fd-closed-entry)))
+  (check-equal? (runtime-env-fd-table rt7) (hash 3 fd-closed-entry))
+  (check-equal? (runtime-env-fd-table rt6) (hash))
+  (check-equal? (runtime-env-extra rt7) (hash)))
 
 (test-case "shell variable lookup checks config-env.var-table first"
   (define rt (initial-runtime-env #:cwd "/runtime"

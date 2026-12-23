@@ -312,6 +312,29 @@
   (check-equal? err4 "")
   (check-equal? out4 "left-42\n"))
 
+(test-case "shell-parse is pure and uses the implemented syntax subset"
+  (define rt0 (initial-runtime-env #:cwd "/tmp" #:env (hash "PATH" "/bin")))
+  (define rctx (make-racket-context))
+
+  (check-true (list? (shell-parse-ast "echo $'x'")))
+  (define-values (_c1 _r1 st1 _vals1 _fx1 out1 err1)
+    (capture-eval default-config-env rt0 rctx
+                  "(sh-run (shell-parse \"echo $'x'\"))"))
+  (check-equal? st1 0)
+  (check-equal? err1 "")
+  (check-equal? out1 "x\n")
+
+  ;; Unimplemented syntax fails at parse time, not at execution.
+  (check-exn exn:fail? (λ () (shell-parse-ast "echo ${x/a/b}")))
+  (check-exn exn:fail? (λ () (shell-parse "echo ${x/a/b}")))
+
+  (define-values (_c2 _r2 st2 _vals2 _fx2 out2 err2)
+    (capture-eval default-config-env rt0 rctx
+                  "(sh-run (shell-parse \"echo ~a\" \"ok\"))"))
+  (check-equal? st2 0)
+  (check-equal? err2 "")
+  (check-equal? out2 "ok\n"))
+
 (test-case "sh-pipe is available in s-exp and pipes stage stdout"
   (define out (open-output-string))
   (define err (open-output-string))

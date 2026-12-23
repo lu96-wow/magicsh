@@ -34,7 +34,7 @@
   (define session0
     (make-session
      #:config-env default-config-env
-     #:runtime-env (initial-runtime-env)
+     #:runtime-env (initial-runtime-env #:interactive? #t)
      #:racket-context (make-racket-context)
      #:host default-host
      #:io (io-ports (current-input-port)
