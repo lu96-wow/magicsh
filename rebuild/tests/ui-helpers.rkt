@@ -13,6 +13,7 @@
          "../magicsh/ui/profile/display-profile.rkt"
          "../magicsh/ui/core/context.rkt"
          "../magicsh/ui/core/controller.rkt"
+         "../magicsh/ui/apps/completion.rkt"
          "../magicsh/ui/core/state.rkt"
          "../magicsh/ui/core/input-view.rkt"
          "../magicsh/ui/render/geometry.rkt"
@@ -22,9 +23,21 @@
  make-memory-io
  make-test-session
  make-test-ui
+ fire-completion-timer
  log-items
  screen-text
  screen-row-text)
+
+;; Simulate the TUI loop's delayed s-exp completion timer event.
+(define (fire-completion-timer st ctx [token #f])
+  (define pending (ui-completion-auto-pending st))
+  (cond
+    [(not pending) st]
+    [else
+     (define tok (or token (completion-pending-token pending)))
+     (define-values (st* _ctx _exit)
+       (ui-completion-timer st ctx tok))
+     st*]))
 
 (define (make-memory-io)
   (define out (open-output-string))
@@ -35,7 +48,7 @@
          #:cfg [cfg default-config-env]
          #:profile [profile default-display-profile]
          #:cwd [cwd "/work"]
-         #:env [env (hash "PATH" "/bin" "HOME" "/work")])
+         #:env [env (hash "HOME" "/work")])
   (define-values (io _out _err) (make-memory-io))
   (make-session
    #:config-env cfg

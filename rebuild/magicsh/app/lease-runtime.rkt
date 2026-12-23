@@ -8,36 +8,35 @@
 ;;; (session', status, [values,] exit-code, notices) shape expected by the host
 ;;; loop.
 ;;;
-;;; Error routing: session stderr writes are tee'd to the terminal and captured
-;;; per command.  Captured stderr lines and execution exceptions are returned
-;;; as notice strings so the UI can surface them in the notices/error window;
-;;; non-zero exit status alone is not treated as a notice (it remains $?).
+;;; Error routing:
+;;;   * shell/s-exp stderr is written directly to the foreground terminal as
+;;;     normal shell output; it is never mirrored into the notices window.
+;;;   * only uncaught execution exceptions (host/project failures) are turned
+;;;     into notice lines and surfaced in the notices/error window.
+;;;   * non-zero exit status alone is not a notice (it remains $?).
 
 (require "../tty/terminal.rkt"
          "../tty/lease.rkt"
          "../exec/effect.rkt"
-         "../exec/io.rkt"
          "../os/signals.rkt"
          "../session.rkt")
 
 (provide
  lease-run-command
- lease-run-sexp)
+ lease-run-sexp
+ run-command-with-runner
+ run-sexp-with-runner)
 
 (define (exception-notice e)
   (format "magicsh: ~a" (exn-message e)))
 
-(define (collect-notices exception-message read-err-lines)
-  (define stderr-lines (read-err-lines))
-  (if exception-message
-      (cons exception-message stderr-lines)
-      stderr-lines))
+(define (notices-for-exception exception-message)
+  (if exception-message (list exception-message) '()))
 
-;; Run shell source in a foreground lease.  Returns
-;;   (values session' status exit-code-or-#f notices)
-(define (lease-run-command lease term sess source)
-  (define-values (io* read-err-lines)
-    (make-error-capturing-io (session-io sess)))
+;; Run shell source with an injected lease/runner wrapper.
+;;   run! : (thunk -> values) -- usually (λ (t) (lease-run! lease t))
+;; Returns (values session' status exit-code-or-#f notices).
+(define (run-command-with-runner run! term sess source)
   (define-values (sess* status exit-code exception-message)
     (with-handlers
         ([(λ (e) (shell-signaled? e)) (λ (e) (raise e))]
@@ -45,21 +44,19 @@
           (λ (e)
             (values sess 1 #f (exception-notice e)))])
       (define-values (sess1 status1 exit-code1)
-        (lease-run! lease
-                    (λ ()
-                      (define-values (s2 st fx)
-                        (session-run-source sess source #:io io*))
-                      (values s2 st (effects-shell-exit-code fx)))))
-      (with-handlers ([exn? void]) (terminal-update-size! term))
+        (run!
+         (λ ()
+           (define-values (s2 st fx)
+             (session-run-source sess source))
+           (values s2 st (effects-shell-exit-code fx)))))
+      (when term
+        (with-handlers ([exn? void]) (terminal-update-size! term)))
       (values sess1 status1 exit-code1 #f)))
-  (define notices (collect-notices exception-message read-err-lines))
-  (values sess* status exit-code notices))
+  (values sess* status exit-code (notices-for-exception exception-message)))
 
-;; Run s-expression source in a foreground lease.  Returns
-;;   (values session' status values exit-code-or-#f notices)
-(define (lease-run-sexp lease term sess source)
-  (define-values (io* read-err-lines)
-    (make-error-capturing-io (session-io sess)))
+;; Run s-expression source with an injected lease/runner wrapper.
+;; Returns (values session' status values exit-code-or-#f notices).
+(define (run-sexp-with-runner run! term sess source)
   (define-values (sess* status vals exit-code exception-message)
     (with-handlers
         ([(λ (e) (shell-signaled? e)) (λ (e) (raise e))]
@@ -67,12 +64,22 @@
           (λ (e)
             (values sess 1 '() #f (exception-notice e)))])
       (define-values (sess1 status1 vals1 exit-code1)
-        (lease-run! lease
-                    (λ ()
-                      (define-values (s2 st vs fx)
-                        (session-eval-sexp sess source #:io io*))
-                      (values s2 st vs (effects-shell-exit-code fx)))))
-      (with-handlers ([exn? void]) (terminal-update-size! term))
+        (run!
+         (λ ()
+           (define-values (s2 st vs fx)
+             (session-eval-sexp sess source))
+           (values s2 st vs (effects-shell-exit-code fx)))))
+      (when term
+        (with-handlers ([exn? void]) (terminal-update-size! term)))
       (values sess1 status1 vals1 exit-code1 #f)))
-  (define notices (collect-notices exception-message read-err-lines))
-  (values sess* status vals exit-code notices))
+  (values sess* status vals exit-code (notices-for-exception exception-message)))
+
+;; Run shell source in a foreground lease.
+(define (lease-run-command lease term sess source)
+  (run-command-with-runner (λ (thunk) (lease-run! lease thunk))
+                           term sess source))
+
+;; Run s-expression source in a foreground lease.
+(define (lease-run-sexp lease term sess source)
+  (run-sexp-with-runner (λ (thunk) (lease-run! lease thunk))
+                        term sess source))

@@ -49,6 +49,7 @@
  ui-submit-plan
  ui-handle-key
  ui-handle-paste
+ ui-completion-timer
  ui-submit
  ui-cancel
  ui-toggle-mode
@@ -288,6 +289,21 @@
       override
       (builtin-ui-command name)))
 
+(define (refresh-completion-now st ctx)
+  (define st1 (sync-docs-with-completion (ui-completion-refresh st ctx) ctx))
+  (maybe-scroll-up! (ui-context-capabilities ctx) st st1))
+
+;; After a text change: shell completion closes until Tab; s-exp completion
+;; hides the old menu and schedules a debounced auto-open.
+(define (completion-after-edit st ctx text-changed?)
+  (define iv (ui-state-input st))
+  (define mode (input-view-mode iv))
+  (cond
+    [(or (not text-changed?) (eq? mode 'shell))
+     (ui-completion-close st)]
+    [else
+     (ui-completion-schedule-auto st ctx)]))
+
 (define (handle-editor-transition st ctx tr)
   (define old-ed (input-view-editor (ui-state-input st)))
   (define old-doc (editor-document old-ed))
@@ -302,10 +318,12 @@
     [(eq? outcome 'cancel) (ui-cancel state1 ctx)]
     [(eq? outcome 'toggle-input-mode) (ui-toggle-mode state1 ctx)]
     [else
-     ;; Refresh completion before comparing scroll-origin: opening/growing the
+     (define text-changed? (not (equal? old-doc (editor-document ed*))))
+     ;; Update completion before comparing scroll-origin: opening/growing the
      ;; bottom dock shrinks the input window and can push the input upward.
      (define state2
-       (sync-docs-with-completion (ui-completion-refresh state1 ctx) ctx))
+       (sync-docs-with-completion
+        (completion-after-edit state1 ctx text-changed?) ctx))
      (define state3
        (maybe-scroll-up! (ui-context-capabilities ctx) st state2))
      (values state3 ctx #f)]))
@@ -368,6 +386,16 @@
      (if handler
          (handler st ctx (cons key mods))
          (values st ctx #f))]
+    ;; Shell completion appears only on explicit Tab when closed.  Tab does not
+    ;; insert indentation in shell mode; it opens completion at the cursor.
+    [(and (eq? kind 'input)
+          (eq? key 'tab)
+          (not (tui:mods-ctrl? mods))
+          (not (tui:mods-alt? mods))
+          (not (tui:mods-shift? mods))
+          (eq? mode 'shell)
+          (not (ui-completion-open? st)))
+     (values (refresh-completion-now st ctx) ctx #f)]
     [else
      (define lkm (profile->keymap profile))
      (define layers (keymap-layers-for-focus kind mode))
@@ -510,8 +538,8 @@
 
 (define (insert-indented-newline st ctx)
   ;; Close the completion dock first (input window re-expands), then insert the
-  ;; continuation line and refresh completion.  Compare against the original
-  ;; state so any net upward viewport movement still scrolls the terminal.
+  ;; continuation line and update completion policy.  Compare against the
+  ;; original state so any net upward viewport movement still scrolls.
   (define st0 (ui-completion-close st))
   (define iv (ui-state-input st0))
   (define ed (input-view-editor iv))
@@ -519,14 +547,21 @@
   (define mode (input-view-mode iv))
   (define ed* (editor-insert-newline ed mode))
   (define iv0 (input-view-set-editor iv ed*))
-  (define state1
+  (define state1 (derive-auto-mode (ui-state-set-input st0 iv0)
+                                   old-doc (editor-document ed*) 'handled ctx))
+  (define state2
     (sync-docs-with-completion
-     (ui-completion-refresh
-      (derive-auto-mode (ui-state-set-input st0 iv0)
-                        old-doc (editor-document ed*) 'handled ctx)
-      ctx)
-     ctx))
-  (maybe-scroll-up! (ui-context-capabilities ctx) st state1))
+     (completion-after-edit state1 ctx #t) ctx))
+  (maybe-scroll-up! (ui-context-capabilities ctx) st state2))
+
+(define (ui-completion-timer st ctx token)
+  (define st1 (ui-completion-auto-fire st ctx token))
+  (cond
+    [(eq? st1 st) (values st ctx #f)]
+    [else
+     (define st2 (sync-docs-with-completion st1 ctx))
+     (define st3 (maybe-scroll-up! (ui-context-capabilities ctx) st st2))
+     (values st3 ctx #f)]))
 
 ;; ── submit ────────────────────────────────────────────────────────────
 

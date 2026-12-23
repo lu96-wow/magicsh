@@ -160,7 +160,9 @@
 (test-case "C-w d closes completion window"
   (define-values (st0 ctx _log)
     (make-test-ui default-display-profile #:rows 14 #:cols 60))
-  (define st1 (type-text st0 ctx "e"))
+  (define st-typed (type-text st0 ctx "e"))
+  (check-false (ui-completion-open? st-typed))
+  (define-values (st1 _ct _et) (press st-typed ctx 'tab no-mods))
   (check-true (ui-completion-open? st1))
   (define-values (st2 _c2 _e2) (close-window-key st1 ctx))
   (check-false (ui-completion-open? st2))

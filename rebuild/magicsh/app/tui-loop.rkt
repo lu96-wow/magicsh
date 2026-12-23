@@ -27,6 +27,7 @@
          "../ui/core/context.rkt"
          "../ui/core/controller.rkt"
          "../ui/apps/docs.rkt"
+         "../ui/apps/completion.rkt"
          "../ui/render/default-view.rkt"
          "../ui/render/geometry.rkt"
          "../output/host.rkt"
@@ -139,8 +140,30 @@
       (handle-evt
        (alarm-evt (+ (current-milliseconds) shell-watchdog-interval-ms))
        (λ (_) 'tick)))
-    (define ready (sync input-wake sig-wake docs-wake tick-wake))
+    (define pending-completion (ui-completion-auto-pending state))
+    (define completion-timer-wake
+      (if pending-completion
+          (handle-evt
+           (alarm-evt (+ (current-milliseconds)
+                         (completion-pending-delay-ms pending-completion)))
+           (λ (_) 'completion-timer))
+          never-evt))
+    (define ready (sync input-wake sig-wake docs-wake tick-wake
+                        completion-timer-wake))
     (cond
+      [(eq? ready 'completion-timer)
+       (define pending (ui-completion-auto-pending state))
+       (cond
+         [(not pending)
+          (loop state ctx rows cols tracker mask-warned? need-reap? last-screen)]
+         [else
+          (define-values (state1 ctx1 exit1)
+            (ui-completion-timer state ctx (completion-pending-token pending)))
+          (define-values (state2 ctx2 tracker2 exit2 last2)
+            (finish-action state1 ctx1 tracker exit1 rows cols last-screen))
+          (if exit2
+              exit2
+              (loop state2 ctx2 rows cols tracker2 mask-warned? #t last2))])]
       [(eq? ready 'tick)
        ;; 5-minute watchdog: recover job state by per-job waitpid rescan if a
        ;; SIGCHLD invariant was somehow broken, and warn once if any

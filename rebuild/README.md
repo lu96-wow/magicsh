@@ -52,6 +52,12 @@ env/（纯数据，可快照）             │
   process-env.rkt   进程环境边界转换（非 shell 状态）
   effective.rkt     effective-process-env + shell-var-value（unset/empty 区分）
 
+completion/（函数式补全核心与 provider）
+  core.rkt          request/candidate/result + provider 组合代数
+  context.rkt       prefix 提取 + shell 上下文分类
+  shell.rkt         command/variable/file providers（bindings/alias/keyword/PATH/环境/文件）
+  sexp.rkt          包装 Racket 补全候选为同类 provider
+
 racket/（Racket 侧环境，不快照）
   context.rkt       Racket namespace + requires + session 编译缓存
                     （含 raw require specs / 本地定义摘要的运行期缓存）
@@ -80,8 +86,8 @@ tty/
 
 app/
   input-pump.rkt    one-shot 输入读取泵（foreground 期间不挂起 read-event）
-  lease-runtime.rkt 前台 lease 下执行 shell/s-exp 的共享适配 + stderr/异常
-                   捕获为 notices（tee 到终端）
+  lease-runtime.rkt 前台 lease 下执行 shell/s-exp 的共享适配；shell stderr
+                   直达终端，仅未捕获的内部异常转 notices
   signal-support.rkt signalfd 事件汇总（TERM/HUP + SIGCHLD）
   snapshot-ops.rkt  会话快照文件 IO（只改 config-env，不动 runtime）
   docs-runtime.rkt  懒启动 docs helper 进程 + supervisor/mailbox
@@ -98,7 +104,7 @@ jobs/（作业控制语义）
   notices.rkt       Done/Stopped 异步 notice 跟踪（显式 job-runtime）
 
 exec/（显式执行边界）
-  io.rkt            读/写/错误输出能力对象 + stderr 捕获（tee）
+  io.rkt            读/写/错误输出能力对象
   effect.rkt        语义效果描述符
   session-hook.rkt  session 局部 sh-run 回调（非全局状态）
   host.rkt          host = spawn-external + 可选 process-ops 后端
@@ -441,9 +447,20 @@ app/ 是唯一组合根：组装 session/profile/ui-context/capabilities
     空间不足从底部保留、input 至少 1 行
   - `ui/core/focus.rkt`：input 与底部窗口按堆叠顺序循环焦点；焦点只落可见可聚焦
     窗口，隐藏/移除回退 input
-  - `ui/apps/completion.rkt`：补全应用（前缀/候选/滚动窗口 + 交互动作）；补全状态
+  - `completion/`：函数式补全核心。`core.rkt` 定义 request / candidate /
+    result 和 provider 运算（map/filter/merge/fallback/guard/dispatch/run）；
+    `context.rkt` 负责 prefix 与 shell 上下文（命令/参数/变量/重定向/赋值）；
+    `shell.rkt` 通过组合提供命令名（bindings + alias + keyword + PATH 外部命令）、
+    变量（config + inherited env + runtime 派生 + 特殊参数）、文件/目录（cwd、
+    `~`、隐藏文件、shell quoting）补全；`sexp.rkt` 复用现有 Racket 补全候选。
+  - `ui/apps/completion.rkt`：补全应用（菜单/滚动窗口 + 交互动作）；补全状态
     挂在 window.meta['completion]，候选投影到统一 window.editor
     document/selection，窗口不显示光标，核心 state/stack/render 不认识 completion。
+    触发策略：shell 输入不自动弹补全，按 Tab 才打开；s-exp 输入使用 600ms
+    debounce 自动补全（输入时先隐藏旧菜单并重置待触发 token，旧 timer 事件
+    自动失效；显式刷新/C-o 可立即打开）。候选列表第一项固定为当前前缀本身
+    （接受它保持输入不变，避免误把完整命令替换成建议）；接受其他候选时按
+    result 的替换范围插入（支持 quoted 文件名/`${...}` 整体替换）。
     s-exp 模式的候选是 Racket 语法补全：session namespace 绑定（racket/base +
     已 require 模块 + 已 define 名字）、当前输入局部定义/绑定/symbol、当前
     `(require ...)` 导出（支持 only-in / prefix-in / rename-in / prefix-rename-in）、
@@ -463,12 +480,13 @@ app/ 是唯一组合根：组装 session/profile/ui-context/capabilities
     写入 notice/error 行时才显示；error/warning 类行用 `error` face，其余用
     `notice` face；窗口高度上限 6 行并优先显示最新行；清空 notices 即隐藏；
     聚焦 notices 时 `C-g` / `Esc` 也可关闭（等价于清空并隐藏）
-  - 执行错误汇入 notices：`app/lease-runtime.rkt` 为每个前台命令包装
-    `exec/io.rkt` 的 `make-error-capturing-io`，命令 stderr 仍 tee 到终端，
-    同时按行捕获为 notices；执行异常也转成 `magicsh: ...` notice；
-    `run-source` / `run-sexp` capability 在原有返回值后追加 notices 列表，
-    `ui-submit` 用 `ui-notice` 投影到 notices/error 窗口；普通非零退出状态不
-    单独弹窗（仍保存在 `$?`）；直接继承 tty 的外部程序 stderr 仍直达终端
+  - shell 输出与 notices 分离：`app/lease-runtime.rkt` 不捕获命令 stderr；
+    command not found、builtin 失败、shell 语法错误、s-exp read/runtime 错误等
+    shell 回显全部直达前台终端。只有未捕获的内部/宿主异常（项目问题）转成
+    `magicsh: ...` notice；`run-source` / `run-sexp` capability 在原有返回值
+    后追加 notices 列表，`ui-submit` 用 `ui-notice` 投影到 notices/error 窗口。
+    普通非零退出状态不弹窗（仍保存在 `$?`）；job Done/Stopped 等异步通知仍走
+    notices 窗口。
   - `docs/`：`target.rkt` 目标解析、`model.rkt` 状态/历史、`command-docs.rkt`
     本地文档、`man.rkt` man capture、`racket-docs.rkt` + `doc-html.rkt` 库文档、
     `service.rkt` + `protocol.rkt` 查询/协议、`async.rkt` mailbox、
@@ -512,13 +530,14 @@ app/ 是唯一组合根：组装 session/profile/ui-context/capabilities
   - 启动 helper 进程后检查 `/proc/self/task/*/status` 的 `SigBlk` 不变量：
     主进程所有线程必须保持 shell 信号/SIGCHLD blocked
   - `app/tui-loop.rkt`：input pump + signalfd；直接调用 ui-* 领域 API；
-    SIGCHLD -> job notices；命令后终端 resize 同步；screen diff -> sink
+    SIGCHLD -> job notices；s-exp 补全 debounce timer；命令后终端 resize 同步；
+    screen diff -> sink
   - `app/session-capabilities.rkt`：真实 capability 实现（lease/terminal/snapshot）
   - `app/snapshot-ops.rkt`：会话快照文件 IO，加载只改 config-env
   - `app/repl-runner.rkt` / `app/boot.rkt` / `repl.rkt`：默认 TUI 入口
-- 175 个单元测试覆盖 env/语法/进程/作业控制、sh-pipe/composition/require
-  记录、UI 状态/底部堆叠/焦点/补全/文档窗口/notices 窗口/执行错误汇入
-  notices/通用 `C-w d` 关窗/窗口光标/两键前缀与异步结果、渲染/snapshot 与
+- 195 个单元测试覆盖 env/语法/进程/作业控制、sh-pipe/composition/require
+  记录、函数式补全核心/provider/文件/变量/命令补全、UI 状态/底部堆叠/焦点/文档窗口/notices 窗口/shell 回显与内部异常
+  分流/通用 `C-w d` 关窗/窗口光标/两键前缀与异步结果、渲染/snapshot 与
   headless session 执行
 
 s-exp 形式边界（必要原生 vs shell-parse 桥接）：

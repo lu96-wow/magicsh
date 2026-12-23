@@ -249,7 +249,8 @@
   ;; Opening docs with C-d also closes transient completion.
   (define-values (st4 ctx4 _log4)
     (make-test-ui default-display-profile #:rows 16 #:cols 60))
-  (define st5 (type-text st4 ctx4 "ec"))
+  (define st5-typed (type-text st4 ctx4 "ec"))
+  (define-values (st5 _ct _et) (press st5-typed ctx4 'tab no-mods))
   (check-true (ui-completion-open? st5))
   (define-values (st6 _c6 _e6) (press st5 ctx4 #\d ctrl-mods))
   (check-true (ui-docs-open? st6))
@@ -272,10 +273,11 @@
 (test-case "C-x d queries cursor prefix even when completion is expanded"
   (define-values (st0 ctx log)
     (make-test-ui default-display-profile #:rows 18 #:cols 60))
-  (define st1 (type-text st0 ctx "e"))
+  (define st1-typed (type-text st0 ctx "e"))
+  (define-values (st1 _ct _et) (press st1-typed ctx 'tab no-mods))
   (check-true (ui-completion-open? st1))
-  ;; Prefix "e" is not itself a completion candidate (candidates are
-  ;; echo/eval/exit/export); C-x d must query the cursor prefix, not "echo".
+  ;; The first candidate is the typed prefix itself; C-x d still queries the
+  ;; cursor prefix ("e") rather than the selected candidate.
   (define-values (st2 _c2 _e2) (query-docs st1 ctx))
   (check-true (ui-docs-open? st2))
   (check-false (ui-completion-open? st2))
@@ -306,10 +308,14 @@
   (check-equal? (docs-state-name (ui-state-docs st2)) "echo")
   ;; Re-open completion while docs is already open; moving selection follows
   ;; the candidate in follow mode.
-  (define st3 (type-text (ui-state-set-input-view-text st2 "") ctx2 "e"))
+  (define st3-typed (type-text (ui-state-set-input-view-text st2 "") ctx2 "e"))
+  (define-values (st3 _ct _et) (press st3-typed ctx2 'tab no-mods))
   (check-true (ui-completion-open? st3))
-  (define-values (st4 ctx4 _e4) (press st3 ctx2 'down no-mods))
-  (check-equal? (completion-state-index (ui-state-completion st4)) 1)
+  (define-values (st4a ctx4a _e4a) (press st3 ctx2 'down no-mods))
+  (check-equal? (completion-state-index (ui-state-completion st4a)) 1)
+  (check-equal? (docs-state-name (ui-state-docs st4a)) "echo")
+  (define-values (st4 ctx4 _e4) (press st4a ctx4a 'down no-mods))
+  (check-equal? (completion-state-index (ui-state-completion st4)) 2)
   (check-equal? (docs-state-name (ui-state-docs st4)) "eval")
   (check-true (ui-docs-open? st4))
   (check-equal? (ui-state-focus-id st4) 'input)
@@ -329,7 +335,9 @@
     (make-test-ui default-display-profile #:rows 18 #:cols 60))
   (define-values (st1 _c1 _e1) (press st0 ctx #\t ctrl-mods))
   (check-equal? (input-view-mode (ui-state-input st1)) 'sexp)
-  (define st2 (type-text st1 ctx "string-a"))
+  (define st2-typed (type-text st1 ctx "string-a"))
+  (check-false (ui-completion-open? st2-typed))
+  (define st2 (fire-completion-timer st2-typed ctx))
   (check-true (ui-completion-open? st2))
   (check-equal? (completion-state-index (ui-state-completion st2)) 0)
   (define-values (st3 _c3 _e3) (query-docs st2 ctx))
@@ -490,7 +498,8 @@
   ;; Case 1: completion is open when C-x d opens docs -> completion closes.
   (define-values (st0 ctx log)
     (make-test-ui default-display-profile #:rows 20 #:cols 60))
-  (define st1 (type-text st0 ctx "ec"))
+  (define st1-typed (type-text st0 ctx "ec"))
+  (define-values (st1 _ct _et) (press st1-typed ctx 'tab no-mods))
   (check-true (ui-completion-open? st1))
   (define-values (st2 ctx2 _e2) (query-docs st1 ctx))
   (check-true (ui-docs-open? st2))
@@ -511,7 +520,8 @@
   (define st1b (type-text st0b ctxb "echo"))
   (define-values (st2b ctx2b _e2b) (query-docs st1b ctxb))
   (check-true (ui-docs-open? st2b))
-  (define st3b (type-text (ui-state-set-input-view-text st2b "") ctx2b "ec"))
+  (define st3b-typed (type-text (ui-state-set-input-view-text st2b "") ctx2b "ec"))
+  (define-values (st3b _ctb _etb) (press st3b-typed ctx2b 'tab no-mods))
   (check-true (ui-completion-open? st3b))
   (define-values (st4b ctx4b _e4b) (press st3b ctx2b 'down ctrl-mods))
   (check-equal? (ui-state-focus-id st4b) 'docs)
@@ -625,8 +635,9 @@
   (define cs (ui-state-completion st3))
   (check-true (completion-state-open? cs))
   (check-not-false (member "my-helper" (completion-state-candidates cs)))
-  ;; typed prefix itself is not selected as a fake completion candidate
-  (check-false (member "my-h" (completion-state-candidates cs)))
+  ;; The typed prefix is always the first candidate so accepting it keeps the
+  ;; input text unchanged.
+  (check-equal? (car (completion-state-candidates cs)) "my-h")
   ;; docs query for the selected local definition completes synchronously
   (define st4 (ui-docs-query-name st3 ctx1 "my-helper"))
   (define ds (ui-state-docs st4))

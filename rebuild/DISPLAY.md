@@ -74,7 +74,7 @@ app/
   tui-loop.rkt        唯一 TUI host loop：input pump + signal + 领域 API 调用
   session-capabilities.rkt  真实 ui-capabilities 实现（lease、terminal、snapshot、docs）
   docs-runtime.rkt    懒启动 docs helper 进程 + supervisor/mailbox
-  lease-runtime.rkt   前台 lease 下执行 shell/s-exp；stderr/异常捕获为 notices
+  lease-runtime.rkt   前台 lease 下执行 shell/s-exp；仅未捕获内部异常转 notices
   snapshot-ops.rkt    会话快照文件 IO（只换 config-env，不动 runtime）
   signal-support.rkt  signalfd 事件汇总（TERM/HUP + SIGCHLD）
   input-pump.rkt      one-shot 输入读取泵
@@ -178,11 +178,13 @@ workspace（terminal/usable/input-window 几何）、anchor、face override。
 （listof string；也容忍单个 string）；老 fake 只返回基础值时 controller
 视为无 notices。
 
-真实执行路径中，`app/lease-runtime.rkt` 用 `make-error-capturing-io` 包装
-session io：stderr 写入仍转发到终端，同时按行捕获；执行异常转成
-`magicsh: ...` notice；命令结束后把 notices 随 capability 返回值交回
-controller，controller 调用 `ui-notice` 打开 notices/error 窗口。普通非零退出
-状态不单独弹窗（仍写入 `$?`）。直接继承 tty 的外部程序 stderr 不受影响。
+真实执行路径中，`app/lease-runtime.rkt` 把命令 stderr 直接留给前台终端：
+command not found、builtin/展开错误、shell 语法错误以及 s-exp read/runtime
+错误都属于 shell 回显，不进入 notices 窗口。只有未捕获的内部/宿主异常
+（项目问题）才转成 `magicsh: ...` notice；命令结束后把 notices 随 capability
+返回值交回 controller，由 `ui-notice` 打开 notices/error 窗口。普通非零退出
+状态不单独弹窗（仍写入 `$?`）。job Done/Stopped 等异步通知继续通过 notices
+窗口展示。
 
 ### 3.3 领域 API `ui/core/controller.rkt`
 
@@ -228,8 +230,7 @@ command → outcome 处理。
 
 核心对普通底部窗口只提供 **view 滚动**：Up/Down/PgUp/PgDn 纵向滚动、
 Left/Right 横向滚动；文档编辑与业务键由应用自己处理。
-补全窗口是应用实例：打开时（即使焦点仍在输入区）临时拥有
-`Up/Down/Tab/Enter/Esc/C-g`；`C-o` 打开/聚焦补全。
+补全窗口是应用实例：shell 模式仅 Tab 打开，s-exp 模式停顿 600ms 后自动打开（输入会重置 timer token）；打开时（即使焦点仍在输入区）临时拥有 `Up/Down/Tab/Enter/Esc/C-g`；`C-o` 立即打开/聚焦补全。
 文档窗口是应用实例：`C-d` 唤出/关闭文档窗口，`C-x d` 始终查询输入光标处
 命令/标识符（即使补全展开也不受选中候选影响；docs 已打开时补全选中项变化会
 follow 更新文档；不抢输入焦点；全局 `C-g` 可关闭 docs）；
@@ -367,9 +368,9 @@ event/effect tag。
 - `test-notices.rkt`：notices/error 窗口默认隐藏/按问题显示、error/notice
   face、高度上限与最新行、关闭清空回退输入焦点、`C-w d` 通用关窗
   （notices/docs/completion/普通窗口/无窗口 no-op）与未知第二键吞掉。
-- `test-error-routing.rkt`：`make-error-capturing-io` tee/分行、真实 shell
-  command not found / builtin 失败 / s-exp read+runtime 错误捕获、
-  run-source / run-sexp capability notices 打开 notices 窗口、单 string 兼容。
+- `test-error-routing.rkt`：shell/s-exp stderr 直达终端且不产生 notices、
+  未捕获内部异常转 notices、run-source / run-sexp capability notices 打开
+  notices 窗口、单 string 兼容。
 - `test-docs.rkt`：文档目标解析、状态/历史/锁定、异步请求/结果、`C-d`
   切换、`C-x d` 查询、补全 follow 联动、宽字符渲染、helper 进程/child manager
   与信号屏蔽字守卫。

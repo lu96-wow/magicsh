@@ -21,6 +21,7 @@
          "computation.rkt"
          "control.rkt"
          "../os/signals.rkt"
+         "../syntax/parser.rkt"
          "../syntax/word-expand.rkt"
          "compile.rkt"
          "transform.rkt"
@@ -153,9 +154,18 @@
 (define (run-source cfg rt rctx source
                     #:io [io (current-io)]
                     #:host [host default-host])
-  (define comp
+  (define-values (comp parse-error)
     (cond
       [(string? source)
-       (source->computation source)]
-      [else (normalize-comp source)]))
-  (run-command cfg rt rctx comp #:io io #:host host))
+       (with-handlers ([exn:fail?
+                        (λ (e) (values #f e))])
+         (values (program->computation (parse-shell source)) #f))]
+      [else (values (normalize-comp source) #f)]))
+  (cond
+    [parse-error
+     ;; Shell syntax errors are shell output, not project notices.
+     (io-write-err io
+                   (format "magicsh: ~a\n" (exn-message parse-error)))
+     (values cfg rt 2 '())]
+    [else
+     (run-command cfg rt rctx comp #:io io #:host host)]))

@@ -212,17 +212,21 @@
 (test-case "typing opens bottom completion window and keys interact"
   (define-values (st0 ctx _log)
     (make-test-ui default-display-profile #:rows 12 #:cols 60))
-  (define st1 (type-text st0 ctx "e"))
+  (define st-typed (type-text st0 ctx "e"))
+  (check-false (ui-completion-open? st-typed))
+  (define-values (st1 _ct _et) (press st-typed ctx 'tab no-mods))
   (define cs (ui-state-completion st1))
   (check-true (completion-state-open? cs))
   (check-equal? (completion-state-candidates cs)
-                '("echo" "eval" "exec" "exit" "export"))
+                '("e" "echo" "eval" "exec" "exit" "export"
+                  "elif" "else" "esac"))
   (check-equal? (ui-state-focus-id st1) 'input)
   (define layout (ui-state-layout st1))
   (define cw (bottom-stack-ref (ui-state-stack st1) 'completion))
   (check-true (window-visible? cw))
   (check-false (window-show-cursor? cw))
-  (check-equal? (window-text cw) "echo\neval\nexec\nexit\nexport")
+  (check-equal? (window-text cw)
+                "e\necho\neval\nexec\nexit\nexport\nelif\nelse\nesac")
   (check-equal? (call-with-values (λ () (window-cursor-position cw)) list) '(0 0))
   (define cr (bottom-layout-window-rect layout 'completion))
   (define ir (bottom-layout-input-rect layout))
@@ -235,6 +239,10 @@
   (check-true (string-contains? (screen-text scr) "─"))
   (check-true (string-contains? (screen-text scr) "│"))
   (check-equal? (cursor-row (screen-primary-cursor scr)) 0)
+  ;; First candidate is the typed prefix itself; Enter accepts it unchanged.
+  (define-values (stp _cp _ep) (press st1 ctx 'enter))
+  (check-equal? (input-view-text (ui-state-input stp)) "e")
+  (check-false (completion-state-open? (ui-state-completion stp)))
   ;; Down/Tab/Up move selection and update unified window cursor
   (define-values (st2 _c2 _e2) (press st1 ctx 'down))
   (check-equal? (completion-state-index (ui-state-completion st2)) 1)
@@ -250,7 +258,7 @@
   (check-equal? (completion-state-index (ui-state-completion st4)) 1)
   ;; Enter accepts candidate, closes document, returns focus to input
   (define-values (st5 _c5 _e5) (press st4 ctx 'enter))
-  (check-equal? (input-view-text (ui-state-input st5)) "eval")
+  (check-equal? (input-view-text (ui-state-input st5)) "echo")
   (check-false (completion-state-open? (ui-state-completion st5)))
   (check-false (window-visible?
                 (bottom-stack-ref (ui-state-stack st5) 'completion)))
@@ -259,7 +267,9 @@
 (test-case "completion escape closes window without cancelling input"
   (define-values (st0 ctx _log)
     (make-test-ui default-display-profile #:rows 12 #:cols 60))
-  (define st1 (type-text st0 ctx "e"))
+  (define st-typed (type-text st0 ctx "e"))
+  (check-false (ui-completion-open? st-typed))
+  (define-values (st1 _ct _et) (press st-typed ctx 'tab no-mods))
   (check-true (completion-state-open? (ui-state-completion st1)))
   (define-values (st2 _c2 _e2) (press st1 ctx 'escape))
   (check-false (completion-state-open? (ui-state-completion st2)))
@@ -270,7 +280,8 @@
 (test-case "focus moves to completion window; keys follow focus"
   (define-values (st0 ctx _log)
     (make-test-ui default-display-profile #:rows 12 #:cols 60))
-  (define st1 (type-text st0 ctx "e"))
+  (define st-typed (type-text st0 ctx "e"))
+  (define-values (st1 _ct _et) (press st-typed ctx 'tab no-mods))
   (define-values (st2 ctx2 _e2)
     (ui-handle-key st1 ctx 'down (tui:mods #t #f #f)))
   (check-equal? (ui-state-focus-id st2) 'completion)
@@ -298,7 +309,8 @@
     (make-test-ui default-display-profile #:rows 8 #:cols 40 #:anchor-row 7))
   (define before-origin
     (input-layout-scroll-origin (layout-input (ui-state-input st0))))
-  (define st1 (type-text st0 ctx "e"))
+  (define st-typed (type-text st0 ctx "e"))
+  (define-values (st1 _ct _et) (press st-typed ctx 'tab no-mods))
   (define layout (ui-state-layout st1))
   (define ir (bottom-layout-input-rect layout))
   (define cr (bottom-layout-window-rect layout 'completion))
@@ -340,7 +352,8 @@
 (test-case "resize re-tiles completion dock and input area"
   (define-values (st0 ctx _log)
     (make-test-ui default-display-profile #:rows 12 #:cols 60))
-  (define st1 (type-text st0 ctx "e"))
+  (define st-typed (type-text st0 ctx "e"))
+  (define-values (st1 _ct _et) (press st-typed ctx 'tab no-mods))
   (define st2 (ui-resize st1 8 50))
   (define layout (ui-state-layout st2))
   (define cr (bottom-layout-window-rect layout 'completion))

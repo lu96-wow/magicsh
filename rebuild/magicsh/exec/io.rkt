@@ -9,9 +9,7 @@
  (struct-out io)
  io-read io-write io-write-err io-flush io-close io-terminal?
  io-read-buffer io-read-line io-new-read-buffer
- io-null io-ports io-write-value!
- make-error-capturing-io
- error-text->lines)
+ io-null io-ports io-write-value!)
 
 (require racket/port
          racket/string)
@@ -118,47 +116,3 @@
       fds
       (io-new-read-buffer)))
 
-;; Split captured stderr text into non-empty notice lines.
-(define (error-text->lines s)
-  (unless (string? s)
-    (error 'error-text->lines "expected string, got: ~s" s))
-  (filter (λ (line) (positive? (string-length (string-trim line))))
-          (map (λ (line) (string-trim line "\r"))
-               (string-split s "\n"))))
-
-(define (io-value->string v)
-  (cond
-    [(string? v) v]
-    [(bytes? v) (bytes->string/utf-8 v #\?)]
-    [(char? v) (string v)]
-    [else (format "~a" v)]))
-
-;; Wrap an io capability so every error-channel write is both forwarded to the
-;; original error sink and captured as text.  Returns (values io' read-lines)
-;; where read-lines drains the buffer and splits it into non-empty lines.
-;; Used by the foreground execution boundary to surface shell/exec errors in
-;; the UI notices/error window without changing terminal stderr behavior.
-(define (make-error-capturing-io base)
-  (unless (io? base)
-    (error 'make-error-capturing-io "expected io, got: ~s" base))
-  (define chunks (box '()))
-  (define sem (make-semaphore 1))
-  (define (record! v)
-    (call-with-semaphore
-     sem
-     (λ ()
-       (set-box! chunks
-                 (cons (io-value->string v) (unbox chunks))))))
-  (define wrapped
-    (struct-copy io base
-                 [err-fn (λ (v)
-                           (record! v)
-                           ((io-err-fn base) v))]))
-  (define (read-lines)
-    (call-with-semaphore
-     sem
-     (λ ()
-       (define s (apply string-append (reverse (unbox chunks))))
-       (set-box! chunks '())
-       (error-text->lines s))))
-  (values wrapped read-lines))

@@ -1,11 +1,15 @@
 #lang racket
 
-;;; Tests for routing command execution errors into the notices/error window:
-;;;   * io error capture tee's stderr and splits it into notice lines
-;;;   * real shell/s-exp execution errors are captured from session stderr
-;;;   * UI run-source / run-sexp capability notices open the notices window
+;;; Tests for shell-vs-notices error routing:
+;;;   * shell/s-exp stderr (command not found, builtin/syntax errors, s-exp
+;;;     read/runtime errors) goes directly to the shell terminal io and never
+;;;     into the notices window
+;;;   * only uncaught internal/host exceptions become notices and open the
+;;;     notices/error window
+;;;   * UI run-source / run-sexp capability notices still project to notices
 
 (require rackunit
+         racket/file
          racket/string
          (prefix-in tui: tui)
          "../magicsh/env/config.rkt"
@@ -15,6 +19,7 @@
          "../magicsh/exec/host.rkt"
          "../magicsh/exec/io.rkt"
          "../magicsh/session.rkt"
+         "../magicsh/app/lease-runtime.rkt"
          "../magicsh/ui/core/state.rkt"
          "../magicsh/ui/core/controller.rkt"
          "../magicsh/ui/core/input-view.rkt"
@@ -31,36 +36,10 @@
     (define-values (s* _c _e) (ui-handle-key s ctx ch no-mods))
     s*))
 
-;; ── io error capture ──────────────────────────────────────────────────
+;; ── real session execution routing ────────────────────────────────────
 
-(test-case "error-capturing io forwards stderr and splits notice lines"
-  (define out (open-output-string))
-  (define err (open-output-string))
-  (define base (io-ports (open-input-string "") out err))
-  (define-values (cap read-lines) (make-error-capturing-io base))
-  (check-equal? (io-terminal? cap) (io-terminal? base))
-  (check-equal? (get-output-string out) "")
-
-  ;; Writes are still forwarded to the original error sink.
-  (io-write-err cap "first line\nsecond ")
-  (check-equal? (get-output-string err) "first line\nsecond ")
-  (io-write-err cap #"line\r\n\n")
-  (check-equal? (get-output-string err) "first line\nsecond line\r\n\n")
-  (check-equal? (read-lines) '("first line" "second line"))
-  ;; Draining resets the buffer.
-  (check-equal? (read-lines) '())
-  (io-write-err cap "again\n")
-  (check-equal? (read-lines) '("again"))
-  ;; Nothing leaked into stdout.
-  (check-equal? (get-output-string out) ""))
-
-(test-case "error-text->lines trims CR and drops blank lines"
-  (check-equal? (error-text->lines "a\r\n\n  \nb\n") '("a" "b"))
-  (check-equal? (error-text->lines "") '()))
-
-;; ── real session execution errors ─────────────────────────────────────
-
-(define (make-capture-session cfg)
+(define (make-capture-session cfg
+                              #:host [host (make-host (λ (_argv _env _cwd _io) 0))])
   (define out (open-output-string))
   (define err (open-output-string))
   (define io (io-ports (open-input-string "") out err))
@@ -70,50 +49,76 @@
      #:runtime-env (initial-runtime-env #:cwd "/work"
                                         #:env (hash "PATH" "/bin" "HOME" "/work"))
      #:racket-context (make-racket-context)
-     #:host (make-host (λ (_argv _env _cwd _io) 0))
+     #:host host
      #:io io))
   (values sess out err))
 
-(test-case "shell command stderr is captured as notices and still forwarded"
+(test-case "shell stderr goes to the shell terminal io and not notices"
   (define cfg (config-env-unbind-shell-command default-config-env "echo"))
   (define-values (sess _out err) (make-capture-session cfg))
-  (define-values (cap read-lines) (make-error-capturing-io (session-io sess)))
-  (define-values (sess* status _fx)
-    (session-run-source sess "echo hi" #:io cap))
+  (define-values (_sess status _exit-code notices)
+    (run-command-with-runner (λ (t) (t)) #f sess "echo hi"))
   (check-equal? status 127)
-  (check-equal? (read-lines) '("magicsh: echo: command not found"))
-  (check-true (regexp-match? #rx"command not found" (get-output-string err)))
-  (check-equal? (session-config-env sess*) (session-config-env sess)))
+  (check-equal? notices '())
+  (check-true (regexp-match? #rx"command not found" (get-output-string err))))
 
-(test-case "builtin failure stderr is captured as notices"
+(test-case "builtin failures and shell syntax errors stay on shell stderr"
   (define-values (sess _out err) (make-capture-session default-config-env))
-  (define-values (cap read-lines) (make-error-capturing-io (session-io sess)))
-  (define-values (_sess* status _fx)
-    (session-run-source sess "cd /no/such/directory" #:io cap))
-  (check-equal? status 1)
-  (define lines (read-lines))
-  (check-equal? (length lines) 1)
-  (check-true (string-contains? (car lines) "No such directory"))
-  (check-true (regexp-match? #rx"No such directory" (get-output-string err))))
-
-(test-case "s-exp read and runtime errors are captured as notices"
-  (define-values (sess _out _err) (make-capture-session default-config-env))
-
-  (define-values (cap1 read1) (make-error-capturing-io (session-io sess)))
-  (define-values (_s1 st1 _vals1 _fx1)
-    (session-eval-sexp sess "(" #:io cap1))
+  (define-values (_s1 st1 _e1 notices1)
+    (run-command-with-runner (λ (t) (t)) #f sess "cd /no/such/directory"))
   (check-equal? st1 1)
-  (define read-lines1 (read1))
-  (check-true (pair? read-lines1))
-  (check-true (string-contains? (car read-lines1) "read error"))
+  (check-equal? notices1 '())
+  (check-true (string-contains? (get-output-string err) "No such directory"))
 
-  (define-values (cap2 read2) (make-error-capturing-io (session-io sess)))
-  (define-values (_s2 st2 _vals2 _fx2)
-    (session-eval-sexp sess "(error \"boom\")" #:io cap2))
+  (define-values (sess2 out2 err2) (make-capture-session default-config-env))
+  (define-values (_s2 st2 _e2 notices2)
+    (run-command-with-runner (λ (t) (t)) #f sess2 "a && b &"))
+  (check-equal? st2 2)
+  (check-equal? notices2 '())
+  (check-equal? (get-output-string out2) "")
+  (check-true (string-contains? (get-output-string err2)
+                                "background compound lists")))
+
+(test-case "sourced file syntax errors go to shell stderr"
+  (define tmp (path->string (make-temporary-file "magicsh-route-~a" 'directory)))
+  (dynamic-wind
+    void
+    (λ ()
+      (define bad-path (path->string (build-path tmp "bad.sh")))
+      (with-output-to-file bad-path
+        (λ () (display "a && b &\n")))
+      (define-values (sess out err)
+        (make-capture-session default-config-env))
+      (define-values (_s st _e notices)
+        (run-command-with-runner (λ (t) (t)) #f sess
+                                 (format "source ~a" bad-path)))
+      (check-equal? st 2)
+      (check-equal? notices '())
+      (check-equal? (get-output-string out) "")
+      (check-true (string-contains? (get-output-string err) "source: "))
+      (check-true (string-contains? (get-output-string err)
+                                    "background compound lists")))
+    (λ () (delete-directory/files tmp))))
+
+(test-case "s-exp user errors go to shell stderr; internal exceptions become notices"
+  (define-values (sess _out err) (make-capture-session default-config-env))
+  (define-values (_s st _vals _e notices)
+    (run-sexp-with-runner (λ (t) (t)) #f sess "(error \"boom\")"))
+  (check-equal? st 1)
+  (check-equal? notices '())
+  (check-true (string-contains? (get-output-string err) "boom"))
+
+  ;; Uncaught host/project exception (spawn failure) is the only case routed
+  ;; to the notices window.
+  (define bad-host (make-host (λ (_argv _env _cwd _io)
+                                (error "internal boom"))))
+  (define-values (sess2 _out2 _err2)
+    (make-capture-session default-config-env #:host bad-host))
+  (define-values (_s2 st2 _e2 notices2)
+    (run-command-with-runner (λ (t) (t)) #f sess2 "no_such_external_program"))
   (check-equal? st2 1)
-  (define runtime-lines (read2))
-  (check-true (pair? runtime-lines))
-  (check-true (string-contains? (string-join runtime-lines "\n") "boom")))
+  (check-equal? (length notices2) 1)
+  (check-true (string-contains? (car notices2) "internal boom")))
 
 ;; ── UI capability notice routing ──────────────────────────────────────
 
@@ -124,19 +129,19 @@
      #:rows 14 #:cols 60
      #:run-source
      (λ (sess _src)
-       (values sess 1 #f (list "magicsh: foo: command not found"
+       (values sess 1 #f (list "magicsh: internal error: foo"
                                "second detail line")))))
   (check-false (ui-notices-open? st0))
   (define-values (st1 ctx1 exit1)
     (ui-submit (type-text st0 ctx "foo") ctx))
   (check-false exit1)
   (check-equal? (ui-state-notices st1)
-                '("magicsh: foo: command not found" "second detail line"))
+                '("magicsh: internal error: foo" "second detail line"))
   (check-true (ui-notices-open? st1))
   (check-equal? (ui-state-focus-id st1) 'input)
   (check-equal? (input-view-text (ui-state-input st1)) "")
   (define scr (ui-render st1 ctx1))
-  (check-true (string-contains? (screen-text scr) "foo: command not found"))
+  (check-true (string-contains? (screen-text scr) "internal error: foo"))
   (check-true (string-contains? (screen-text scr) "second detail line")))
 
 (test-case "run-sexp capability notices open the notices window"
@@ -146,7 +151,7 @@
      #:rows 14 #:cols 60
      #:run-sexp
      (λ (sess _src)
-       (values sess 1 '() #f (list "read error: boom")))))
+       (values sess 1 '() #f (list "magicsh: internal failure: boom")))))
   (check-false (ui-notices-open? st0))
   (define-values (st1 ctx1 _e1)
     (ui-handle-key st0 ctx #\t ctrl-mods))
@@ -154,10 +159,10 @@
   (define-values (st2 ctx2 exit2)
     (ui-submit (type-text st1 ctx1 "x") ctx1))
   (check-false exit2)
-  (check-equal? (ui-state-notices st2) '("read error: boom"))
+  (check-equal? (ui-state-notices st2) '("magicsh: internal failure: boom"))
   (check-true (ui-notices-open? st2))
   (check-true (string-contains? (screen-text (ui-render st2 ctx2))
-                                "read error: boom")))
+                                "internal failure: boom")))
 
 (test-case "capability notices may be returned as a single string"
   (define-values (st0 ctx _log)

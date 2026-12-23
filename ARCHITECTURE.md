@@ -118,6 +118,7 @@ UI
           ┌──────────────────▼───────────────────▼─────────────────────┐
           │ 基础纯数据层                                                │
           │  ast/ (AST + sexpr codec)  syntax/ (lexer/parser/expand)    │
+          │  completion/ (functional providers/context)  racket/ (...)  │
           │  posix/ (POSIX state/options/builtins/pattern/...)          │
           │  editor/ (文档模型/编辑/键图/高亮扫描)                       │
           │  racket/ (Racket 源码分析/补全/文档/模块索引)                │
@@ -247,7 +248,7 @@ UI
   (config         ; config-env
    runtime        ; runtime-env
    racket-context ; racket-context
-   io             ; 读/写/错误输出能力对象（含 stderr 捕获/tee）
+   io             ; 读/写/错误输出能力对象
    host           ; spawn-external + 可选 process-ops 后端
    invoker        ; (ctx argv -> ctx' status) 动态命令分发钩子
    source-runner  ; (ctx source -> ctx' status) shell source/eval 钩子
@@ -480,7 +481,8 @@ ui-state
   `ui-focus-cycle` / `ui-close-window`。
 - 没有通用 event/effect ADT 或 interpreter；需要副作用时直接调用注入的函数。
 - `run-source`/`run-sexp` 可在既有返回值后追加 notices 列表，controller 用 `ui-notice`
-  投影到 notices 窗口；真实实现由 `app/lease-runtime.rkt` 包装 stderr tee+捕获。
+  投影到 notices 窗口；真实实现由 `app/lease-runtime.rkt` 只把未捕获内部异常转为
+  notices，shell/s-exp stderr（command not found、语法/内建错误等）直接走终端回显。
 
 ### 8.3 渲染管线
 
@@ -525,7 +527,7 @@ output/sink.rkt : ops->bytes / write-ops!  （唯一 op IR -> ANSI 字节点）
 
 | 应用 | meta key | 默认可见性 | 特殊点 |
 |---|---|---|---|
-| completion | `'completion` | 输入补全时 | 候选投影到 editor、`show-cursor?=#f`；s-exp 候选来自 namespace/requires/当前输入；窗口聚焦时抢 `Up/Down/Tab/Enter/Esc/C-g`，`C-o` 聚焦 |
+| completion | `'completion` | 输入补全时 | `completion/core` 的 provider 代数生成候选（shell：bindings/alias/keyword/PATH/变量/文件；sexp：namespace/requires/当前输入/模块路径）；shell 仅 Tab 触发，s-exp 600ms debounce 自动触发（输入时旧 timer token 失效）；首项为当前 prefix 本身（接受即保留输入）、候选投影到 editor、`show-cursor?=#f`；窗口聚焦时抢 `Up/Down/Tab/Enter/Esc/C-g`，`C-o` 聚焦 |
 | docs | `'docs` | 显式打开 | `C-d` 唤出/关闭，`C-x d` 查询光标处词/前缀；本地文档 + 独立 helper 进程异步查 man/Racket 文档；`C-Up/C-Down` 聚焦，历史/锁定键 |
 | notices | `'notices` | 有 notice/error 行才显示 | 高度上限 6 行保留最新行，error/warning 用 error face；清空即隐藏；`C-g`/`Esc` 关闭 |
 
@@ -571,6 +573,7 @@ tui-loop (唯一 host loop):
 | `magicsh/ui/core/` | ui-state/context/controller/window/stack/focus/input-view/input-mode/workspace/prompt-sync |
 | `magicsh/ui/render/` | 纯渲染：default-view/geometry/styled/viewport/frame/op/prompt/theme/syntax-theme |
 | `magicsh/ui/profile/` | display-profile 与解析 |
+| `magicsh/completion/` | 函数式补全核心/provider：request/candidate/result + 组合代数、上下文、shell/sexp providers |
 | `magicsh/ui/apps/` | completion / docs / notices 应用 |
 | `magicsh/docs/` | 文档领域：target/model/command-docs/man/racket-docs/doc-html/service/protocol/async/helper-main |
 | `magicsh/output/` | display-host + 唯一 ANSI sink |
@@ -670,7 +673,7 @@ make run-repl  # 交互 TUI
 
 测试覆盖：环境/快照/session 边界（`test-env.rkt`、`test-runner.rkt`）、
 shell 语法与执行（`test-shell-syntax.rkt`）、s-exp（`test-sexp-eval.rkt`）、
-作业控制（`test-job-control.rkt`）、UI 输入/渲染/profile/窗口焦点/补全/文档/notices
+作业控制（`test-job-control.rkt`）、函数式补全（`test-completion.rkt`）、UI 输入/渲染/profile/窗口焦点/文档/notices
 （`test-input-view.rkt`、`test-display-surface.rkt`、`test-display-tools.rkt`、
 `test-window-focus.rkt`、`test-notices.rkt`、`test-error-routing.rkt`、`test-docs.rkt`、
 `test-racket-completion.rkt`、`test-tui-host.rkt`）。

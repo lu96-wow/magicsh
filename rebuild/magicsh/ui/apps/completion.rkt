@@ -18,10 +18,10 @@
 (require racket/list
          racket/string
          (prefix-in tui: tui)
-         "../../env/config.rkt"
-         "../../env/runtime.rkt"
-         "../../racket/context.rkt"
-         "../../racket/completion.rkt"
+         "../../completion/core.rkt"
+         "../../completion/context.rkt"
+         "../../completion/shell.rkt"
+         "../../completion/sexp.rkt"
          "../../session.rkt"
          "../../editor/model.rkt"
          "../../editor/state.rkt"
@@ -35,6 +35,8 @@
 (provide
  ;; pure model
  (struct-out completion-state)
+ (struct-out completion-pending)
+ sexp-completion-delay-ms
  empty-completion-state
  completion-closed-state
  completion-prefix-at
@@ -52,6 +54,9 @@
  ui-state-set-completion
  ;; controller actions / key owner
  ui-completion-refresh
+ ui-completion-schedule-auto
+ ui-completion-auto-pending
+ ui-completion-auto-fire
  ui-completion-open?
  ui-completion-close
  ui-completion-move
@@ -75,6 +80,12 @@
 
 (define completion-max-rows 6)
 
+;; Pending debounced auto-completion (s-exp mode).  `token` identifies the
+;; input snapshot that scheduled it; stale timer events are ignored.
+(struct completion-pending (token delay-ms) #:transparent)
+
+(define sexp-completion-delay-ms 600)
+
 (define empty-completion-state
   (completion-state #f '() 0 "" 0 0 0 0 (hash)))
 
@@ -82,34 +93,6 @@
   (completion-state #f '() 0 "" 0 0 0 0 meta))
 
 ;; ── pure model ────────────────────────────────────────────────────────
-
-(define shell-delimiters
-  (list #\space #\tab #\newline #\return
-        #\; #\| #\& #\< #\> #\( #\) #\{ #\}
-        #\[ #\] #\' #\" #\` #\=))
-
-(define sexp-delimiters
-  (list #\space #\tab #\newline #\return
-        #\( #\) #\[ #\] #\{ #\}
-        #\' #\" #\` #\, #\;))
-
-(define (delimiter? mode ch)
-  (if (eq? mode 'sexp)
-      (and (memv ch sexp-delimiters) #t)
-      (and (memv ch shell-delimiters) #t)))
-
-;; Current word prefix ending at cursor char column `col` on `line`.
-;; -> (values prefix start-column)
-(define (completion-prefix-at line col mode)
-  (define n (min (max 0 col) (string-length line)))
-  (let loop ([i n])
-    (cond
-      [(zero? i) (values (substring line 0 n) 0)]
-      [else
-       (define ch (string-ref line (sub1 i)))
-       (if (delimiter? mode ch)
-           (values (substring line i n) i)
-           (loop (sub1 i)))])))
 
 (define (string-prefix? s prefix)
   (and (>= (string-length s) (string-length prefix))
@@ -262,40 +245,38 @@
          #:position 'bottom)))
   (ui-state-set-stack st stack*))
 
+;; Build completion state from a core completion-result.  `candidates` keeps
+;; the display strings used by existing UI/tests; the full candidate records
+;; (with insert text) live in state meta for accept.
+(define (completion-state-from-result old result line col)
+  (define records (completion-result-candidates result))
+  (define display (map candidate-display-text records))
+  (define prefix (completion-result-prefix result))
+  (define prefix-start (completion-result-replace-start result))
+  (define open? (and (positive? (string-length prefix))
+                     (pair? display)
+                     (completion-has-other? display prefix)))
+  (cond
+    [(not open?) (completion-closed-state)]
+    [else
+     (define same-prefix?
+       (and (completion-state? old)
+            (equal? (completion-state-prefix old) prefix)))
+     (define old-index (if same-prefix? (completion-state-index old) 0))
+     (define old-scroll (if same-prefix? (completion-state-scroll-start old) 0))
+     (define idx (max 0 (min old-index (sub1 (length display)))))
+     (completion-state #t display idx prefix prefix-start line col
+                       (max 0 old-scroll)
+                       (hash 'result result
+                             'result-candidates records))]))
+
 ;; ── controller-facing actions ─────────────────────────────────────────
 
-(define (shell-completion-pool ctx)
-  (define cfg (session-config-env (ui-context-session ctx)))
-  (append (config-env-binding-keys cfg)
-          (config-env-var-keys cfg)))
-
-;; Namespace symbol names are cached per session context and invalidated by
-;; the evaluator after each executed submission (namespace-mapped-symbols can
-;; be several thousand names after large requires).
-(define (cached-namespace-completion-names rctx)
-  (or (racket-context-cache-ref rctx 'racket-completion-namespace-symbols #f)
-      (let ([names (racket-namespace-completion-names
-                    (racket-context-namespace rctx))])
-        (racket-context-cache-set! rctx 'racket-completion-namespace-symbols names)
-        names)))
-
-;; Racket s-exp completion: namespace bindings + require exports + current
-;; input local defs/bindings/symbols + keywords/API + module paths.
-(define (sexp-completion-candidates ctx iv line col prefix)
-  (define session (ui-context-session ctx))
-  (define cfg (session-config-env session))
-  (define rctx (session-racket-context session))
-  (define rt (session-runtime-env session))
-  (define seed
-    (append (map symbol->string (config-env-def-keys cfg))
-            (cached-namespace-completion-names rctx)))
-  (racket-completion-candidates
-   (input-view-text iv) line col
-   #:prefix prefix
-   #:seed seed
-   #:session-specs (racket-context-require-specs rctx)
-   #:base-dir (runtime-env-cwd rt)
-   #:cache (racket-context-cache rctx)))
+(define (mode-completion-provider mode)
+  (case mode
+    [(shell) shell-completion-provider]
+    [(sexp) sexp-completion-provider]
+    [else empty-provider]))
 
 (define (ui-completion-refresh st ctx)
   (define iv (ui-state-input st))
@@ -304,25 +285,65 @@
   (define line (point-line p))
   (define col (point-column p))
   (define line-text (input-view-line-text iv line))
-  (define-values (prefix prefix-start)
-    (completion-prefix-at line-text col mode))
+  (define req
+    (input-completion-request mode (input-view-text iv) line col line-text
+                              (ui-context-session ctx)))
+  (define prefix (completion-request-prefix req))
   (cond
-    ;; Empty prefix can never open completion; skip all candidate-pool work on
-    ;; newline / space / bare paren edits.
+    ;; Empty prefix can never open completion; skip provider work on newline /
+    ;; space / bare paren edits.
     [(string=? prefix "")
      (ui-state-set-completion st (completion-closed-state))]
     [else
-     (define candidates
-       (case mode
-         [(shell)
-          (completion-filter (shell-completion-pool ctx) prefix)]
-         [(sexp)
-          (sexp-completion-candidates ctx iv line col prefix)]
-         [else '()]))
+     (define result
+       (run-completion req (mode-completion-provider mode)))
      (define cs
-       (completion-update-state (ui-state-completion st)
-                                candidates prefix prefix-start line col))
+       (completion-state-from-result (ui-state-completion st) result line col))
      (ui-state-set-completion st cs)]))
+
+(define (completion-pending-of cs)
+  (and (completion-state? cs)
+       (hash-ref (completion-state-meta cs) 'auto-pending #f)))
+
+(define (ui-completion-auto-pending st)
+  (define p (completion-pending-of (ui-state-completion st)))
+  (if (completion-pending? p) p #f))
+
+;; Hide the current menu and schedule a delayed auto-completion for the current
+;; input snapshot (s-exp mode only).  Shell completion never opens on typing;
+;; it is triggered explicitly by Tab.
+(define (ui-completion-schedule-auto st ctx)
+  (define iv (ui-state-input st))
+  (define mode (input-view-mode iv))
+  (define p (input-view-cursor-point iv))
+  (define line (point-line p))
+  (define col (point-column p))
+  (define line-text (input-view-line-text iv line))
+  (define req
+    (input-completion-request mode (input-view-text iv) line col line-text
+                              (ui-context-session ctx)))
+  (define prefix (completion-request-prefix req))
+  (cond
+    [(or (not (eq? mode 'sexp)) (string=? prefix ""))
+     (ui-state-set-completion st (completion-closed-state))]
+    [else
+     (define token (list (input-view-text iv) line col prefix))
+     (define pending (completion-pending token sexp-completion-delay-ms))
+     (define cs
+       (completion-state #f '() 0 "" 0 0 0 0
+                         (hash 'auto-pending pending)))
+     (ui-state-set-completion st cs)]))
+
+;; Fire a delayed auto-completion only if `token` still matches the pending
+;; input snapshot.  Returns the state unchanged on a stale timer event.
+(define (ui-completion-auto-fire st ctx token)
+  (define pending (ui-completion-auto-pending st))
+  (cond
+    [(not pending) st]
+    [(not (equal? (completion-pending-token pending) token)) st]
+    [else
+     (define st0 (ui-state-set-completion st (completion-closed-state)))
+     (ui-completion-refresh st0 ctx)]))
 
 (define (ui-completion-open? st)
   (completion-state-open? (ui-state-completion st)))
@@ -346,17 +367,40 @@
      (define cands (completion-state-candidates cs))
      (define idx (max 0 (min (completion-state-index cs)
                              (sub1 (length cands)))))
-     (define cand (list-ref cands idx))
-     (define prefix (completion-state-prefix cs))
-     (define suffix
-       (if (string-prefix? cand prefix)
-           (substring cand (string-length prefix))
-           ""))
+     (define records
+       (hash-ref (completion-state-meta cs) 'result-candidates #f))
      (define st1 (ui-completion-close st))
      (define iv (ui-state-input st1))
-     (define ed* (if (string=? suffix "")
-                     (input-view-editor iv)
-                     (editor-insert (input-view-editor iv) suffix)))
+     (define ed*
+       (cond
+         [(and records (pair? records))
+          (define cand (list-ref records idx))
+          (define insert (candidate-insert-text cand))
+          (define line (completion-state-target-line cs))
+          (define end-col (completion-state-target-col cs))
+          (define start-col (completion-state-prefix-start cs))
+          (define ed (input-view-editor iv))
+          (define doc (editor-document ed))
+          (define insert-lines (string-split insert "\n" #:trim? #f))
+          (define-values (doc* _change)
+            (document-replace doc line start-col line end-col insert))
+          (define new-line (+ line (sub1 (length insert-lines))))
+          (define new-col
+            (if (= (length insert-lines) 1)
+                (+ start-col (string-length insert))
+                (string-length (last insert-lines))))
+          (define ed0 (editor-set-document ed doc*))
+          (editor-set-selections ed0 (selections-one (caret (make-point new-line new-col))))]
+         [else
+          (define cand (list-ref cands idx))
+          (define prefix (completion-state-prefix cs))
+          (define suffix
+            (if (string-prefix? cand prefix)
+                (substring cand (string-length prefix))
+                ""))
+          (if (string=? suffix "")
+              (input-view-editor iv)
+              (editor-insert (input-view-editor iv) suffix))]))
      (define st2 (ui-state-set-input st1 (input-view-set-editor iv ed*)))
      (ui-state-set-focus st2 'input)]))
 

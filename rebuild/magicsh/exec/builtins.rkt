@@ -393,7 +393,17 @@
         (define-values (ctx* status)
           (with-handlers
               ([shell-return?
-                (λ (e) (values (shell-return-ctx e) (shell-return-code e)))])
+                (λ (e) (values (shell-return-ctx e) (shell-return-code e)))]
+               [(λ (e)
+                  (and (exn:fail? e)
+                       (not (shell-exit? e))
+                       (not (shell-break? e))
+                       (not (shell-continue? e))
+                       (not (shell-expansion-error? e))))
+                (λ (e)
+                  (write-err ctx (format "source: ~a: ~a\n"
+                                         file (exn-message e)))
+                  (values ctx 2))])
             (parameterize ([current-return-depth (add1 (current-return-depth))])
               (sh-ctx-eval-source start-ctx source))))
         (define ctx-out
