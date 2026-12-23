@@ -100,7 +100,8 @@
      #:docs-ready (λ () (never-evt))
      #:docs-stop (λ () (void))))
   (define ctx (make-ui-context sess0 profile caps))
-  (define st0 (make-default-ui-state profile #:rows 12 #:cols 60 #:cwd "/work"))
+  (define st0 (make-default-ui-state profile #:session sess0
+                                     #:rows 12 #:cols 60 #:cwd "/work"))
   (values st0 ctx out err values-log))
 
 (test-case "headless UI executes shell commands through real session"

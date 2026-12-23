@@ -30,7 +30,8 @@
          "../exec/host.rkt"
          "../exec/effect.rkt"
          "../exec/session-hook.rkt"
-         "api.rkt")
+         "api.rkt"
+         "prompt-api.rkt")
 
 (provide
  repl-source->forms
@@ -89,14 +90,19 @@
 ;; Attach the repl definition/binding API (define-sh macro, bind/unbind
 ;; functions) into the session namespace after exec/api has been loaded.
 (define-runtime-path repl-api-path "api.rkt")
+(define-runtime-path prompt-api-path "prompt-api.rkt")
 (define repl-api-module-spec
   `(file ,(path->string (simplify-path repl-api-path))))
+(define prompt-api-module-spec
+  `(file ,(path->string (simplify-path prompt-api-path))))
 
 (define (ensure-repl-api! rctx)
   (unless (racket-context-cache-ref rctx 'repl-api-prepared #f)
     (define ns (racket-context-namespace rctx))
     (namespace-attach-module (current-namespace) repl-api-module-spec ns)
+    (namespace-attach-module (current-namespace) prompt-api-module-spec ns)
     (eval `(require ,repl-api-module-spec) ns)
+    (eval `(require ,prompt-api-module-spec) ns)
     (racket-context-cache-set! rctx 'repl-api-prepared #t))
   rctx)
 

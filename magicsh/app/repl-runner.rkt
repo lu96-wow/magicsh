@@ -55,6 +55,7 @@
   (define state0
     (make-default-ui-state
      profile
+     #:session session1
      #:rows (terminal-rows term)
      #:cols (terminal-cols term)
      #:cwd (runtime-env-cwd (session-runtime-env session1))

@@ -6,7 +6,7 @@
 ;;; default UI can use:
 ;;;   * profile keymap = default editor keymap overlaid with profile layers
 ;;;   * active theme face lookup with default-theme fallback
-;;;   * prompt line resolution (profile prompt spec + active theme faces)
+;;;   * prompt line resolution (session prompt generator + profile override)
 
 (require racket/list
          (prefix-in tui: tui)
@@ -15,10 +15,13 @@
          "../render/theme.rkt"
          "../render/prompt.rkt"
          "../render/styled.rkt"
+         "../../prompt.rkt"
+         "../../racket/context.rkt"
          "../../editor/keymap.rkt"
          "../../editor/command.rkt"
          "../../editor/commands.rkt"
-         "../../env/runtime.rkt")
+         "../../env/runtime.rkt"
+         "../../session.rkt")
 
 (provide
  profile->keymap
@@ -125,56 +128,36 @@
   (for/sum ([ch (in-string (styled-line-text line))])
     (char-width ch)))
 
-(define (prompt-face theme role fallback)
-  (hash-ref (hash
-             'brand (theme-role-face theme 'accent)
-             'cwd (theme-role-face theme 'muted)
-             'shell (theme-role-face theme 'prompt)
-             'repl (theme-role-face theme 'accent))
-            role fallback))
+(define (prompt-role-face theme mode)
+  (if (eq? mode 'repl)
+      (theme-role-face theme 'accent)
+      (theme-role-face theme 'prompt)))
 
-(define (prompt-line-for-token token mode theme cwd)
-  (define cwd-str
-    (cond
-      [(string? cwd) cwd]
-      [(path? cwd) (path->string cwd)]
-      [else (format "~a" cwd)]))
-  (define brand-face (prompt-face theme 'brand #f))
-  (define cwd-face (prompt-face theme 'cwd #f))
-  (define shell-face (prompt-face theme 'shell #f))
-  (define repl-face (prompt-face theme 'repl #f))
-  (define (piece text face) (cons text face))
-  (define (pieces->line ps)
-    (for/fold ([line (styled-line-empty)]) ([p (in-list ps)])
-      (styled-line-append line
-                          (styled-line-from-string (car p) (cdr p)))))
+(define (resolve-prompt-generator profile ctx)
+  (define mode (prompt-context-mode ctx))
+  (define profile-gen (display-profile-prompt-ref profile mode #f))
+  (define session-gen
+    (let ([sess (prompt-context-session ctx)])
+      (and (session? sess)
+           (prompt-generator-ref (session-racket-context sess) mode))))
   (cond
-    [(symbol? token)
-     (case token
-       [(default-shell-prompt)
-        (pieces->line
-         (list (piece "magicsh" brand-face)
-               (piece (string-append ":" cwd-str) cwd-face)
-               (piece " $ " shell-face)))]
-       [(default-repl-prompt)
-        (pieces->line
-         (list (piece "magicsh" brand-face)
-               (piece "(repl)" repl-face)
-               (piece "> " shell-face)))]
-       [else
-        (styled-line-from-string
-         (if (eq? mode 'repl) "magicsh(repl)> " "$ ")
-         shell-face)])]
-    [else
-     (define line (prompt-spec->styled-line token))
-     (if (styled-line-faces line)
-         line
-         (styled-line-fill (styled-line-from-string (styled-line-text line) #f)
-                           0 (styled-line-length line)
-                           (if (eq? mode 'repl) repl-face shell-face)))]))
+    [(and profile-gen (prompt-generator? profile-gen)) profile-gen]
+    [(and session-gen (prompt-generator? session-gen)) session-gen]
+    [else (default-prompt-generator mode)]))
 
-(define (profile-prompt-line profile mode theme [cwd (current-directory)])
-  (define token
-    (or (display-profile-prompt-ref profile mode #f)
-        (if (eq? mode 'repl) 'default-repl-prompt 'default-shell-prompt)))
-  (prompt-line-for-token token mode theme cwd))
+;; Resolve and evaluate the prompt generator against the immutable context.
+;; Generator failures fall back to the built-in generator so a broken user
+;; prompt never prevents the input line from being displayed.
+(define (profile-prompt-line profile ctx theme)
+  (define mode (prompt-context-mode ctx))
+  (define gen (resolve-prompt-generator profile ctx))
+  (define raw
+    (with-handlers ([exn? (λ (_e) ((default-prompt-generator mode) ctx))])
+      (gen ctx)))
+  (define line (prompt-string->styled-line raw))
+  (define face (prompt-role-face theme mode))
+  (if (styled-line-faces line)
+      line
+      (styled-line-fill (styled-line-from-string (styled-line-text line) #f)
+                        0 (styled-line-length line)
+                        face)))

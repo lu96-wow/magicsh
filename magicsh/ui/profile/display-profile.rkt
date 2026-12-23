@@ -24,7 +24,7 @@
 
 (struct display-profile
   (theme          ; hash role -> face | theme-token
-   prompt         ; hash mode -> prompt-spec | prompt-token
+   prompt         ; hash mode -> prompt-generator (prompt-context -> string)
    keymap         ; hash layer -> keymap
    input-modes    ; hash mode-name -> input-mode | mode-token
    commands       ; hash name -> procedure (key/UI command overrides)
@@ -40,8 +40,7 @@
          'error 'default
          'prompt 'default
          'bracket-depth-0 'default)
-   (hash 'shell 'default-shell-prompt
-         'repl 'default-repl-prompt)
+   (hash)
    (hash)
    (hash 'shell 'shell-mode
          'repl 'repl-mode)

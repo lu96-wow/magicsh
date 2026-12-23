@@ -166,7 +166,12 @@ exec/（显式执行边界）
 repl/
   evaluator.rkt     repl 求值器：顶层 require 依赖记录 / Racket eval / 注入 api
   api.rkt           define-sh 宏 + bind-shell-command / unbind-shell-command
+  prompt-api.rkt    prompt generator API：set-prompt!/set-shell-prompt!/set-repl-prompt!、
+                    prompt-* 状态读取/组合子、prompt-run/string
   value.rkt         sh-def-value：define-sh 返回的可调用定义句柄
+
+prompt.rkt          prompt-context + generator 注册表（racket-context 运行期 cache）
+                    + 默认 generator + 纯 prompt 函数/组合子
 
 ui/
   core/
@@ -702,8 +707,20 @@ magicsh 里“env”不是单一对象，而是按快照/运行态/宿主角逐�
     notices 应用投影为普通底部窗口（默认隐藏）；终端 resize 时清空/重绘
     旧屏幕与新屏幕的 UI 行（空行保持不动以保留命令输出/历史），退出时清理
     文档/补全/notices 等临时底部窗口并复位光标
-  - `ui/profile/profile-view.rkt`：display-profile 到 keymap/prompt/theme face 解析
+  - `ui/profile/profile-view.rkt`：display-profile 到 keymap/prompt/theme face 解析；
+    prompt 由 `prompt-context -> string` generator 生成，优先 profile 覆盖，其次
+    session 的 prompt register，否则内置默认；generator 异常回退默认 prompt
   - `display-profile` 可 overlay：theme/prompt/keymap/input-modes/commands
+  - `prompt.rkt` + `repl/prompt-api.rkt`：prompt 不是模板/转义语言。
+    每个 prompt 是 Racket 函数 `(prompt-context -> string)`，在显示前由
+    `ui/core/prompt-sync.rkt` 构造不可变上下文并求值。上下文含 mode/cwd/
+    previous-cwd/status/shell-name/user/host/now/config-env/runtime-env/session；
+    基本函数 `prompt-cwd`/`prompt-cwd-short`/`prompt-status`/`prompt-var` 等 +
+    组合子 `prompt-text`/`prompt-concat`/`prompt-join`/`prompt-if`/`prompt-when`/
+    `prompt-map`/`prompt-wrap`/`prompt-format`。可在 `~/.config/magic/boot-r` 用
+    `set-shell-prompt!` / `set-repl-prompt!` / `set-prompt!` 安装；closure 存在
+    racket-context 运行期 cache，不进 config-env/快照。`prompt-run/string` 可
+    同步捕获 shell s-exp 输出（不提交其状态变更）。
   - profile `commands` 支持按 symbol 覆盖按键/UI 命令
   - 不存在通用 event/effect 协议或 effect 解释器
 - 纯渲染与显示工具：

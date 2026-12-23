@@ -71,6 +71,7 @@
 ;; ── initial state / prompt sync ───────────────────────────────────────
 
 (define (make-default-ui-state profile
+                               #:session session
                                #:rows [rows 24]
                                #:cols [cols 80]
                                #:reserve [reserve 0]
@@ -82,7 +83,11 @@
   (define active-theme (or theme (resolve-theme profile)))
   (define editor
     (editor-set-keymap (default-editor) (profile->keymap profile)))
-  (define prompt (profile-prompt-line profile 'shell active-theme cwd))
+  (define prompt
+    (profile-prompt-line
+     profile
+     (prompt-context-for-session session 'shell cwd)
+     active-theme))
   (define iv (make-input-view
               #:editor editor
               #:prompt-line prompt

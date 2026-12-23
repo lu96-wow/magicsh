@@ -826,6 +826,110 @@
    "config-env-diff"
    (api-doc "config-env-diff" "(config-env-diff base target)" "Return the pure diff structure between two config-env values.")
 
+   ;; prompt generator API (magicsh/prompt.rkt + repl/prompt-api.rkt)
+   "prompt-context"
+   (api-doc "prompt-context" "(prompt-context mode cwd previous-cwd status shell-name user host now config-env runtime-env session run-string)"
+            "Immutable snapshot passed to prompt generator functions; normally read through prompt-* readers.")
+
+   "prompt-generator?"
+   (api-doc "prompt-generator?" "(prompt-generator? v)" "Return #t when v is a procedure accepting one prompt-context argument.")
+
+   "prompt-generator-ref"
+   (api-doc "prompt-generator-ref" "(prompt-generator-ref rctx mode)" "Return the installed prompt generator for mode ('shell or 'repl) from racket-context runtime state, or #f.")
+
+   "prompt-generator-set!"
+   (api-doc "prompt-generator-set!" "(prompt-generator-set! rctx mode gen)" "Install GEN as the prompt generator for MODE in racket-context runtime state.")
+
+   "prompt-generator-clear!"
+   (api-doc "prompt-generator-clear!" "(prompt-generator-clear! rctx [mode])" "Remove one or all installed prompt generators from racket-context runtime state.")
+
+   "default-prompt-generator"
+   (api-doc "default-prompt-generator" "(default-prompt-generator mode)" "Return the built-in prompt generator for MODE.")
+
+   "default-shell-prompt"
+   (api-doc "default-shell-prompt" "(default-shell-prompt ctx)" "Built-in shell prompt generator: magicsh:<cwd> $ .")
+
+   "default-repl-prompt"
+   (api-doc "default-repl-prompt" "(default-repl-prompt ctx)" "Built-in repl prompt generator: magicsh(repl)> .")
+
+   "prompt-text"
+   (api-doc "prompt-text" "(prompt-text s)" "Return a prompt function that always returns string S.")
+
+   "prompt-concat"
+   (api-doc "prompt-concat" "(prompt-concat part ...)" "Return a prompt function concatenating the results of PART functions or literal values."
+            #:examples '("(prompt-concat (prompt-text \"magicsh:\") prompt-cwd-short (prompt-text \" $ \"))"))
+
+   "prompt-join"
+   (api-doc "prompt-join" "(prompt-join sep part ...)" "Return a prompt function joining evaluated parts with SEP.")
+
+   "prompt-if"
+   (api-doc "prompt-if" "(prompt-if pred then else)" "Return a prompt function choosing THEN or ELSE by evaluating PRED on the prompt-context.")
+
+   "prompt-when"
+   (api-doc "prompt-when" "(prompt-when pred then [else])" "Return a prompt function emitting THEN when PRED is true, otherwise ELSE (default empty string).")
+
+   "prompt-map"
+   (api-doc "prompt-map" "(prompt-map proc part)" "Return a prompt function applying PROC to the value produced by PART.")
+
+   "prompt-wrap"
+   (api-doc "prompt-wrap" "(prompt-wrap pre post part)" "Return a prompt function wrapping PART output with PRE and POST.")
+
+   "prompt-format"
+   (api-doc "prompt-format" "(prompt-format fmt part ...)" "Return a prompt function formatting evaluated PART values with Racket format string FMT."
+            #:examples '("(prompt-format \"~a@~a \" prompt-user prompt-host)"))
+
+   "prompt-cwd"
+   (api-doc "prompt-cwd" "(prompt-cwd ctx)" "Return the full current working directory string.")
+
+   "prompt-cwd-short"
+   (api-doc "prompt-cwd-short" "(prompt-cwd-short ctx)" "Return the current working directory with the HOME prefix shortened to ~.")
+
+   "prompt-cwd-base"
+   (api-doc "prompt-cwd-base" "(prompt-cwd-base ctx)" "Return the basename of the current working directory.")
+
+   "prompt-previous-cwd"
+   (api-doc "prompt-previous-cwd" "(prompt-previous-cwd ctx)" "Return the previous working directory string (empty when unavailable).")
+
+   "prompt-previous-cwd-short"
+   (api-doc "prompt-previous-cwd-short" "(prompt-previous-cwd-short ctx)" "Return the previous working directory with HOME shortened to ~.")
+
+   "prompt-status"
+   (api-doc "prompt-status" "(prompt-status ctx)" "Return the last user command exit status integer captured in the context.")
+
+   "prompt-mode"
+   (api-doc "prompt-mode" "(prompt-mode ctx)" "Return the input mode symbol ('shell or 'repl).")
+
+   "prompt-shell-name"
+   (api-doc "prompt-shell-name" "(prompt-shell-name ctx)" "Return the runtime shell name string.")
+
+   "prompt-user"
+   (api-doc "prompt-user" "(prompt-user ctx)" "Return the current user name string from the session environment.")
+
+   "prompt-host"
+   (api-doc "prompt-host" "(prompt-host ctx)" "Return the current host name string from the session environment.")
+
+   "prompt-now"
+   (api-doc "prompt-now" "(prompt-now ctx [fmt])" "Return the context timestamp as an ISO-like string, or format six date fields with FMT.")
+
+   "prompt-var"
+   (api-doc "prompt-var" "(prompt-var ctx name [default])" "Return shell variable NAME from config-env/runtime-env, or DEFAULT."
+            #:examples '("(prompt-var ctx \"PROMPT_TAG\" \"\")"))
+
+   "set-prompt!"
+   (api-doc "set-prompt!" "(set-prompt! gen)" "Install GEN as both shell and repl prompt generator for the current session."
+            #:examples '("(set-prompt! (λ (ctx) (string-append (prompt-cwd-short ctx) \" $ \")))"))
+
+   "set-shell-prompt!"
+   (api-doc "set-shell-prompt!" "(set-shell-prompt! gen)" "Install GEN as the shell-mode prompt generator for the current session.")
+
+   "set-repl-prompt!"
+   (api-doc "set-repl-prompt!" "(set-repl-prompt! gen)" "Install GEN as the repl-mode prompt generator for the current session.")
+
+   "prompt-run/string"
+   (api-doc "prompt-run/string" "(prompt-run/string ctx spec)" "Synchronously run a shell s-expression computation or shell source against the prompt context snapshot, capturing stdout as a string without committing state changes."
+            #:examples '("(string-trim (prompt-run/string ctx (sh-cmd \"echo\" \"main\")))")
+            #:notes '("Prompt generation runs synchronously before display; cache expensive command output yourself."))
+
    ;; sh-def-value handle from repl/api + repl/value
    "sh-def-value"
    (api-doc
@@ -949,7 +1053,7 @@
                 (list "Startup preflight checks Linux OS, interactive terminal, startup directory, and boot/boot-r syntax before TUI setup."
                       "Shell boot: exports, aliases, cd, shell functions/bindings."
                       "Repl boot-r: define-sh, bind-shell-command, require, Racket defines,"
-                      "  and env snapshot APIs such as (env-use (load-env PATH))."
+                      "  prompt generators via set-shell-prompt!/set-repl-prompt!, and env snapshot APIs such as (env-use (load-env PATH))."
                       "The reserved config file is not executed/loaded yet; its feature is a placeholder."
                       "Missing files are skipped; syntax/runtime errors are reported clearly and startup continues."
                       "Both boot scripts only modify the session; process cwd/env remain untouched."))
@@ -962,7 +1066,31 @@
                       "(env-use (env-add (load-env \"/home/me/.config/magic/env\")"
                       "                  (current-env)))"
                       "(define greet (define-sh (greet who) (sh-cmd \"echo\" who)))"
-                      "(bind-shell-command \"greet\" greet)"))))
+                      "(bind-shell-command \"greet\" greet)"
+                      "(set-shell-prompt! (prompt-format \"~a $ \" prompt-cwd-short))"))))
+
+   "magicsh-prompt"
+   (topic-doc
+    "magicsh-prompt"
+    "Prompt generators: a prompt is a Racket function (prompt-context -> string)."
+    (list (cons section-description
+                (list "Prompt is not an escape/template language: compose Racket functions instead."
+                      "A generator receives an immutable prompt-context snapshot (mode, cwd, previous-cwd,"
+                      "  status, shell-name, user, host, now, config-env, runtime-env, session)."
+                      "State readers: prompt-cwd, prompt-cwd-short, prompt-cwd-base, prompt-status, prompt-var, ..."
+                      "Combinators: prompt-text, prompt-concat, prompt-join, prompt-if, prompt-when, prompt-map, prompt-wrap, prompt-format."
+                      "Install from ~/.config/magic/boot-r with set-shell-prompt! / set-repl-prompt! / set-prompt!."
+                      "Generators live in racket-context runtime state, not in config-env snapshots."
+                      "prompt-run/string synchronously captures a shell s-expression result; its state changes are not committed."))
+          (cons section-examples
+                (list ";; ~/.config/magic/boot-r"
+                      "(define my-prompt"
+                      "  (prompt-concat (prompt-text \"magicsh:\") prompt-cwd-short"
+                      "                 (prompt-when (λ (ctx) (not (zero? (prompt-status ctx))))"
+                      "                              (prompt-map (λ (s) (format \" [~a]\" s)) prompt-status))"
+                      "                 (prompt-text \" $ \")))"
+                      "(set-shell-prompt! my-prompt)"
+                      "(set-repl-prompt! (prompt-format \"magicsh(repl)> \"))"))))
 
    "magicsh-syntax"
    (topic-doc

@@ -554,10 +554,19 @@ output/sink.rkt : ops->bytes / write-ops!  （唯一 op IR -> ANSI 字节点）
 
 - 纯数据、可 `display-profile-overlay`，独立于 `config-env`（但同属 session 级配置）。
 - `ui/profile/profile-view.rkt` 解析：profile keymap = 默认 layered keymap + profile layers；
-  theme role/token → face；prompt spec/token → styled-line；
+  theme role/token → face；prompt generator（`prompt-context -> string`）→ styled-line；
   `commands` 支持按 symbol 覆盖按键/UI 命令。
-- 默认 `shell` / `repl` 输入模式、prompt、keymap、主题（default/bright/mono/solarized）
+- 默认 `shell` / `repl` 输入模式、keymap、主题（default/bright/mono/solarized）
   都是默认 profile 的一部分，而不是硬编码分支。
+- Prompt 不是模板/转义语法：`magicsh/prompt.rkt` 定义不可变 `prompt-context`
+  （mode/cwd/previous-cwd/status/shell-name/user/host/now/config-env/runtime-env/
+  session/run-string）、generator registry（racket-context runtime cache，不进快照）
+  及 `prompt-cwd`/`prompt-status`/`prompt-var` 等状态读取函数和 `prompt-text`/
+  `prompt-concat`/`prompt-join`/`prompt-if`/`prompt-when`/`prompt-map`/
+  `prompt-wrap`/`prompt-format` 组合子。`repl/prompt-api.rkt` 注入
+  `set-shell-prompt!`/`set-repl-prompt!`/`set-prompt!` 与 `prompt-run/string`；
+  `ui/core/prompt-sync.rkt` 在显示前构造上下文并求值，异常时回退内置默认。
+  `ui/render/prompt.rkt` 只把生成字符串（可选 ANSI）归一化为 styled-line。
 
 ### 8.5 集中设置（`settings.rkt`）
 
@@ -623,7 +632,7 @@ tui-loop (唯一 host loop):
 | `magicsh/posix/` | POSIX 兼容实现：options/alias/traps/getopts/umask/pattern/printf/builtins |
 | `magicsh/env/` | config-env / command-spec / arg-spec / runtime-env / shell-state / fd / effective / diff / snapshot / default |
 | `magicsh/exec/` | 执行边界：context/computation/transform/compile/expand/pipeline/process-pipeline/runner/builtins/api/inspect |
-| `magicsh/repl/` | repl 求值器（define-sh/bind/require 记录/Racket eval） |
+| `magicsh/repl/` | repl 求值器（define-sh/bind/require 记录/Racket eval）+ prompt-api |
 | `magicsh/racket/` | Racket 侧环境与工具：context/source 分析/完成/文档（docs-source）/模块索引 |
 | `magicsh/jobs/` | job 表/回收/选择/操作/异步 notices |
 | `magicsh/os/` | process-ops 能力 bundle、signals、Linux FFI（process/signal/fd/termios/child-manager/helper-process） |

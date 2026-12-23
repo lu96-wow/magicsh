@@ -1,68 +1,19 @@
 #lang racket
 
-;;; magicsh/ui/render/prompt.rkt - configurable prompt values and style normalization
+;;; magicsh/ui/render/prompt.rkt - prompt output normalization
 ;;;
-;;; Responsibility:
-;;;   * hold the prompt configuration (shell + repl mode)
-;;;   * normalize user prompt specs into styled-line (semantic faces, no ANSI)
-;;;
-;;; A prompt spec may be:
-;;;   * a plain string
-;;;   * a string/bytes containing ANSI SGR sequences, e.g. produced by
-;;;     racket-tui's format-rgb-fg / format-256-fg / format-bold helpers
-;;;   * a list of tui/char ops produced by the char-backend format-* helpers
-;;;   * a styled-line value (face/color API)
-;;;   * a zero-argument procedure returning any of the above (dynamic prompt)
-;;;
-;;; ANSI/ops are parsed once when the prompt is synced, converted into the
-;;; semantic face model, and serialized to bytes only at output/sink.rkt.
+;;; Prompt generators return strings.  A generated string may contain ANSI
+;;; SGR sequences; those are parsed here into semantic faces before display.
+;;; This module stays pure and never evaluates user prompt generators.
 
-(require racket/list
-         (prefix-in tui: tui/base-char/screen/ops)
+(require racket/string
          "styled.rkt")
 
 (provide
- (struct-out prompt-config)
- make-prompt-config
- default-prompt-config
- current-prompt-config
- prompt-spec?
- prompt-spec->styled-line
- ansi->styled-line
- tui-ops->styled-line)
+ prompt-string->styled-line
+ ansi->styled-line)
 
-;; ── prompt config ─────────────────────────────────────────────────────
-
-(define (prompt-spec? v)
-  (cond
-    [(string? v) #t]
-    [(bytes? v) #t]
-    [(styled-line? v) #t]
-    [(tui:op? v) #t]
-    [(procedure? v) #t]
-    [(list? v) (andmap tui:op? v)]
-    [else #f]))
-
-(struct prompt-config (shell-prompt repl-prompt) #:transparent)
-
-(define (check-prompt-spec who v)
-  (unless (prompt-spec? v)
-    (error who "invalid prompt spec: ~s" v))
-  v)
-
-(define (make-prompt-config #:shell-prompt [shell-prompt "$ "]
-                            #:repl-prompt [repl-prompt "magicsh(repl)> "])
-  (check-prompt-spec 'make-prompt-config shell-prompt)
-  (check-prompt-spec 'make-prompt-config repl-prompt)
-  (prompt-config shell-prompt repl-prompt))
-
-(define default-prompt-config
-  (make-prompt-config #:shell-prompt "$ "
-                      #:repl-prompt "magicsh(repl)> "))
-
-(define current-prompt-config (make-parameter default-prompt-config))
-
-;; ── style state shared by ANSI and tui-char op conversion ─────────────
+;; ── style state shared by ANSI conversion ─────────────────────────────
 
 (define color-names
   '#(black red green yellow blue magenta cyan white))
@@ -237,35 +188,7 @@
          (loop (add1 i))])))
   (pstate->styled-line ps))
 
-;; ── racket-tui char-backend ops input ─────────────────────────────────
-
-(define (op-args->string args)
-  (cond
-    [(null? args) ""]
-    [else
-     (define v (car args))
-     (define s
-       (cond
-         [(string? v) v]
-         [(bytes? v) (bytes->string/utf-8 v)]
-         [(char? v) (string v)]
-         [else (format "~a" v)]))
-     (if (null? (cdr args))
-         s
-         (string-append s (op-args->string (cdr args))))]))
-
-(define (tui-ops->styled-line ops)
-  (unless (andmap tui:op? ops)
-    (error 'tui-ops->styled-line "expected list of tui/char ops"))
-  (define ps (make-pstate))
-  (for ([o (in-list ops)])
-    (case (tui:op-kind o)
-      [(text) (pstate-emit-string! ps (op-args->string (tui:op-args o)))]
-      [(sgr) (pstate-apply-sgr! ps (tui:op-args o))]
-      [else (void)]))
-  (pstate->styled-line ps))
-
-;; ── prompt spec normalization ─────────────────────────────────────────
+;; ── prompt output normalization ───────────────────────────────────────
 
 (define (ensure-single-line who l)
   (define text (styled-line->string l))
@@ -273,20 +196,11 @@
     (error who "prompt must be a single line"))
   l)
 
-(define (prompt-spec->styled-line spec)
+(define (prompt-string->styled-line s)
+  (unless (string? s)
+    (error 'prompt-string->styled-line "prompt generator must return a string, got: ~s" s))
   (define l
-    (cond
-      [(styled-line? spec) spec]
-      [(procedure? spec) (prompt-spec->styled-line (spec))]
-      [(string? spec)
-       (if (string-contains? spec "\u001b")
-           (ansi->styled-line spec)
-           (styled-line-from-string spec #f))]
-      [(bytes? spec)
-       (ansi->styled-line (bytes->string/utf-8 spec))]
-      [(tui:op? spec) (tui-ops->styled-line (list spec))]
-      [(and (list? spec) (andmap tui:op? spec))
-       (tui-ops->styled-line spec)]
-      [else
-       (error 'prompt-spec->styled-line "invalid prompt spec: ~s" spec)]))
-  (ensure-single-line 'prompt-spec->styled-line l))
+    (if (string-contains? s "\u001b")
+        (ansi->styled-line s)
+        (styled-line-from-string s #f)))
+  (ensure-single-line 'prompt-string->styled-line l))

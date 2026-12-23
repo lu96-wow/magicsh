@@ -125,6 +125,7 @@
   (define ctx (make-ui-context sess profile caps))
   (define st (make-default-ui-state
               profile
+              #:session sess
               #:rows rows #:cols cols
               #:cwd cwd
               #:anchor-row anchor-row #:anchor-col anchor-col
