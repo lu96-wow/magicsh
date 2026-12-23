@@ -145,16 +145,20 @@
     [(and session-gen (prompt-generator? session-gen)) session-gen]
     [else (default-prompt-generator mode)]))
 
-;; Resolve and evaluate the prompt generator against the immutable context.
-;; Generator failures fall back to the built-in generator so a broken user
+;; Evaluate one generator and normalize its output; any generator error or
+;; invalid return type falls back to the built-in generator so a broken user
 ;; prompt never prevents the input line from being displayed.
+(define (evaluate-prompt-generator gen ctx fallback-gen)
+  (with-handlers
+      ([exn? (λ (_e)
+               (prompt-string->styled-line (fallback-gen ctx)))])
+    (prompt-string->styled-line (gen ctx))))
+
 (define (profile-prompt-line profile ctx theme)
   (define mode (prompt-context-mode ctx))
   (define gen (resolve-prompt-generator profile ctx))
-  (define raw
-    (with-handlers ([exn? (λ (_e) ((default-prompt-generator mode) ctx))])
-      (gen ctx)))
-  (define line (prompt-string->styled-line raw))
+  (define line
+    (evaluate-prompt-generator gen ctx (default-prompt-generator mode)))
   (define face (prompt-role-face theme mode))
   (if (styled-line-faces line)
       line

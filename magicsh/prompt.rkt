@@ -17,7 +17,6 @@
 ;;; shell s-expression APIs.
 
 (require racket/date
-         racket/list
          racket/path
          racket/string
          "env/config.rkt"
@@ -170,8 +169,9 @@
      sep)))
 
 (define (prompt-if pred then else)
-  (unless (procedure? pred)
-    (error 'prompt-if "predicate must be a procedure of one context argument"))
+  (unless (and (procedure? pred) (procedure-arity-includes? pred 1))
+    (error 'prompt-if
+           "predicate must be a procedure of one context argument, got: ~s" pred))
   (λ (ctx)
     (part->string (if (pred ctx) then else) ctx)))
 
@@ -179,8 +179,9 @@
   (prompt-if pred then else))
 
 (define (prompt-map proc part)
-  (unless (procedure? proc)
-    (error 'prompt-map "transform must be a procedure"))
+  (unless (and (procedure? proc) (procedure-arity-includes? proc 1))
+    (error 'prompt-map
+           "transform must be a procedure of one argument, got: ~s" proc))
   (λ (ctx)
     (stringify-value (proc (eval-part part ctx)))))
 

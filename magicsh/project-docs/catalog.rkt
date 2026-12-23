@@ -827,30 +827,8 @@
    (api-doc "config-env-diff" "(config-env-diff base target)" "Return the pure diff structure between two config-env values.")
 
    ;; prompt generator API (magicsh/prompt.rkt + repl/prompt-api.rkt)
-   "prompt-context"
-   (api-doc "prompt-context" "(prompt-context mode cwd previous-cwd status shell-name user host now config-env runtime-env session run-string)"
-            "Immutable snapshot passed to prompt generator functions; normally read through prompt-* readers.")
-
-   "prompt-generator?"
-   (api-doc "prompt-generator?" "(prompt-generator? v)" "Return #t when v is a procedure accepting one prompt-context argument.")
-
-   "prompt-generator-ref"
-   (api-doc "prompt-generator-ref" "(prompt-generator-ref rctx mode)" "Return the installed prompt generator for mode ('shell or 'repl) from racket-context runtime state, or #f.")
-
-   "prompt-generator-set!"
-   (api-doc "prompt-generator-set!" "(prompt-generator-set! rctx mode gen)" "Install GEN as the prompt generator for MODE in racket-context runtime state.")
-
-   "prompt-generator-clear!"
-   (api-doc "prompt-generator-clear!" "(prompt-generator-clear! rctx [mode])" "Remove one or all installed prompt generators from racket-context runtime state.")
-
-   "default-prompt-generator"
-   (api-doc "default-prompt-generator" "(default-prompt-generator mode)" "Return the built-in prompt generator for MODE.")
-
-   "default-shell-prompt"
-   (api-doc "default-shell-prompt" "(default-shell-prompt ctx)" "Built-in shell prompt generator: magicsh:<cwd> $ .")
-
-   "default-repl-prompt"
-   (api-doc "default-repl-prompt" "(default-repl-prompt ctx)" "Built-in repl prompt generator: magicsh(repl)> .")
+   "prompt-context?"
+   (api-doc "prompt-context?" "(prompt-context? v)" "Return #t when v is the immutable prompt-context snapshot passed to prompt generators.")
 
    "prompt-text"
    (api-doc "prompt-text" "(prompt-text s)" "Return a prompt function that always returns string S.")

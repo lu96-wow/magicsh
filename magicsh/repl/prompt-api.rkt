@@ -13,12 +13,37 @@
 ;;; generator closure is stored in racket-context's runtime cache, not in
 ;;; config-env snapshots.
 
-(require racket/list
-         "../prompt.rkt"
+(require "../prompt.rkt"
          "../exec/session-hook.rkt")
 
 (provide
- (all-from-out "../prompt.rkt")
+ prompt-context?
+
+ ;; combinators
+ prompt-text
+ prompt-concat
+ prompt-join
+ prompt-if
+ prompt-when
+ prompt-map
+ prompt-wrap
+ prompt-format
+
+ ;; state readers
+ prompt-cwd
+ prompt-cwd-short
+ prompt-cwd-base
+ prompt-previous-cwd
+ prompt-previous-cwd-short
+ prompt-status
+ prompt-mode
+ prompt-shell-name
+ prompt-user
+ prompt-host
+ prompt-now
+ prompt-var
+
+ ;; installation + shell s-expression capture
  set-prompt!
  set-shell-prompt!
  set-repl-prompt!

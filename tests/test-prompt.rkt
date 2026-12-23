@@ -231,3 +231,19 @@
       (check-equal? (styled-line-text (input-view-prompt-line (ui-state-input st0)))
                     "magicsh:/work/sub $ "))
     (λ () (delete-directory/files dir))))
+
+(test-case "non-string prompt generator output also falls back"
+  (define dir (make-temp-dir))
+  (dynamic-wind
+    void
+    (λ ()
+      (write-file
+       (boot-r-path dir)
+       "(set-shell-prompt! (lambda (ctx) 123))\n")
+      (define sess0 (make-test-session))
+      (define-values (sess1 _result)
+        (load-startup-config sess0 #:config-dir dir))
+      (define-values (st0 _ctx0) (make-ui-from-session sess1 default-display-profile))
+      (check-equal? (styled-line-text (input-view-prompt-line (ui-state-input st0)))
+                    "magicsh:/work/sub $ "))
+    (λ () (delete-directory/files dir))))

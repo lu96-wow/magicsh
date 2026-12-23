@@ -144,9 +144,10 @@
   (check-true (config-env-has-binding? cfg3 "x")))
 
 (test-case "display profile overlay is pure and right-biased"
+  (define shell-prompt-gen (λ (_ctx) "my-shell$ "))
   (define custom
     (display-profile (hash 'accent 'bright)
-                     (hash 'shell 'my-shell)
+                     (hash 'shell shell-prompt-gen)
                      (hash 'shell 'my-keymap)
                      (hash 'custom 'custom-mode)
                      (hash 'env 'display-env)
@@ -154,7 +155,7 @@
   (define p (display-profile-overlay default-display-profile custom))
   (check-equal? (display-profile-theme-ref p 'accent) 'bright)
   (check-equal? (display-profile-theme-ref p 'error) 'default)
-  (check-equal? (display-profile-prompt-ref p 'shell) 'my-shell)
+  (check-equal? (display-profile-prompt-ref p 'shell) shell-prompt-gen)
   (check-equal? (display-profile-prompt-ref p 'repl) #f)
   (check-equal? (display-profile-input-mode-ref p 'custom) 'custom-mode)
   ;; base untouched
