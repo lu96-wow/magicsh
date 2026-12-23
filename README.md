@@ -8,9 +8,10 @@ POSIX shell 子集、可快照配置环境、`define-sh` 命令定义、类型�
 [`ARCHITECTURE.md`](ARCHITECTURE.md)。
 
 ```bash
-make test      # raco make demo.rkt repl.rkt + raco test tests
-make run       # 运行架构演示 demo.rkt
-make run-repl  # 启动交互 TUI
+racket build.rkt test           # 编译 + raco test tests
+racket build.rkt run            # 运行架构演示 demo.rkt
+racket build.rkt run-repl       # 启动交互 TUI
+racket build.rkt run-tui-demo   # 脚本输入驱动 TUI 演示
 ```
 
 ---
@@ -218,8 +219,9 @@ output/（终端输出宿主，唯一 ANSI 产生点）
 
 session.rkt         session = config-env + runtime-env + racket-context + host + io
                     （display-profile 属于 ui-context，不在 session 中）
-demo.rkt            架构演示（make run）
-repl.rkt            交互 TUI 入口（make run-repl）
+build.rkt           构建/测试/运行入口（Racket）
+demo.rkt            架构演示（racket build.rkt run）
+repl.rkt            交互 TUI 入口（racket build.rkt run-repl）
 ```
 
 依赖方向保持单向（已用 require 图核对：无模块级循环、无分层互指）：

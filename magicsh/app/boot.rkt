@@ -21,7 +21,7 @@
     (flush-output (current-error-port))
     (exit 1)))
 
-(define (run!)
+(define (run! #:read-event [read-event #f])
   (ensure-supported-os!)
   (void (install-signal-policy!))
   (define term (terminal-open!))
@@ -32,7 +32,7 @@
         (with-handlers
             ([(λ (e) (shell-signaled? e))
               (λ (e) (+ 128 (shell-signaled-signal e)))])
-          (run-repl term)))
+          (run-repl term #:read-event read-event)))
       (λ ()
         (with-handlers ([exn? void])
           (terminal-close! term)))))

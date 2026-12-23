@@ -22,7 +22,7 @@
 
 (provide run-repl)
 
-(define (run-repl term)
+(define (run-repl term #:read-event [read-event #f])
   (define lease (make-terminal-lease term))
   (define profile default-display-profile)
   (define terminal-io?
@@ -59,4 +59,7 @@
      #:cwd (runtime-env-cwd (session-runtime-env session1))
      #:anchor-row (if cursor-ok? cursor-row 0)
      #:anchor-col (if cursor-ok? cursor-col 0)))
-  (run-tui-loop term lease session1 profile state0))
+  (if read-event
+      (run-tui-loop term lease session1 profile state0
+                    #:read-event read-event)
+      (run-tui-loop term lease session1 profile state0)))

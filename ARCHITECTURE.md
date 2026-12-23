@@ -700,10 +700,12 @@ tui-loop (唯一 host loop):
 ## 12. 构建与测试
 
 ```bash
-make compile   # raco make demo.rkt repl.rkt magicsh/docs/helper-main.rkt
-make test      # compile + raco test tests
-make run       # 架构演示
-make run-repl  # 交互 TUI
+racket build.rkt compile         # raco make 各入口与测试
+racket build.rkt test            # compile + raco test tests
+racket build.rkt run             # 架构演示
+racket build.rkt run-repl        # 交互 TUI
+racket build.rkt run-tui-demo    # 脚本输入驱动 TUI 演示
+racket build.rkt clean           # 清理 compiled/
 ```
 
 测试覆盖：环境/快照/session 边界（`test-env.rkt`、`test-runner.rkt`）、

@@ -3,7 +3,9 @@
 ;;; magicsh/app/tui-loop.rkt
 ;;;
 ;;; TUI host loop for the functional UI API:
-;;;   * read terminal events and call domain APIs (ui-handle-key/paste/resize/notice)
+;;;   * read tui events from the selected input source and call domain APIs
+;;;     (ui-handle-key/paste/resize/notice); the default source is the keyboard,
+;;;     but tests/demos may inject an equivalent event-producing procedure
 ;;;   * synthesize resize when a foreground command changed terminal size
 ;;;   * render pure screen via ui-render and present via frame diff/sink
 ;;;   * forward SIGTERM/SIGHUP shutdown and SIGCHLD job notices
@@ -38,14 +40,15 @@
 
 (provide run-tui-loop)
 
-(define (run-tui-loop term lease session0 profile state0)
+(define (run-tui-loop term lease session0 profile state0
+                      #:read-event [read-event (λ () (tui:read-event))])
   (install-signal-policy!)
   (define display-host (default-display-host (current-output-port)))
   (define redraw? (box #f))
   (define capabilities (make-session-capabilities lease term display-host redraw?))
   (define ctx0 (make-ui-context session0 profile capabilities))
   (define sig-wake (signal-monitor-evt))
-  (define pump (make-input-pump (λ () (tui:read-event))))
+  (define pump (make-input-pump read-event))
   (define input-wake (input-pump-evt pump))
   (define docs-wake ((ui-capabilities-docs-ready capabilities)))
 
