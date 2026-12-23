@@ -18,13 +18,13 @@
    - `cd` 改变 runtime-env 的 cwd，不改变 config-env。
    - `define-sh` / `bind-shell-command` / `export` / `unset`：改变 config-env。
 3. **命令定义与 shell 名字绑定是两步**
-   - `define-sh` 只在 s-exp 里加入/定义命令值，**不会自动暴露给 shell**；
+   - `define-sh` 只在 repl 里加入/定义命令值，**不会自动暴露给 shell**；
    - 要能从 shell 按名字调用，必须再显式绑定一个字符串名字，例如：
      ```racket
-     (define-sh (greet who) ...)             ; 1. s-exp 命令定义
+     (define-sh (greet who) ...)             ; 1. repl 命令定义
      (bind-shell-command "greet-who" greet)  ; 2. 绑定 shell 名字
      ```
-   - 名字是字符串，定义是 s-exp 值/definition；两者分属 config-env 的两张表。
+   - 名字是字符串，定义是 repl 值/definition；两者分属 config-env 的两张表。
 4. **工作目录是进程启动时的特殊变量**
    - cwd 属于 runtime-env；
    - 加载/应用一个 config snapshot **绝不能**改变当前进程的工作目录；
@@ -63,7 +63,7 @@ magicsh session
   - `sh-bind` / `sh-seq` / `sh-pipe` / `sh-and` / `sh-or` 已经是组合子。
 - `magicsh/shell/context.rkt`
   - `sh-ctx` 显式携带 `state / io / runtime / commands`，核心执行不靠隐式全局。
-- `magicsh/shell/sexp/forms.rkt` / `run.rkt`
+- `magicsh/shell/repl/forms.rkt` / `run.rkt`
   - 命令可以是 lazy 值，`sh-run` 是显式执行边界。
 - `magicsh/ui/*` 与 `magicsh/render/sink.rkt`
   - 已经是 `styled-line / screen / panel / op IR -> ANSI bytes` 的分层，
@@ -79,12 +79,12 @@ magicsh session
 | `shell/env.rkt` | `sync-shell-state!` 读写 Racket 进程 cwd/env | 环境变更和宿主进程全局状态强耦合 |
 | `shell/registry.rkt` | `command-registry` entries 用 `#:mutable` | 命令表靠 `set!` 修改，无法无痛快照 |
 | `shell/state.rkt` | `shell-state` 含 `env/cwd/status/args/functions` | 配置（commands/functions/env）和运行时（cwd/status/args）混在一起 |
-| `shell/sexp/evaluator.rkt` | Racket namespace `eval/define/set!` 直接改绑定 | Racket 侧定义与 shell 环境边界不清 |
+| `shell/repl/evaluator.rkt` | Racket namespace `eval/define/set!` 直接改绑定 | Racket 侧定义与 shell 环境边界不清 |
 | `shell/context.rkt` | `sh-ctx` 已有 `commands`，但 functions 还在 state | 命令/函数/变量分散在三处 |
-| 现有 s-exp 命令 | `command` 值可直接放进 registry | 没有区分“s-exp 命令定义”与“shell 字符串名字绑定” |
+| 现有 repl 命令 | `command` 值可直接放进 registry | 没有区分“repl 命令定义”与“shell 字符串名字绑定” |
 
 结论：**计算层已经接近纯函数，但“环境”没有分层。**
-下一步先把环境拆成 config-env / runtime-env，再把 s-exp 命令定义和
+下一步先把环境拆成 config-env / runtime-env，再把 repl 命令定义和
 shell 绑定拆成两个显式配置动作。
 
 ---
@@ -98,9 +98,9 @@ config-env 是用户/shell 的**配置声明集合**，应该尽量小、稳定�
 
 ```racket
 (struct config-env
-  (command-defs    ; hash symbol -> command-spec   ; s-exp 侧命令定义/函数值
+  (command-defs    ; hash symbol -> command-spec   ; repl 侧命令定义/函数值
    shell-bindings  ; hash string -> command-ref    ; shell 字符串名字 -> 命令定义
-   vars            ; hash name -> config-value     ; 用户声明的 shell/s-exp 变量
+   vars            ; hash name -> config-value     ; 用户声明的 shell/repl 变量
    exports         ; set name                      ; 明确对子进程导出的变量
    options         ; hash                          ; shell 选项（未来）
    meta)           ; provenance / 版本 / 父快照 / 来源文件
@@ -109,17 +109,17 @@ config-env 是用户/shell 的**配置声明集合**，应该尽量小、稳定�
 
 #### 两张命令表的关系
 
-- **`command-defs`（s-exp 侧）**
+- **`command-defs`（repl 侧）**
   - `define-sh` 写入这里；
-  - 键是 s-exp 标识符（symbol），例如 `greet`；
-  - s-exp 里可以直接调用 `(greet "world")`；
+  - 键是 repl 标识符（symbol），例如 `greet`；
+  - repl 里可以直接调用 `(greet "world")`；
   - 可以重定义、组合、包装，不影响其他名字。
 
 - **`shell-bindings`（shell 侧）**
   - 键是 shell 命令名字符串，例如 `"greet-who"`；
   - 值是对 command-def（或内建/外部命令）的引用；
   - 只有存在于这里，shell 输入 `greet-who world` 才能找到命令；
-  - 一个定义可以绑定多个 shell 名；也可以解绑/replace，不影响 s-exp 定义。
+  - 一个定义可以绑定多个 shell 名；也可以解绑/replace，不影响 repl 定义。
 
 ```racket
 ;; 只有定义：shell 里还找不到 greet-who
@@ -129,7 +129,7 @@ config-env 是用户/shell 的**配置声明集合**，应该尽量小、稳定�
 ;; 显式绑定到 shell 字符串名字
 (bind-shell-command "greet-who" greet)
 
-;; shell 可用；s-exp 侧仍可用 greet
+;; shell 可用；repl 侧仍可用 greet
 ```
 
 典型内容：
@@ -199,7 +199,7 @@ runtime-env 是当前 shell 会话/进程实例的运行上下文。它可以从
 
 ### 2.3 Racket 侧环境（不叫 shell env）
 
-`s-exp` 里 `(require racket/base)`、`(require ...)`、动态 `require`、
+`repl` 里 `(require racket/base)`、`(require ...)`、动态 `require`、
 普通 Racket `define` / `set!` / 闭包、模块图：
 
 - 属于 **Racket 侧引用/代码环境**，由 Racket namespace/session 管理；
@@ -244,7 +244,7 @@ runtime-env 是当前 shell 会话/进程实例的运行上下文。它可以从
 - shell 变量赋值 / export 若改变的是 `config-env.vars/exports`，应与命令表
   分开记录 diff；
 - `cd` 只改 runtime-env；
-- s-exp 里 `define-sh` 后再调用该命令定义，不要求先有 shell 绑定；
+- repl 里 `define-sh` 后再调用该命令定义，不要求先有 shell 绑定；
 - shell 里调用 `"greet-who"` 必须先在 `shell-bindings` 里有绑定。
 
 设计含义：
@@ -257,7 +257,7 @@ runtime-env 是当前 shell 会话/进程实例的运行上下文。它可以从
   ```
   - 大多数内置/外部命令默认 `none`；
   - `cd` 标记 `runtime`；
-  - `define-sh` 是 s-exp 定义动作（改 command-defs）；
+  - `define-sh` 是 repl 定义动作（改 command-defs）；
   - `bind-shell-command` 是 shell 绑定动作（改 shell-bindings）；
   - `export` / `unset` 改 vars/exports。
 - 执行结果统一但允许“无变化”：
@@ -278,20 +278,20 @@ config-env 不保存不可序列化的闭包，而保存 command-spec；执行�
 
 ```racket
 (struct command-spec
-  (name          ; 内部/显示名（s-exp 定义可用 symbol 关联）
+  (name          ; 内部/显示名（repl 定义可用 symbol 关联）
    kind          ; 'builtin | 'external | 'sh-def | 'alias | 'composition
-   payload       ; builtin-id / program-string / s-exp shell body / ...
+   payload       ; builtin-id / program-string / repl shell body / ...
    env-effect    ; 'none | 'runtime | 'config-def | 'config-binding | 'both
    meta)         ; doc / provenance / source-file
   #:transparent)
 ```
 
 - shell 命令调用时按当前 `shell-bindings` 取 `command-ref`，再找到 spec；
-- s-exp 调用时直接按 `command-defs` 的 symbol 取 spec 或命令值；
+- repl 调用时直接按 `command-defs` 的 symbol 取 spec 或命令值；
 - 编译可缓存（key = spec digest + racket-context dependency），但缓存不进快照；
 - config snapshot 保存的是“如何重建命令”，不是“编译后的闭包”。
 
-### 4.2 `define-sh`：只在 s-exp 侧定义命令
+### 4.2 `define-sh`：只在 repl 侧定义命令
 
 ```racket
 ;; 推荐主形式：参数 + computation body（多表达式按 sh-seq 连接）
@@ -299,7 +299,7 @@ config-env 不保存不可序列化的闭包，而保存 command-spec；执行�
   (sh-cmd "echo" (format "hello ~a" who))
   (sh-cmd "pwd"))
 
-;; 也支持直接绑定一个 computation/procedure 值（s-exp 风格）
+;; 也支持直接绑定一个 computation/procedure 值（repl 风格）
 (define-sh greet2
   (λ (args)
     (sh-cmd "echo" (string-join args " "))))
@@ -308,10 +308,10 @@ config-env 不保存不可序列化的闭包，而保存 command-spec；执行�
 语义：
 
 1. 把定义写成 `command-spec(kind='sh-def)`；
-2. 以 s-exp 标识符 `greet` 写入新的 `config-env.command-defs`；
+2. 以 repl 标识符 `greet` 写入新的 `config-env.command-defs`；
 3. **不**写入 `config-env.shell-bindings`，因此 shell 里暂时按名字找不到；
 4. 返回新 config-env，不修改旧 config-env；
-5. s-exp 里可以直接调用 `(greet "world")`，或者把命令值传给组合子；
+5. repl 里可以直接调用 `(greet "world")`，或者把命令值传给组合子；
 6. 命令体里的表达式默认是 **lazy computation**，不要隐式 eager `sh-run`；
    - 组合用 `sh-seq` / `sh-bind` / `sh-pipe` / `sh-and` / `sh-or`；
    - `sh-run` 仅在明确“立即执行并拿结果”时使用。
@@ -319,10 +319,8 @@ config-env 不保存不可序列化的闭包，而保存 command-spec；执行�
 ### 4.3 `bind-shell-command`：显式绑定字符串名字
 
 ```racket
-;; 把 s-exp 命令定义绑定到 shell 命令名
+;; 把 repl 命令定义绑定到 shell 命令名
 (bind-shell-command "greet-who" greet)
-;; 或者把内建/外部命令绑定/别名到新名字
-(bind-shell-command "my-ls" ls)
 ```
 
 - 键是 shell 命名字符串；
@@ -339,7 +337,7 @@ config-env 不保存不可序列化的闭包，而保存 command-spec；执行�
   ```racket
   (bind-shell-command "greet-who" other-greet) ; 覆盖绑定
   ```
-- 一个定义可绑定多个 shell 名；删除 s-exp 定义不等于解绑，绑定失效策略
+- 一个定义可绑定多个 shell 名；删除 repl 定义不等于解绑，绑定失效策略
   需要统一（建议报错或标记 missing，不允许静默落到外部程序）。
 
 ### 4.4 组合 / 包装
@@ -360,7 +358,7 @@ config-env 不保存不可序列化的闭包，而保存 command-spec；执行�
 
 命令引用语义：
 
-- s-exp 命令体里引用另一个命令，默认在运行时按当前 config-env 查
+- repl 命令体里引用另一个命令，默认在运行时按当前 config-env 查
   `command-defs` / `shell-bindings`（更像 shell 动态环境）；
 - 需要稳定旧实现时显式捕获旧 spec；
 - 默认动态、显式 capture，两者边界在文档/API 中说清。
@@ -460,7 +458,7 @@ io/host          ports、终端、信号、进程 spawn、线程等副作用
 
 ### 5.2 namespace 过渡方案
 
-当前 `sexp/evaluator.rkt` 依赖持久 Racket namespace。建议分阶段：
+当前 `repl/evaluator.rkt` 依赖持久 Racket namespace。建议分阶段：
 
 - **阶段 1**：
   - `define-sh` / `bind-shell-command` / shell 命令 / export 配置全部走 config-env；
@@ -487,9 +485,9 @@ io/host          ports、终端、信号、进程 spawn、线程等副作用
 ;; 显示配置：纯数据，可快照/overlay（可与 config-env 分开快照）
 (struct display-profile
   (theme        ; role -> face 调色板
-   prompt       ; shell/sexp prompt specs
-   keymap       ; layered keymap（global/editor/shell/sexp/...）
-   input-modes  ; shell/sexp/自定义模式（scanner/theme/submit 行为）
+   prompt       ; shell/repl prompt specs
+   keymap       ; layered keymap（global/editor/shell/repl/...）
+   input-modes  ; shell/repl/自定义模式（scanner/theme/submit 行为）
    panels       ; 面板/浮层声明（notice/errors/help/自定义）
    commands     ; 显示相关命令
    handlers)    ; 事件扩展点/插件描述
@@ -517,7 +515,7 @@ io/host          ports、终端、信号、进程 spawn、线程等副作用
    - `theme` 是 `role -> face`；插件可声明新 role，主题决定样式。
 2. **输入模式**
    - `input-mode` 描述 scanner / theme / submit / enter 行为；
-   - 默认 shell / sexp 是配置项，不再是硬编码分支。
+   - 默认 shell / repl 是配置项，不再是硬编码分支。
 3. **面板 / 浮层**
    - 声明式 panel-spec（renderer/placement/keymap/event handler）；
    - notice/error/help/命令列表面板共用接口。
@@ -572,7 +570,7 @@ session
 - 快照文件导入/导出；
 - `:env` / diff 面板；
 - 环境加载/组合的交互命令；
-- 可选：更纯的 s-exp 子集求值器（不强迫兼容所有 Racket）。
+- 可选：更纯的 repl 子集求值器（不强迫兼容所有 Racket）。
 
 ---
 
@@ -585,7 +583,7 @@ session
    - 定义失败/部分执行时如何回滚 config-env？
 
 2. **shell 绑定 API 细节**
-   - `bind-shell-command "name" cmd` 的值是否只接受 s-exp 定义/命令值？
+   - `bind-shell-command "name" cmd` 的值是否只接受 repl 定义/命令值？
    - 绑定是引用 def key（重定义跟随），还是捕获当前 spec（稳定）？
      建议默认跟随并提供 capture。
    - 一个 def 多绑定、解绑后是否保留 def；绑定指向已删 def 时报错语义。
@@ -607,7 +605,7 @@ session
 
 6. **Racket 侧引用边界**
    - `define-sh` 命令体中引用 Racket 函数时，快照只存引用描述还是把定义源码
-     也存进 config-env？（`require` 不存，但命令体 s-exp 源码可以存）
+     也存进 config-env？（`require` 不存，但命令体 repl 源码可以存）
    - 加载快照时如果当前 Racket 上下文缺少对应绑定，报错还是延迟到调用时？
 
 7. **显示 profile 与 config-env 的关系**
@@ -648,7 +646,7 @@ session
   (run-source cfg1 rt1 rctx (source->computation "cd /tmp")))
 ;; cfg2 = cfg1；rt2.cwd = "/tmp"
 
-;; 第一步：只在 s-exp 定义命令，shell 此时还没有 "greet-who"
+;; 第一步：只在 repl 定义命令，shell 此时还没有 "greet-who"
 (define cfg3
   (config-env-define-sh cfg2
     '(greet who)
@@ -705,7 +703,7 @@ session
   - `runtime-env`：cwd、继承进程 env、`$?`、args、jobs 等运行时上下文，
     不参与快照。
 - **命令定义与 shell 绑定分开**：
-  - `define-sh` 只在 s-exp 侧写 `command-defs`；
+  - `define-sh` 只在 repl 侧写 `command-defs`；
   - `bind-shell-command` 才用字符串名字写入 `shell-bindings`；
   - 绑定/解绑/重定义都可独立 diff，旧快照不受影响。
 - **只有配置状态改变才产生新 config-env**：

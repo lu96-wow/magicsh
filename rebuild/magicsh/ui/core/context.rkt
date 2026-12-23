@@ -19,12 +19,12 @@
  ui-context-with-session
  ui-context-with-profile)
 
-;; run-source / run-sexp may append an extra notices value (listof string) after
+;; run-source / run-repl may append an extra notices value (listof string) after
 ;; the established values; the controller surfaces those in the notices/error
 ;; window.  Older fakes that return only the base values remain valid.
 (struct ui-capabilities
   (run-source        ; (session string) -> (values session' status exit-code-or-#f [notices])
-   run-sexp          ; (session string) -> (values session' status values exit-code-or-#f [notices])
+   run-repl          ; (session string) -> (values session' status values exit-code-or-#f [notices])
    print-values!     ; (listof any) -> void
    query-cursor      ; () -> (values ok? row col)
    commit-line!      ; () -> void  (terminal newline / scrollback handoff)
@@ -39,7 +39,7 @@
 
 (define (make-ui-capabilities
          #:run-source run-source
-         #:run-sexp run-sexp
+         #:run-repl run-repl
          #:print-values! print-values!
          #:query-cursor query-cursor
          #:commit-line! commit-line!
@@ -52,7 +52,7 @@
          #:docs-stop docs-stop)
   (for ([pair (in-list
                (list (cons 'run-source run-source)
-                     (cons 'run-sexp run-sexp)
+                     (cons 'run-repl run-repl)
                      (cons 'print-values! print-values!)
                      (cons 'query-cursor query-cursor)
                      (cons 'commit-line! commit-line!)
@@ -65,7 +65,7 @@
                      (cons 'docs-stop docs-stop)))])
     (unless (procedure? (cdr pair))
       (error 'make-ui-capabilities "~a must be a procedure" (car pair))))
-  (ui-capabilities run-source run-sexp print-values!
+  (ui-capabilities run-source run-repl print-values!
                    query-cursor commit-line! scroll-up!
                    save-snapshot! load-snapshot!
                    docs-submit docs-drain docs-ready docs-stop))

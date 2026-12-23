@@ -3,7 +3,7 @@
 ;;; magicsh/ui/core/history.rkt - session-only input history (pure)
 ;;;
 ;;; History lives in ui-state as immutable data and is never persisted: one
-;;; lane per input mode (shell / sexp), oldest entry first.  Each lane keeps
+;;; lane per input mode (shell / repl), oldest entry first.  Each lane keeps
 ;;; the current browsing index (#f = editing a fresh line) and the draft text
 ;;; saved when the user first presses Up, so Down at the newest entry restores
 ;;; whatever was being typed.

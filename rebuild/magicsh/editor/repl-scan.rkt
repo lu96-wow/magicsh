@@ -1,9 +1,9 @@
 #lang racket
 
-;;; rebuild/magicsh/editor/sexp-scan.rkt - pure s-expression input scanner (mode, brackets, roles)
+;;; rebuild/magicsh/editor/repl-scan.rkt - pure s-expression input scanner (mode, brackets, roles)
 ;;;
 ;;; Responsibility:
-;;;   * detect text-derived input mode: first non-whitespace char '(' => 'sexp
+;;;   * detect text-derived input mode: first non-whitespace char '(' => 'repl
 ;;;   * scan complete text into per-character semantic role layers:
 ;;;       bracket roles: bracket-depth-N / -bracket / -match
 ;;;       syntax roles : syntax-comment / syntax-string / syntax-number /
@@ -30,21 +30,21 @@
 
 (provide
  (all-from-out "highlight/bracket-roles.rkt")
- (struct-out sexp-scan)
+ (struct-out repl-scan)
  input-mode-of-text
  input-mode-of-document
- scan-sexp-text
- sexp-scan-complete?
- sexp-scan-pair-map
- sexp-role-at
- sexp-syntax-role-at
- sexp-word-role-at
- sexp-pair-at
- sexp-match-positions
- sexp-scan->role-lines
- sexp-scan->matched-role-lines
- sexp-scan->syntax-role-lines
- sexp-scan->word-role-lines
+ scan-repl-text
+ repl-scan-complete?
+ repl-scan-pair-map
+ repl-role-at
+ repl-syntax-role-at
+ repl-word-role-at
+ repl-pair-at
+ repl-match-positions
+ repl-scan->role-lines
+ repl-scan->matched-role-lines
+ repl-scan->syntax-role-lines
+ repl-scan->word-role-lines
  cursor-at-document-end?)
 
 (define keyword-roles
@@ -62,7 +62,7 @@
     (cond
       [(>= i n) 'shell]
       [(char-whitespace? (string-ref text i)) (loop (add1 i) n)]
-      [(char=? (string-ref text i) #\() 'sexp]
+      [(char=? (string-ref text i) #\() 'repl]
       [else 'shell])))
 
 ;; Same mode detection over an editor document without materializing the full
@@ -80,7 +80,7 @@
          (cond
            [(>= i n) (line-loop (add1 li))]
            [(char-whitespace? (string-ref line i)) (char-loop (add1 i))]
-           [(char=? (string-ref line i) #\() 'sexp]
+           [(char=? (string-ref line i) #\() 'repl]
            [else 'shell]))])))
 
 (struct scan-state
@@ -91,8 +91,8 @@
    errors)      ; list of (list kind line col char)
   #:transparent)
 
-;; Field `completeness` avoids name clash with predicate sexp-scan-complete?
-(struct sexp-scan
+;; Field `completeness` avoids name clash with predicate repl-scan-complete?
+(struct repl-scan
   (roles       ; bracket roles: line -> vector of role symbol | #f
    pairmap     ; hash: (line . col) -> (line . col)
    completeness
@@ -101,8 +101,8 @@
    word-roles)  ; word-color roles: line -> vector of role symbol | #f
   #:transparent)
 
-(define (sexp-scan-complete? s) (sexp-scan-completeness s))
-(define (sexp-scan-pair-map s) (sexp-scan-pairmap s))
+(define (repl-scan-complete? s) (repl-scan-completeness s))
+(define (repl-scan-pair-map s) (repl-scan-pairmap s))
 
 (define (paint-bracket! roles line i level)
   (when (>= level 0)
@@ -308,8 +308,8 @@
           (emit! i stack #f #f)
           (loop (add1 i) stack block in-string? in-bar?)])])))
 
-(define (scan-sexp-text text)
-  (unless (string? text) (error 'scan-sexp-text "expected string"))
+(define (scan-repl-text text)
+  (unless (string? text) (error 'scan-repl-text "expected string"))
   (define lines (string->lines text))
   (define roles
     (for/vector ([line (in-list lines)])
@@ -334,41 +334,41 @@
   (define complete?
     (and (null? stack) (zero? block) (not in-string?) (not in-bar?)
          (null? errors)))
-  (sexp-scan roles pairmap complete? errors syntax word))
+  (repl-scan roles pairmap complete? errors syntax word))
 
-(define (sexp-role-at scan line col)
-  (role-vector-at (sexp-scan-roles scan) line col))
+(define (repl-role-at scan line col)
+  (role-vector-at (repl-scan-roles scan) line col))
 
-(define (sexp-syntax-role-at scan line col)
-  (role-vector-at (sexp-scan-syntax-roles scan) line col))
+(define (repl-syntax-role-at scan line col)
+  (role-vector-at (repl-scan-syntax-roles scan) line col))
 
-(define (sexp-word-role-at scan line col)
-  (role-vector-at (sexp-scan-word-roles scan) line col))
+(define (repl-word-role-at scan line col)
+  (role-vector-at (repl-scan-word-roles scan) line col))
 
-(define (sexp-pair-at scan line col)
-  (hash-ref (sexp-scan-pairmap scan) (cons line col) #f))
+(define (repl-pair-at scan line col)
+  (hash-ref (repl-scan-pairmap scan) (cons line col) #f))
 
 ;; Find bracket at cursor (or immediately left of cursor) and return list of
 ;; the two matched positions, or '().
-(define (sexp-match-positions scan cursor)
+(define (repl-match-positions scan cursor)
   (bracket-match-positions
-   (λ (ln c) (sexp-role-at scan ln c))
-   (λ (ln c) (sexp-pair-at scan ln c))
+   (λ (ln c) (repl-role-at scan ln c))
+   (λ (ln c) (repl-pair-at scan ln c))
    cursor))
 
-(define (sexp-scan->role-lines scan)
-  (sexp-scan-roles scan))
+(define (repl-scan->role-lines scan)
+  (repl-scan-roles scan))
 
-(define (sexp-scan->syntax-role-lines scan)
-  (sexp-scan-syntax-roles scan))
+(define (repl-scan->syntax-role-lines scan)
+  (repl-scan-syntax-roles scan))
 
-(define (sexp-scan->word-role-lines scan)
-  (sexp-scan-word-roles scan))
+(define (repl-scan->word-role-lines scan)
+  (repl-scan-word-roles scan))
 
-(define (sexp-scan->matched-role-lines scan cursor)
-  (apply-match-roles (sexp-scan-roles scan)
-                     (λ (ln c) (sexp-role-at scan ln c))
-                     (sexp-match-positions scan cursor)))
+(define (repl-scan->matched-role-lines scan cursor)
+  (apply-match-roles (repl-scan-roles scan)
+                     (λ (ln c) (repl-role-at scan ln c))
+                     (repl-match-positions scan cursor)))
 
 ;; cursor at document end? helper works on text + cursor point (line . col)
 (define (cursor-at-document-end? text cursor)

@@ -11,7 +11,7 @@
 ;;; command tables / scope stacks):
 ;;;
 ;;;   shell input : shell -> editor -> global
-;;;   sexp input  : sexp  -> editor -> global
+;;;   repl input  : repl  -> editor -> global
 ;;;   no mode     : editor -> global
 ;;;
 ;;; More specific layers shadow less specific ones; unbound keys fall through.
@@ -203,7 +203,7 @@
 
 ;; Default fallback chain for a mode/layer argument:
 ;;   #f            -> editor -> global
-;;   'shell/'sexp  -> mode -> editor -> global
+;;   'shell/'repl  -> mode -> editor -> global
 ;;   any symbol    -> that layer -> editor -> global
 ;;   list          -> explicit ordered list of layers (most specific first)
 (define (keymap-layer-order mode-or-layers)

@@ -10,7 +10,7 @@
          "model.rkt"
          "state.rkt"
          "indent.rkt"
-         "sexp-scan.rkt"
+         "repl-scan.rkt"
          "pair.rkt")
 
 (provide
@@ -139,7 +139,7 @@
         st*])]))
 
 ;; Insert '\n' plus syntax-derived indentation for the source line/caret.
-;; mode is 'shell | 'sexp; when #f the buffer's leading '(' auto-detects mode.
+;; mode is 'shell | 'repl; when #f the buffer's leading '(' auto-detects mode.
 ;; Works per selection/caret so multi-cursor and selection replacement stay pure.
 (define (editor-insert-newline st [mode #f])
   (let-values ([(st* _changes)

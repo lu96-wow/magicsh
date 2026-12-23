@@ -17,6 +17,7 @@
          "../ui/profile/display-profile.rkt"
          "../ui/core/controller.rkt"
          "../session.rkt"
+         "startup-config.rkt"
          "tui-loop.rkt")
 
 (provide run-repl)
@@ -24,11 +25,6 @@
 (define (run-repl term)
   (define lease (make-terminal-lease term))
   (define profile default-display-profile)
-  ;; Main-screen mode starts wherever the shell cursor currently is, not at
-  ;; the top-left cell.  Query the real cursor before building the initial view.
-  (define-values (cursor-ok? cursor-row cursor-col)
-    (with-handlers ([exn? (λ (e) (values #f 0 0))])
-      (lease-query-cursor! lease)))
   (define terminal-io?
     (and (tty-fd? 0) (tty-fd? 1) (tty-fd? 2)))
   (define session0
@@ -41,12 +37,26 @@
                     (current-output-port)
                     (current-error-port)
                     terminal-io?)))
+  ;; Startup configs run in cooked mode before the live UI is mounted:
+  ;; ~/.config/magic/config (shell) then ~/.config/magic/r-config
+  ;; (repl, full evaluator including env load/use APIs).
+  (define-values (session1 _startup-result)
+    (lease-run! lease
+                (λ ()
+                  (load-startup-config session0
+                                       #:config-dir (default-config-dir)))))
+  ;; Main-screen mode starts wherever the shell cursor currently is, not at
+  ;; the top-left cell.  Query the real cursor after startup config output has
+  ;; finished and before building the initial view.
+  (define-values (cursor-ok? cursor-row cursor-col)
+    (with-handlers ([exn? (λ (e) (values #f 0 0))])
+      (lease-query-cursor! lease)))
   (define state0
     (make-default-ui-state
      profile
      #:rows (terminal-rows term)
      #:cols (terminal-cols term)
-     #:cwd (runtime-env-cwd (session-runtime-env session0))
+     #:cwd (runtime-env-cwd (session-runtime-env session1))
      #:anchor-row (if cursor-ok? cursor-row 0)
      #:anchor-col (if cursor-ok? cursor-col 0)))
-  (run-tui-loop term lease session0 profile state0))
+  (run-tui-loop term lease session1 profile state0))

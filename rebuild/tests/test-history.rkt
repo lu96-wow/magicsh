@@ -71,11 +71,11 @@
                 '("echo one" "echo two" "echo three"))
 
   ;; Lanes are independent per input mode.
-  (check-equal? (ui-history-entries hc 'sexp) '())
-  (define hs (ui-history-add hc 'sexp "(+ 1 2)"))
+  (check-equal? (ui-history-entries hc 'repl) '())
+  (define hs (ui-history-add hc 'repl "(+ 1 2)"))
   (check-equal? (ui-history-entries hs 'shell)
                 '("echo one" "echo two" "echo three"))
-  (check-equal? (ui-history-entries hs 'sexp) '("(+ 1 2)")))
+  (check-equal? (ui-history-entries hs 'repl) '("(+ 1 2)")))
 
 (test-case "history reset-browse keeps entries but ends navigation"
   (define h (ui-history-add (ui-history-add (ui-history-empty) 'shell "a")
@@ -141,9 +141,9 @@
     (make-test-ui default-display-profile #:rows 8 #:cols 40 #:cwd "/work"))
   (define-values (st1 ctx1) (submit-text st0 ctx "echo sh"))
   (define-values (st2 ctx2 _e1) (ui-toggle-mode st1 ctx1))
-  (check-equal? (input-view-mode (ui-state-input st2)) 'sexp)
+  (check-equal? (input-view-mode (ui-state-input st2)) 'repl)
   (define-values (st3 ctx3) (submit-text st2 ctx2 "(+ 1 2)"))
-  (check-equal? (input-view-mode (ui-state-input st3)) 'sexp)
+  (check-equal? (input-view-mode (ui-state-input st3)) 'repl)
   (define st4 (press st3 ctx3 'up))
   (check-equal? (input-text st4) "(+ 1 2)")
   (define st5 (press st4 ctx3 'up))

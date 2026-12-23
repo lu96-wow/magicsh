@@ -14,7 +14,7 @@
 ;;;
 ;;; Slices (each returns a smaller env value):
 ;;;   (env-ref-vars env)        vars + exports
-;;;   (env-ref-sexp-func env)   sh-def command definitions
+;;;   (env-ref-repl-func env)   sh-def command definitions
 ;;;   (env-ref-shell-func env)  shell bindings + non-sh-def command definitions
 ;;;   (env-ref-shell env)       shell vars + options + shell funcs
 ;;;
@@ -46,7 +46,7 @@
  (struct-out env)
  env-digest env=?
  env-empty env-default env-current current-env env-use
- env-ref env-ref-vars env-ref-sexp-func env-ref-shell-func env-ref-shell
+ env-ref env-ref-vars env-ref-repl-func env-ref-shell-func env-ref-shell
  env-add env-merge env-overlay env-sub
  env-load load-env env-save save-env
  env-set-var env-unset-var
@@ -265,8 +265,8 @@
               (config-env-export-table cfg)
               (hash) (hash)))
 
-(define (env-ref-sexp-func v)
-  (define cfg (ensure-config 'env-ref-sexp-func v))
+(define (env-ref-repl-func v)
+  (define cfg (ensure-config 'env-ref-repl-func v))
   (define defs
     (for/hash ([(k spec) (in-hash (config-env-command-defs cfg))]
                #:when (and (command-spec? spec)

@@ -1,10 +1,10 @@
 #lang racket
 
-;;; rebuild/magicsh/sexp/evaluator.rkt
+;;; rebuild/magicsh/repl/evaluator.rkt
 ;;;
 ;;; Persistent s-expression evaluator:
 ;;;
-;;;   (eval-sexp-source config-env runtime-env racket-context source
+;;;   (eval-repl-source config-env runtime-env racket-context source
 ;;;                     #:io io #:host host)
 ;;;     -> (values config-env' runtime-env' status values effects)
 ;;;
@@ -12,7 +12,7 @@
 ;;;   (define-sh (name params ...) body ...)
 ;;;   (define-sh name body ...)
 ;;;   (define-sh name (lambda (params ...) body ...))
-;;;   (bind-shell-command "shell-name" def-symbol)
+;;;   (bind-shell-command "shell-name" def-value)
 ;;;   (unbind-shell-command "shell-name")
 ;;;
 ;;; Everything else is evaluated as Racket in the racket-context namespace.
@@ -22,6 +22,7 @@
 ;;; through the explicit run-source boundary and thread config/runtime back.
 
 (require racket/list
+         racket/runtime-path
          racket/string
          "../env/command-spec.rkt"
          "../env/config.rkt"
@@ -33,15 +34,16 @@
          "../exec/io.rkt"
          "../exec/host.rkt"
          "../exec/effect.rkt"
-         "../exec/session-hook.rkt")
+         "../exec/session-hook.rkt"
+         "api.rkt")
 
 (provide
- sexp-source->forms
- eval-sexp-source)
+ repl-source->forms
+ eval-repl-source)
 
-(define (sexp-source->forms source)
+(define (repl-source->forms source)
   (unless (string? source)
-    (error 'sexp-source->forms "expected string, got: ~s" source))
+    (error 'repl-source->forms "expected string, got: ~s" source))
   (define in (open-input-string source))
   (parameterize ([read-accept-reader #t])
     (let loop ([acc '()])
@@ -49,12 +51,6 @@
       (if (eof-object? v)
           (reverse acc)
           (loop (cons v acc))))))
-
-(define (config-special-form? form)
-  (and (pair? form)
-       (symbol? (car form))
-       (memq (car form)
-             '(define-sh bind-shell-command unbind-shell-command))))
 
 (define (require-form? form)
   (and (pair? form)
@@ -95,39 +91,19 @@
 (define (require-form-deps form)
   (append-map require-spec-deps (cdr form)))
 
-(define (normalize-define-sh-form form)
-  (define rest (cdr form))
-  (cond
-    ;; (define-sh (name param ...) body ...)
-    [(and (pair? rest)
-          (pair? (car rest))
-          (symbol? (caar rest))
-          (andmap symbol? (cdar rest)))
-     (values (car rest) (cdr rest))]
-    ;; (define-sh name (lambda (param ...) body ...))
-    [(and (pair? rest)
-          (symbol? (car rest))
-          (pair? (cdr rest))
-          (null? (cddr rest))
-          (let ([lam (cadr rest)])
-            (and (pair? lam)
-                 (eq? (car lam) 'lambda)
-                 (pair? (cdr lam))
-                 (list? (cadr lam))
-                 (andmap symbol? (cadr lam)))))
-     (define name (car rest))
-     (define lam (cadr rest))
-     (values (cons name (cadr lam)) (cddr lam))]
-    ;; (define-sh name body ...) : zero-parameter definition shorthand, e.g.
-    ;; (define-sh lsgrep (shell-parse "ls -a | grep ."))
-    [(and (pair? rest)
-          (symbol? (car rest))
-          (pair? (cdr rest)))
-     (values (cons (car rest) '()) (cdr rest))]
-    [else
-     (error 'define-sh
-            "expected (define-sh (name params ...) body ...), (define-sh name body ...), or (define-sh name (lambda (params ...) body ...)); got: ~s"
-            form)]))
+;; Attach the repl definition/binding API (define-sh macro, bind/unbind
+;; functions) into the session namespace after exec/api has been loaded.
+(define-runtime-path repl-api-path "api.rkt")
+(define repl-api-module-spec
+  `(file ,(path->string (simplify-path repl-api-path))))
+
+(define (ensure-repl-api! rctx)
+  (unless (racket-context-cache-ref rctx 'repl-api-prepared #f)
+    (define ns (racket-context-namespace rctx))
+    (namespace-attach-module (current-namespace) repl-api-module-spec ns)
+    (eval `(require ,repl-api-module-spec) ns)
+    (racket-context-cache-set! rctx 'repl-api-prepared #t))
+  rctx)
 
 ; Immutable evaluator state threaded through the evaluation loop.  Racket
 ;; eval may call `(sh-run ...)` at arbitrary points, so the boundary needs a
@@ -149,16 +125,17 @@
       st
       (struct-copy eval-state st [effects (append (eval-state-effects st) fx)])))
 
-(define (eval-sexp-source cfg rt rctx source
+(define (eval-repl-source cfg rt rctx source
                           #:io [io (current-io)]
                           #:host [host default-host])
   (unless (config-env? cfg)
-    (error 'eval-sexp-source "expected config-env, got: ~s" cfg))
+    (error 'eval-repl-source "expected config-env, got: ~s" cfg))
   (unless (runtime-env? rt)
-    (error 'eval-sexp-source "expected runtime-env, got: ~s" rt))
+    (error 'eval-repl-source "expected runtime-env, got: ~s" rt))
   (unless (racket-context? rctx)
-    (error 'eval-sexp-source "expected racket-context, got: ~s" rctx))
+    (error 'eval-repl-source "expected racket-context, got: ~s" rctx))
   (ensure-racket-api! rctx)
+  (ensure-repl-api! rctx)
 
   (define ns (racket-context-namespace rctx))
   (define session-cell (box (make-eval-state cfg rt)))
@@ -218,77 +195,12 @@
                    [current-session-hook run-hook]
                    [current-env-hook env-hook]
                    [current-config-set-hook config-set-hook]
+                   [current-effect-hook
+                    (λ (kind detail) (record-effect! kind detail))]
                    [current-input-port in-port]
                    [current-output-port out-port]
                    [current-error-port err-port])
       (eval form ns)))
-
-  (define (handle-define-sh form)
-    (define-values (header body) (normalize-define-sh-form form))
-    (define cfg1
-      (apply config-env-define-sh (eval-state-config (current-state)) header body))
-    (set-config! cfg1)
-    (define name (if (symbol? header) header (car header)))
-    (define spec (config-env-def cfg1 name))
-    ;; Compile once in this racket-context and expose the s-exp callable in
-    ;; the namespace; shell binding still requires bind-shell-command.
-    (define proc (compile-sh-def-proc (command-spec-payload spec) rctx))
-    (namespace-set-variable-value! name proc #f ns)
-    (record-effect! 'config/define-sh name)
-    (void))
-
-  (define (handle-bind-shell-command form)
-    (define rest (cdr form))
-    (unless (and (= (length rest) 2)
-                 (string? (car rest)))
-      (error 'bind-shell-command
-             "expected (bind-shell-command \"name\" target): ~s"
-             form))
-    (define name (car rest))
-    (define target-form (cadr rest))
-    (define target
-      (cond
-        ;; (bind-shell-command "greet-who" greet) -> follow def key `greet`
-        [(symbol? target-form) target-form]
-        [(and (pair? target-form)
-              (eq? (car target-form) 'quote)
-              (= (length target-form) 2)
-              (symbol? (cadr target-form)))
-         (cadr target-form)]
-        [else
-         (define v (racket-eval target-form))
-         (cond
-           [(or (command-spec? v) (command-ref? v)) v]
-           [else
-            (error 'bind-shell-command
-                   "target must be a definition symbol or command-spec/ref; got: ~s"
-                   v)])]))
-    (define cfg1
-      (config-env-bind-shell-command (eval-state-config (current-state)) name target))
-    (set-config! cfg1)
-    (record-effect! 'config/bind-shell-command name)
-    (void))
-
-  (define (handle-unbind-shell-command form)
-    (define rest (cdr form))
-    (unless (and (= (length rest) 1)
-                 (string? (car rest)))
-      (error 'unbind-shell-command
-             "expected (unbind-shell-command \"name\"): ~s"
-             form))
-    (define cfg1
-      (config-env-unbind-shell-command (eval-state-config (current-state))
-                                       (car rest)))
-    (set-config! cfg1)
-    (record-effect! 'config/unbind-shell-command (car rest))
-    (void))
-
-  (define (handle-config-special form)
-    (case (car form)
-      [(define-sh) (handle-define-sh form)]
-      [(bind-shell-command) (handle-bind-shell-command form)]
-      [(unbind-shell-command) (handle-unbind-shell-command form)]
-      [else (error 'eval-sexp-source "unknown special form: ~s" (car form))]))
 
   ;; Top-level Racket require: evaluate it in the session namespace, then
   ;; record its dependencies in racket-context.requires (and bump the compile
@@ -310,7 +222,7 @@
                                     (format "read error: ~a\n"
                                             (exn-message e)))
                       'read-error)])
-      (sexp-source->forms source)))
+      (repl-source->forms source)))
 
   (define (invalidate-completion-namespace-cache!)
     ;; The completion app caches namespace-mapped-symbols per racket-context;
@@ -346,7 +258,6 @@
                               (cons 'error #f))])
               (cons 'ok
                     (cond
-                      [(config-special-form? form) (handle-config-special form)]
                       [(require-form? form) (handle-require-form form)]
                       [else (racket-eval form)]))))
           (cond

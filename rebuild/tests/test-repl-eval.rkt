@@ -16,7 +16,8 @@
          "../magicsh/exec/runner.rkt"
          "../magicsh/exec/computation.rkt"
          "../magicsh/exec/api.rkt"
-         "../magicsh/sexp/evaluator.rkt"
+         "../magicsh/repl/evaluator.rkt"
+         "../magicsh/repl/value.rkt"
          "../magicsh/session.rkt")
 
 (define (capture-eval cfg rt rctx source)
@@ -24,14 +25,14 @@
   (define err (open-output-string))
   (define io (io-ports (open-input-string "") out err))
   (define-values (cfg* rt* status eval-values effects)
-    (eval-sexp-source cfg rt rctx source
+    (eval-repl-source cfg rt rctx source
                       #:io io
                       #:host (make-host (λ (_argv _env _cwd _io) 0))))
   (values cfg* rt* status eval-values effects
           (get-output-string out)
           (get-output-string err)))
 
-(test-case "define-sh in s-exp writes defs only; call is lazy"
+(test-case "define-sh in repl writes defs only; call is lazy"
   (define cfg0 default-config-env)
   (define rt0 (initial-runtime-env #:cwd "/tmp" #:env (hash)))
   (define rctx (make-racket-context))
@@ -46,9 +47,11 @@
   (check-false (config-env-has-binding? cfg1 "greet-who"))
   (check-true (eq? rt1 rt0))
   (check-equal? (length values1) 1)
-  (check-true (void? (car values1)))
+  (check-true (sh-def-value? (car values1)))
+  (check-equal? (sh-def-value-name (car values1)) 'greet)
+  (check-true (command-spec? (sh-def-value-spec (car values1))))
 
-  ;; s-exp call returns a lazy computation, does not execute
+  ;; repl call returns a lazy computation, does not execute
   (define-values (cfg2 rt2 status2 values2 _fx2 out2 err2)
     (capture-eval cfg1 rt0 rctx "(greet \"world\")"))
   (check-equal? status2 0)
@@ -67,7 +70,61 @@
   (check-equal? st 0)
   (check-equal? (get-output-string out) "world\n"))
 
-(test-case "bind-shell-command in s-exp + sh-run through hook"
+(test-case "define-sh returns a definition value usable directly by bind-shell-command"
+  (define cfg0 default-config-env)
+  (define rt0 (initial-runtime-env #:cwd "/tmp" #:env (hash)))
+  (define rctx (make-racket-context))
+
+  ;; Capture the returned value in a Racket variable, call it, and pass the
+  ;; value (not a quoted symbol) to bind-shell-command.
+  (define-values (cfg1 _rt1 status1 values1 _fx1 _out1 err1)
+    (capture-eval
+     cfg0 rt0 rctx
+     (string-append
+      "(define say (define-sh (say who) (sh-cmd \"echo\" who)))\n"
+      "(bind-shell-command \"say-shell\" say)\n"
+      "say")))
+  (check-equal? status1 0)
+  (check-equal? err1 "")
+  (check-true (sh-def-value? (last values1)))
+  (check-true (config-env-has-binding? cfg1 "say-shell"))
+
+  ;; The handle itself is callable and returns a lazy sh-comp.
+  (define-values (_c2 _r2 st2 vals2 _fx2 out2 err2)
+    (capture-eval cfg1 rt0 rctx "(sh-run (say \"repl\"))"))
+  (check-equal? st2 0)
+  (check-equal? err2 "")
+  (check-equal? out2 "repl\n")
+  (check-equal? vals2 (list 0))
+
+  ;; Shell binding uses the same definition.
+  (define out3 (open-output-string))
+  (define err3 (open-output-string))
+  (define-values (_c3 _r3 st3 _fx3)
+    (run-source cfg1 rt0 rctx "say-shell world"
+                #:io (io-ports (open-input-string "") out3 err3)
+                #:host (make-host (λ (_argv _env _cwd _io) 0))))
+  (check-equal? st3 0)
+  (check-equal? (get-output-string err3) "")
+  (check-equal? (get-output-string out3) "world\n")
+
+  ;; define-sh also works nested directly in bind-shell-command.
+  (define-values (cfg4 _rt4 st4 _vals4 _fx4 _out4 err4)
+    (capture-eval
+     cfg1 rt0 rctx
+     "(bind-shell-command \"nested\" (define-sh (nested x) (sh-cmd \"echo\" x)))"))
+  (check-equal? st4 0)
+  (check-equal? err4 "")
+  (check-true (config-env-has-binding? cfg4 "nested"))
+  (check-true (config-env-has-def? cfg4 'nested))
+
+  ;; Symbols (hand-written def keys) are not accepted as bind targets.
+  (define-values (_c5 _r5 st5 _vals5 _fx5 _out5 err5)
+    (capture-eval cfg4 rt0 rctx "(bind-shell-command \"bad\" 'nested)"))
+  (check-equal? st5 1)
+  (check-true (regexp-match? #rx"define-sh" err5)))
+
+(test-case "bind-shell-command in repl + sh-run through hook"
   (define cfg0
     (config-env-define-sh default-config-env '(greet who)
                           '(sh-cmd "echo" who)))
@@ -76,13 +133,14 @@
 
   (define-values (cfg1 rt1 status1 values1 _fx1 _out1 err1)
     (capture-eval cfg0 rt0 rctx
-                  "(bind-shell-command \"greet-who\" greet)"))
+                  "(define-sh (greet who) (sh-cmd \"echo\" who))\n(bind-shell-command \"greet-who\" greet)"))
   (check-equal? status1 0)
   (check-equal? err1 "")
   (check-true (config-env-has-binding? cfg1 "greet-who"))
   (check-equal? (config-env-def-keys cfg1) (config-env-def-keys cfg0))
   (check-true (eq? rt1 rt0))
-  (check-equal? (length values1) 1)
+  (check-equal? (length values1) 2)
+  (check-true (sh-def-value? (car values1)))
 
   (define-values (cfg2 rt2 status2 values2 _fx2 out2 err2)
     (capture-eval cfg1 rt1 rctx
@@ -191,7 +249,7 @@
   (check-true (regexp-match? #rx"boom" err1))
   (check-true (config-env=? cfg0 cfg1)))
 
-(test-case "session-eval-sexp threads config/runtime through session"
+(test-case "session-eval-repl threads config/runtime through session"
   (define out (open-output-string))
   (define err (open-output-string))
   (define io (io-ports (open-input-string "") out err))
@@ -201,11 +259,13 @@
                                              #:cwd "/tmp"
                                              #:env (hash))))
   (define-values (sess1 status vals effects)
-    (session-eval-sexp
+    (session-eval-repl
      sess0
      "(define-sh (hello who) (sh-cmd \"echo\" who))\n(sh-run (sh-cmd \"export\" \"S=1\"))\n42"))
   (check-equal? status 0)
-  (check-equal? vals (list (void) 0 42))
+  (check-equal? (length vals) 3)
+  (check-true (sh-def-value? (car vals)))
+  (check-equal? (cdr vals) '(0 42))
   (check-true (pair? effects))
   (check-true (config-env-has-def? (session-config-env sess1) 'hello))
   (check-equal? (config-env-var (session-config-env sess1) "S") "1")
@@ -218,7 +278,7 @@
                                    #:env (hash "PATH" "/bin")))
   (define rctx (make-racket-context))
 
-  ;; Direct s-exp value is a lazy computation; sh-run executes it.
+  ;; Direct repl value is a lazy computation; sh-run executes it.
   (define-values (_cfg-v _rt-v status-v values-v _fx-v out-v err-v)
     (capture-eval cfg0 rt0 rctx
                   "(define a (shell-parse \"echo hello\"))\n(sh-run a)"))
@@ -233,7 +293,7 @@
   (define err (open-output-string))
   (define io (io-ports (open-input-string "") out err))
   (define-values (cfg1 rt1 status1 _values1 _fx1)
-    (eval-sexp-source
+    (eval-repl-source
      cfg0 rt0 rctx
      "(define-sh lscat (shell-parse \"echo ok\"))\n(bind-shell-command \"lscat\" lscat)"
      #:io io
@@ -244,7 +304,7 @@
   (check-true (config-env-has-def? cfg1 'lscat))
   (check-true (config-env-has-binding? cfg1 "lscat"))
 
-  ;; s-exp call
+  ;; repl call
   (define-values (_c2 _r2 st2 vals2 _fx2 out2 err2)
     (capture-eval cfg1 rt1 rctx "(sh-run (lscat))"))
   (check-equal? st2 0)
@@ -287,7 +347,7 @@
                   "(define-sh (say who) (shell-parse \"echo hello ~a\" who))\n(bind-shell-command \"say\" say)"))
   (check-equal? status1 0)
   (check-equal? err1 "")
-  ;; s-exp call with a parameter
+  ;; repl call with a parameter
   (define-values (_c2 _r2 st2 _vals2 _fx2 out2 err2)
     (capture-eval cfg1 rt0 rctx "(sh-run (say \"world\"))"))
   (check-equal? st2 0)
@@ -335,7 +395,7 @@
   (check-equal? err2 "")
   (check-equal? out2 "ok\n"))
 
-(test-case "sh-pipe is available in s-exp and pipes stage stdout"
+(test-case "sh-pipe is available in repl and pipes stage stdout"
   (define out (open-output-string))
   (define err (open-output-string))
   (define io (io-ports (open-input-string "") out err))
@@ -343,7 +403,7 @@
     (initial-runtime-env #:cwd "/tmp"
                          #:env (hash "PATH" "/usr/bin:/bin")))
   (define-values (_cfg _rt status _values _fx)
-    (eval-sexp-source
+    (eval-repl-source
      default-config-env rt (make-racket-context)
      "(sh-run (sh-pipe (sh-cmd \"echo\" \"hello\") (shell-parse \"tr a-z A-Z\")))"
      #:io io
@@ -374,7 +434,7 @@
   (check-true (regexp-match? #rx"  vars\\(1\\)" out))
   (check-true (regexp-match? #rx"    FOO=\"bar\"" out))
   (check-true (regexp-match? #rx"  exp\\(1\\)" out))
-  (check-true (regexp-match? #rx"  sexp\\(1\\)" out))
+  (check-true (regexp-match? #rx"  repl\\(1\\)" out))
   (check-true (regexp-match? #rx"    greet\\(who\\) = \\(sh-cmd" out))
   (check-true (regexp-match? #rx"    greet\\(who\\) .* \\[sh-def\\]" out))
   (check-true (regexp-match? #rx"  bind\\(1\\)" out))
@@ -431,7 +491,7 @@
   (check-false (list-ref v 8))
   (check-true (list-ref v 9)))
 
-(test-case "env-ref slices separate vars, sexp funcs, and shell funcs"
+(test-case "env-ref slices separate vars, repl funcs, and shell funcs"
   (define cfg0 default-config-env)
   (define rt0 (initial-runtime-env #:cwd "/tmp" #:env (hash)))
   (define rctx (make-racket-context))
@@ -446,7 +506,7 @@
       "(define e4 (env-bind-shell-command e3 \"shellcmd\" 'shellcmd))\n"
       "(define shell-part (env-ref-shell e4))\n"
       "(define vals (env-ref-vars e4))\n"
-      "(define sfun (env-ref-sexp-func e4))\n"
+      "(define sfun (env-ref-repl-func e4))\n"
       "(define shfn (env-ref-shell-func e4))\n"
       "(list (env-ref 'var vals \"V\")\n"
       "      (env-ref 'var shell-part \"V\")\n"

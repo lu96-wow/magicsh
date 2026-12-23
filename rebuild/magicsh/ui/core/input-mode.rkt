@@ -7,13 +7,13 @@
 (provide
  (struct-out input-mode)
  make-input-mode
- default-shell-mode default-sexp-mode
+ default-shell-mode default-repl-mode
  builtin-input-mode
  resolve-input-mode)
 
 (struct input-mode
   (name           ; symbol
-   kind           ; 'line | 'sexp | custom
+   kind           ; 'line | 'repl | custom
    prompt-key     ; mode key used in profile.prompt
    locked?        ; #t means explicit locked mode (only toggle leaves it)
    submit-policy  ; 'always | 'balanced | 'nonblank
@@ -39,16 +39,16 @@
                    #:locked? #f
                    #:submit-policy 'always))
 
-(define default-sexp-mode
-  (make-input-mode 'sexp 'sexp
-                   #:prompt-key 'sexp
+(define default-repl-mode
+  (make-input-mode 'repl 'repl
+                   #:prompt-key 'repl
                    #:locked? #f
                    #:submit-policy 'balanced))
 
 (define (builtin-input-mode token)
   (case token
     [(shell-mode shell) default-shell-mode]
-    [(sexp-mode sexp) default-sexp-mode]
+    [(repl-mode repl) default-repl-mode]
     [else #f]))
 
 (define (resolve-input-mode profile mode-name)
@@ -58,5 +58,5 @@
     [(symbol? raw)
      (or (builtin-input-mode raw)
          default-shell-mode)]
-    [(eq? mode-name 'sexp) default-sexp-mode]
+    [(eq? mode-name 'repl) default-repl-mode]
     [else default-shell-mode]))

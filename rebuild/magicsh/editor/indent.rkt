@@ -52,12 +52,12 @@
 (define (shell-indent-for-newline text line _col)
   (line-leading-indent text line))
 
-;; mode = 'sexp / 'racket | 'shell | anything else -> leading whitespace copy.
+;; mode = 'repl / 'racket | 'shell | anything else -> leading whitespace copy.
 ;; The 3-argument form is kept for simple callers/tests; editor commands pass
 ;; the active input mode explicitly.
 (define (indent-for-newline text line col [mode 'leading])
   (case mode
-    [(sexp racket) (racket-indent-for-newline text line col)]
+    [(repl racket) (racket-indent-for-newline text line col)]
     [(shell) (shell-indent-for-newline text line col)]
     [else
      (define lines (string->lines text))

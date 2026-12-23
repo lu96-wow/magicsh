@@ -13,7 +13,7 @@
 
 (provide
  shell-delimiters
- sexp-delimiters
+ repl-delimiters
  completion-prefix-at
  shell-completion-context
  (struct-out shell-completion-context)
@@ -25,14 +25,14 @@
         #\; #\| #\& #\< #\> #\( #\) #\{ #\}
         #\[ #\] #\' #\" #\` #\=))
 
-(define sexp-delimiters
+(define repl-delimiters
   (list #\space #\tab #\newline #\return
         #\( #\) #\[ #\] #\{ #\}
         #\' #\" #\` #\, #\;))
 
 (define (delimiter? mode ch)
-  (if (eq? mode 'sexp)
-      (and (memv ch sexp-delimiters) #t)
+  (if (eq? mode 'repl)
+      (and (memv ch repl-delimiters) #t)
       (and (memv ch shell-delimiters) #t)))
 
 ;; Current word prefix ending at cursor char column `col` on `line`.

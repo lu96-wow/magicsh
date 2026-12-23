@@ -21,13 +21,13 @@
          "../../editor/model.rkt"
          "../../editor/state.rkt"
          "../../editor/commands.rkt"
-         "../../editor/sexp-scan.rkt"
+         "../../editor/repl-scan.rkt"
          "../../editor/shell-scan.rkt"
          "../render/styled.rkt"
          "../render/geometry.rkt"
          "../render/viewport.rkt"
          "workspace.rkt"
-         "../render/sexp-theme.rkt"
+         "../render/repl-theme.rkt"
          "../render/shell-theme.rkt"
          "../render/syntax-theme.rkt")
 
@@ -68,8 +68,8 @@
 (struct input-view
   (editor            ; editor-state: unbounded logical document + selection
    prompt-line       ; styled-line: first-line prompt (also defines gutter width)
-   mode              ; 'shell | 'sexp
-   locked?           ; #t: explicit locked s-exp mode
+   mode              ; 'shell | 'repl
+   locked?           ; #t: explicit locked repl mode
    workspace         ; workspace: terminal/usable/input-window rects
    anchor-row        ; physical terminal row where the live view is mounted
    anchor-col        ; physical terminal column of the live view origin
@@ -103,7 +103,7 @@
 
 (define (default-prompt-line mode)
   (styled-line-from-string
-   (if (eq? mode 'sexp) "magicsh(sexp)> " "$ ")
+   (if (eq? mode 'repl) "magicsh(repl)> " "$ ")
    #f))
 
 (define (input-view-set-prompt-line v line)
@@ -126,10 +126,10 @@
          #:meta [meta (hash)])
   (unless (and (exact-positive-integer? rows) (exact-positive-integer? cols))
     (error 'make-input-view "rows/cols must be positive integers"))
-  (unless (memq mode '(shell sexp))
-    (error 'make-input-view "mode must be shell or sexp: ~s" mode))
-  (unless (or (not locked?) (eq? mode 'sexp))
-    (error 'make-input-view "locked? requires sexp mode"))
+  (unless (memq mode '(shell repl))
+    (error 'make-input-view "mode must be shell or repl: ~s" mode))
+  (unless (or (not locked?) (eq? mode 'repl))
+    (error 'make-input-view "locked? requires repl mode"))
   (define workspace*
     (or ws
         (make-workspace rows cols #:reserve reserve)))
@@ -155,10 +155,10 @@
   (struct-copy input-view v [editor (editor-set-selections (input-view-editor v) ss)]))
 
 (define (input-view-set-mode v mode locked?)
-  (unless (memq mode '(shell sexp))
-    (error 'input-view-set-mode "mode must be shell or sexp: ~s" mode))
-  (unless (or (not locked?) (eq? mode 'sexp))
-    (error 'input-view-set-mode "locked? requires sexp mode"))
+  (unless (memq mode '(shell repl))
+    (error 'input-view-set-mode "mode must be shell or repl: ~s" mode))
+  (unless (or (not locked?) (eq? mode 'repl))
+    (error 'input-view-set-mode "locked? requires repl mode"))
   (struct-copy input-view v
                [mode mode]
                [locked? (and locked? #t)]))
@@ -268,8 +268,8 @@
   (define override (input-view-face-override v))
   (define face-lines
     (parameterize ([current-role->face-override override])
-      (if (eq? mode 'sexp)
-          (sexp-scan->face-lines (scan-sexp-text text) cursor)
+      (if (eq? mode 'repl)
+          (repl-scan->face-lines (scan-repl-text text) cursor)
           (shell-scan->face-lines (scan-shell-text text) cursor))))
   (lines->styled-vector lines prompt face-lines (prompt-display-width v)))
 

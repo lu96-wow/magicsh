@@ -28,7 +28,7 @@
  screen-text
  screen-row-text)
 
-;; Simulate the TUI loop's delayed s-exp completion timer event.
+;; Simulate the TUI loop's delayed repl completion timer event.
 (define (fire-completion-timer st ctx [token #f])
   (define pending (ui-completion-auto-pending st))
   (cond
@@ -68,7 +68,7 @@
                       #:anchor-col [anchor-col 0]
                       #:cursor-results [cursor-results (list (list #t 0 0))]
                       #:run-source [run-source #f]
-                      #:run-sexp [run-sexp #f]
+                      #:run-repl [run-repl #f]
                       #:save-snapshot [save-snapshot #f]
                       #:load-snapshot [load-snapshot #f]
                       #:docs-submit [docs-submit #f]
@@ -91,10 +91,10 @@
          (λ (sess source)
            (record! (list 'run-source source))
            (values sess 0 #f)))
-     #:run-sexp
-     (or run-sexp
+     #:run-repl
+     (or run-repl
          (λ (sess source)
-           (record! (list 'run-sexp source))
+           (record! (list 'run-repl source))
            (values sess 0 '(42) #f)))
      #:print-values! (λ (vs) (record! (list 'print-values vs)))
      #:query-cursor next-cursor!

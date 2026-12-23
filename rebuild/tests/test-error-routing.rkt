@@ -1,12 +1,12 @@
 #lang racket
 
 ;;; Tests for shell-vs-notices error routing:
-;;;   * shell/s-exp stderr (command not found, builtin/syntax errors, s-exp
+;;;   * shell/repl stderr (command not found, builtin/syntax errors, repl
 ;;;     read/runtime errors) goes directly to the shell terminal io and never
 ;;;     into the notices window
 ;;;   * only uncaught internal/host exceptions become notices and open the
 ;;;     notices/error window
-;;;   * UI run-source / run-sexp capability notices still project to notices
+;;;   * UI run-source / run-repl capability notices still project to notices
 
 (require rackunit
          racket/file
@@ -100,10 +100,10 @@
                                     "background compound lists")))
     (λ () (delete-directory/files tmp))))
 
-(test-case "s-exp user errors go to shell stderr; internal exceptions become notices"
+(test-case "repl user errors go to shell stderr; internal exceptions become notices"
   (define-values (sess _out err) (make-capture-session default-config-env))
   (define-values (_s st _vals _e notices)
-    (run-sexp-with-runner (λ (t) (t)) #f sess "(error \"boom\")"))
+    (run-repl-with-runner (λ (t) (t)) #f sess "(error \"boom\")"))
   (check-equal? st 1)
   (check-equal? notices '())
   (check-true (string-contains? (get-output-string err) "boom"))
@@ -144,18 +144,18 @@
   (check-true (string-contains? (screen-text scr) "internal error: foo"))
   (check-true (string-contains? (screen-text scr) "second detail line")))
 
-(test-case "run-sexp capability notices open the notices window"
+(test-case "run-repl capability notices open the notices window"
   (define-values (st0 ctx _log)
     (make-test-ui
      default-display-profile
      #:rows 14 #:cols 60
-     #:run-sexp
+     #:run-repl
      (λ (sess _src)
        (values sess 1 '() #f (list "magicsh: internal failure: boom")))))
   (check-false (ui-notices-open? st0))
   (define-values (st1 ctx1 _e1)
     (ui-handle-key st0 ctx #\t ctrl-mods))
-  (check-equal? (input-view-mode (ui-state-input st1)) 'sexp)
+  (check-equal? (input-view-mode (ui-state-input st1)) 'repl)
   (define-values (st2 ctx2 exit2)
     (ui-submit (type-text st1 ctx1 "x") ctx1))
   (check-false exit2)

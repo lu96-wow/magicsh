@@ -9,7 +9,7 @@
 ;;; loop.
 ;;;
 ;;; Error routing:
-;;;   * shell/s-exp stderr is written directly to the foreground terminal as
+;;;   * shell/repl stderr is written directly to the foreground terminal as
 ;;;     normal shell output; it is never mirrored into the notices window.
 ;;;   * only uncaught execution exceptions (host/project failures) are turned
 ;;;     into notice lines and surfaced in the notices/error window.
@@ -23,9 +23,9 @@
 
 (provide
  lease-run-command
- lease-run-sexp
+ lease-run-repl
  run-command-with-runner
- run-sexp-with-runner)
+ run-repl-with-runner)
 
 (define (exception-notice e)
   (format "magicsh: ~a" (exn-message e)))
@@ -56,7 +56,7 @@
 
 ;; Run s-expression source with an injected lease/runner wrapper.
 ;; Returns (values session' status values exit-code-or-#f notices).
-(define (run-sexp-with-runner run! term sess source)
+(define (run-repl-with-runner run! term sess source)
   (define-values (sess* status vals exit-code exception-message)
     (with-handlers
         ([(λ (e) (shell-signaled? e)) (λ (e) (raise e))]
@@ -67,7 +67,7 @@
         (run!
          (λ ()
            (define-values (s2 st vs fx)
-             (session-eval-sexp sess source))
+             (session-eval-repl sess source))
            (values s2 st vs (effects-shell-exit-code fx)))))
       (when term
         (with-handlers ([exn? void]) (terminal-update-size! term)))
@@ -80,6 +80,6 @@
                            term sess source))
 
 ;; Run s-expression source in a foreground lease.
-(define (lease-run-sexp lease term sess source)
-  (run-sexp-with-runner (λ (thunk) (lease-run! lease thunk))
+(define (lease-run-repl lease term sess source)
+  (run-repl-with-runner (λ (thunk) (lease-run! lease thunk))
                         term sess source))

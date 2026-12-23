@@ -150,7 +150,7 @@
             final-status
             (sh-ctx-effects ctx-final))))
 
-;; Public boundary used by shell/s-exp modes.
+;; Public boundary used by shell/repl modes.
 (define (run-source cfg rt rctx source
                     #:io [io (current-io)]
                     #:host [host default-host])

@@ -34,7 +34,7 @@ ui/
     stack.rkt              底部窗口堆叠：layer 上下堆叠、同层左右拆分、weight/ratio、平铺布局
     focus.rkt              焦点顺序/循环：input -> 底部 stack 顺序
     input-view.rkt         输入区纯视图（editor + prompt + mode + workspace + layout）
-    input-mode.rkt         shell / sexp 输入模式定义
+    input-mode.rkt         shell / repl 输入模式定义
     workspace.rkt          终端/可用区/输入区几何与底部 dock reserve
     prompt-sync.rkt        prompt/face 与 mode/cwd/theme 同步辅助
   render/                  纯渲染模型与默认渲染器
@@ -47,7 +47,7 @@ ui/
     prompt.rkt             prompt-spec -> styled-line（ANSI/ops 解析）
     theme.rkt              role -> face、主题预设
     syntax-theme.rkt       syntax role -> face（尊重 profile theme override）
-    sexp-theme.rkt / shell-theme.rkt  输入模式语义 layer 合成
+    repl-theme.rkt / shell-theme.rkt  输入模式语义 layer 合成
   profile/                 可 overlay 的显示配置与解析
     display-profile.rkt    theme / prompt / keymap / input-modes / commands
     profile-view.rkt       profile -> keymap / prompt / theme face 解析
@@ -74,7 +74,7 @@ app/
   tui-loop.rkt        唯一 TUI host loop：input pump + signal + 领域 API 调用
   session-capabilities.rkt  真实 ui-capabilities 实现（lease、terminal、snapshot、docs）
   docs-runtime.rkt    懒启动 docs helper 进程 + supervisor/mailbox
-  lease-runtime.rkt   前台 lease 下执行 shell/s-exp；仅未捕获内部异常转 notices
+  lease-runtime.rkt   前台 lease 下执行 shell/repl；仅未捕获内部异常转 notices
   snapshot-ops.rkt    会话快照文件 IO（只换 config-env，不动 runtime）
   signal-support.rkt  signalfd 事件汇总（TERM/HUP + SIGCHLD）
   input-pump.rkt      one-shot 输入读取泵
@@ -160,7 +160,7 @@ workspace（terminal/usable/input-window 几何）、anchor、face override。
 ```racket
 (struct ui-capabilities
   (run-source        ; (session source) -> (values session' status exit-code-or-#f [notices])
-   run-sexp          ; (session source) -> (values session' status values exit-code-or-#f [notices])
+   run-repl          ; (session source) -> (values session' status values exit-code-or-#f [notices])
    print-values!     ; (listof any) -> void
    query-cursor      ; () -> (values ok? row col)
    commit-line!      ; () -> void           终端换行/scrollback 交接
@@ -174,12 +174,12 @@ workspace（terminal/usable/input-window 几何）、anchor、face override。
 
 `make-ui-capabilities` 接受全部 keyword 参数并校验为 procedure。测试注入 fake，
 真实运行由 `app/session-capabilities.rkt` 提供 lease/terminal/snapshot 实现。
-`run-source` / `run-sexp` 可在原有返回值后追加一个 `notices` 值
+`run-source` / `run-repl` 可在原有返回值后追加一个 `notices` 值
 （listof string；也容忍单个 string）；老 fake 只返回基础值时 controller
 视为无 notices。
 
 真实执行路径中，`app/lease-runtime.rkt` 把命令 stderr 直接留给前台终端：
-command not found、builtin/展开错误、shell 语法错误以及 s-exp read/runtime
+command not found、builtin/展开错误、shell 语法错误以及 repl read/runtime
 错误都属于 shell 回显，不进入 notices 窗口。只有未捕获的内部/宿主异常
 （项目问题）才转成 `magicsh: ...` notice；命令结束后把 notices 随 capability
 返回值交回 controller，由 `ui-notice` 打开 notices/error 窗口。普通非零退出
@@ -216,10 +216,10 @@ command not found、builtin/展开错误、shell 语法错误以及 s-exp read/r
 ```text
 submit-plan
   ├─ 'empty     : commit-line! + query-cursor + reset/prompt + anchor
-  ├─ 'newline   : 插入带缩进续行（incomplete shell / 未平衡 sexp）
+  ├─ 'newline   : 插入带缩进续行（incomplete shell / 未平衡 repl）
   ├─ 'run-shell : commit-line! + run-source + 更新 session
   │               + notices -> ui-notice + (非退出) query-cursor/reclaim + reset/prompt
-  └─ 'run-sexp  : commit-line! + run-sexp + print-values!
+  └─ 'run-repl  : commit-line! + run-repl + print-values!
                   + 更新 session + notices -> ui-notice + reclaim/reset
 ```
 
@@ -230,7 +230,7 @@ command → outcome 处理。
 
 核心对普通底部窗口只提供 **view 滚动**：Up/Down/PgUp/PgDn 纵向滚动、
 Left/Right 横向滚动；文档编辑与业务键由应用自己处理。
-补全窗口是应用实例：shell 模式仅 Tab 打开，s-exp 模式停顿 600ms 后自动打开（输入会重置 timer token）；打开时（即使焦点仍在输入区）临时拥有 `Up/Down/Tab/Enter/Esc/C-g`；`C-o` 立即打开/聚焦补全。
+补全窗口是应用实例：shell 模式仅 Tab 打开，repl 模式停顿 600ms 后自动打开（输入会重置 timer token）；打开时（即使焦点仍在输入区）临时拥有 `Up/Down/Tab/Enter/Esc/C-g`；`C-o` 立即打开/聚焦补全。
 文档窗口是应用实例：`C-d` 唤出/关闭文档窗口，`C-x d` 始终查询输入光标处
 命令/标识符（即使补全展开也不受选中候选影响；docs 已打开时补全选中项变化会
 follow 更新文档；不抢输入焦点；全局 `C-g` 可关闭 docs）；
@@ -245,7 +245,7 @@ stack 移除。
 焦点切换统一用按键 `C-Up` / `C-Down`，按输入区 + 底部窗口堆叠顺序
 （input -> layers top-to-bottom / windows left-to-right）循环前进/后退。
 补全聚焦时输入普通字符会回到输入区继续输入。
-会话内输入历史（不持久化）按 `shell`/`sexp` 模式分道记录提交过的输入：
+会话内输入历史（不持久化）按 `shell`/`repl` 模式分道记录提交过的输入：
 输入区首行按 `Up` 回溯上一条、末行按 `Down` 前进并在越过最新项时恢复原草稿；
 多行输入内部 `Up/Down` 仍是光标行移动；手动编辑、取消或提交结束浏览。
 鼠标/滚轮暂不接入（开启 mouse tracking 会阻止终端原生 scrollback）。
@@ -329,7 +329,7 @@ loop:
 
 - `theme`：`role -> face | theme-token`；主题预设 `default/bright/mono/solarized`。
 - `prompt`：mode key -> prompt spec/token；默认 `default-shell-prompt` /
-  `default-sexp-prompt` 使用当前 theme 的 `accent`/`muted`/`prompt` role 着色。
+  `default-repl-prompt` 使用当前 theme 的 `accent`/`muted`/`prompt` role 着色。
 - `keymap`：layer -> `editor/keymap.rkt` 的 flat/layered keymap；默认基于
   `editor/commands.rkt` 的 default layered keymap，叠加 `escape -> cancel`、
   `C-l -> clear-notices`；profile layers 用 `keymap+` 合并。
@@ -347,7 +347,7 @@ event/effect tag。
 ## 5. 与 `config-env` / `runtime-env` 的边界
 
 - `ui-state` 不持有 `config-env` / `runtime-env`；它们只在 `ui-context.session` 中。
-- `run-source` / `run-sexp` 能力返回新的不可变 session；controller 用
+- `run-source` / `run-repl` 能力返回新的不可变 session；controller 用
   `ui-context-with-session` 更新 context。
 - 快照保存/加载通过 capability 完成；加载只替换 session 的 `config-env`，
   不改变 runtime cwd/env。
@@ -358,7 +358,7 @@ event/effect tag。
 ## 6. 测试
 
 - `test-input-view.rkt`：input-view 坐标/滚动/换行/prompt、ui-handle-key、
-  ui-submit、capability 调用、cursor reclaim、sexp 模式、scroll-up。
+  ui-submit、capability 调用、cursor reclaim、repl 模式、scroll-up。
 - `test-display-surface.rkt`：纯渲染/ANSI sink、theme/prompt/keymap profile、
   ui-render、present-screen!。
 - `test-display-tools.rkt`：UI mode/theme/notice API、`:命令` 按普通 shell
@@ -371,13 +371,13 @@ event/effect tag。
 - `test-notices.rkt`：notices/error 窗口默认隐藏/按问题显示、error/notice
   face、高度上限与最新行、关闭清空回退输入焦点、`C-w d` 通用关窗
   （notices/docs/completion/普通窗口/无窗口 no-op）与未知第二键吞掉。
-- `test-error-routing.rkt`：shell/s-exp stderr 直达终端且不产生 notices、
-  未捕获内部异常转 notices、run-source / run-sexp capability notices 打开
+- `test-error-routing.rkt`：shell/repl stderr 直达终端且不产生 notices、
+  未捕获内部异常转 notices、run-source / run-repl capability notices 打开
   notices 窗口、单 string 兼容。
 - `test-docs.rkt`：文档目标解析、状态/历史/锁定、异步请求/结果、`C-d`
   切换、`C-x d` 查询、补全 follow 联动、宽字符渲染、helper 进程/child manager
   与信号屏蔽字守卫。
 - `test-job-control.rkt` / `test-env.rkt` / `test-runner.rkt` /
-  `test-sexp-eval.rkt` / `test-shell-syntax.rkt`：shell 语法/执行/作业控制、
+  `test-repl-eval.rkt` / `test-shell-syntax.rkt`：shell 语法/执行/作业控制、
   环境快照与 session 边界。
 - `ui-helpers.rkt`：fake capabilities/session/context 测试工具。

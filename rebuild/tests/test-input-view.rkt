@@ -197,30 +197,30 @@
                       (log-items log)))
   (check-true (string-contains? (input-view-text (ui-state-input st2)) "\n")))
 
-(test-case "sexp auto mode submits balanced expression through run-sexp"
+(test-case "repl auto mode submits balanced expression through run-repl"
   (define-values (st0 ctx log) (make-test-ui default-display-profile))
   (define st1 (type-text st0 ctx "(+ 1 2)"))
-  (check-equal? (input-view-mode (ui-state-input st1)) 'sexp)
+  (check-equal? (input-view-mode (ui-state-input st1)) 'repl)
   (check-false (input-view-locked? (ui-state-input st1)))
   (define-values (st2 _ctx2 exit2) (ui-submit st1 ctx))
   (check-false exit2)
-  (check-not-false (member (list 'run-sexp "(+ 1 2)") (log-items log)))
+  (check-not-false (member (list 'run-repl "(+ 1 2)") (log-items log)))
   (check-not-false (member (list 'print-values '(42)) (log-items log)))
   (check-equal? (input-view-text (ui-state-input st2)) "")
   (check-equal? (input-view-mode (ui-state-input st2)) 'shell))
 
-(test-case "C-t toggles locked sexp mode and prompt"
+(test-case "C-t toggles locked repl mode and prompt"
   (define-values (st0 ctx _log) (make-test-ui default-display-profile))
   (define-values (st1 _ctx1 exit1) (press st0 ctx #\t ctrl-mods))
   (check-false exit1)
-  (check-equal? (input-view-mode (ui-state-input st1)) 'sexp)
+  (check-equal? (input-view-mode (ui-state-input st1)) 'repl)
   (check-true (input-view-locked? (ui-state-input st1)))
   (check-equal? (styled-line-text (input-view-prompt-line (ui-state-input st1)))
-                "magicsh(sexp)> "))
+                "magicsh(repl)> "))
 
 (test-case "newline indentation aligns previous line first char, no fixed +2"
-  (check-equal? (indent-for-newline "(foo" 0 4 'sexp) "")
-  (check-equal? (indent-for-newline "  (foo" 0 6 'sexp) "  ")
+  (check-equal? (indent-for-newline "(foo" 0 4 'repl) "")
+  (check-equal? (indent-for-newline "  (foo" 0 6 'repl) "  ")
   (check-equal? (indent-for-newline "echo \"abc" 0 9 'shell) "")
   (check-equal? (indent-for-newline "  echo \"abc" 0 11 'shell) "  "))
 
@@ -237,11 +237,11 @@
                        (and (pair? x) (eq? (car x) 'scroll-up)))
                      (log-items log))))
 
-(test-case "default UI theme does not mask scanner word/syntax colors in sexp mode"
+(test-case "default UI theme does not mask scanner word/syntax colors in repl mode"
   (define-values (st0 ctx _log) (make-test-ui default-display-profile
                                               #:rows 8 #:cols 50))
   (define st1 (type-text st0 ctx "(hello world)"))
-  (check-equal? (input-view-mode (ui-state-input st1)) 'sexp)
+  (check-equal? (input-view-mode (ui-state-input st1)) 'repl)
   (define iv (ui-state-input st1))
   (define lines (input-styled-lines iv))
   (define line0 (vector-ref lines 0))
@@ -281,14 +281,14 @@
   (check-equal? (input-view-text (ui-state-input st9)) "()")
   (check-equal? (input-view-cursor-point (ui-state-input st9)) (make-point 0 1))
 
-  ;; Quotes auto-pair in shell mode; single quotes pair there but not in sexp.
+  ;; Quotes auto-pair in shell mode; single quotes pair there but not in repl.
   (define st10 (type-text st0 ctx "\""))
   (check-equal? (input-view-text (ui-state-input st10)) "\"\"")
   (check-equal? (input-view-cursor-point (ui-state-input st10)) (make-point 0 1))
   (define st11 (type-text st0 ctx "'"))
   (check-equal? (input-view-text (ui-state-input st11)) "''")
   (define-values (st12 _c12 _e12) (press st0 ctx #\t ctrl-mods))
-  (check-equal? (input-view-mode (ui-state-input st12)) 'sexp)
+  (check-equal? (input-view-mode (ui-state-input st12)) 'repl)
   (define st13 (type-text st12 ctx "\""))
   (check-equal? (input-view-text (ui-state-input st13)) "\"\"")
   (define st14 (type-text st12 ctx "'"))

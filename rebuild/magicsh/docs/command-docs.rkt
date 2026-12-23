@@ -1,6 +1,6 @@
 #lang racket
 
-;;; rebuild/magicsh/docs/command-docs.rkt - local docs for shell/s-exp commands
+;;; rebuild/magicsh/docs/command-docs.rkt - local docs for shell/repl commands
 ;;;
 ;;; Builtins, sh-def definitions, shell functions, aliases and compositions
 ;;; already live in the session as command-spec values; their docs can be
@@ -19,7 +19,7 @@
  alias-doc-lines
  composition-doc-lines
  command-spec-local-lines
- sexp-builtin-doc-lines)
+ repl-builtin-doc-lines)
 
 ;; ── builtins ──────────────────────────────────────────────────────────
 
@@ -266,7 +266,7 @@
   (append
    (list (symbol->string name)
          "── 类型 ──"
-         "sh-def（s-exp 命令定义）"
+         "sh-def（repl 命令定义）"
          "── 签名 ──"
          (string-append sig ")"))
    (if (null? body)
@@ -310,7 +310,7 @@
 
 ;; ── small static docs for built-in s-expression API ───────────────────
 
-(define sexp-builtin-docs
+(define repl-builtin-docs
   (hash
    "sh-cmd"
    '("sh-cmd"
@@ -354,13 +354,14 @@
      "── 签名 ──"
      "(define-sh (name param ...) body ...)"
      "── 说明 ──"
-     "定义 s-exp 侧命令（写入 config-env.command-defs）；还需要 bind-shell-command 才会暴露为 shell 名字。")
+     "定义 repl 侧命令（写入 config-env.command-defs），返回可调用的定义值（sh-def-value）并绑定 repl 名字。"
+     "把返回值直接传给 bind-shell-command 即可暴露为 shell 名字，不需要手写符号。")
    "bind-shell-command"
    '("bind-shell-command"
      "── 签名 ──"
-     "(bind-shell-command \"shell-name\" def)"
+     "(bind-shell-command \"shell-name\" def-value)"
      "── 说明 ──"
-     "把 shell 字符串名字绑定到定义符号或命令引用。")))
+     "把 shell 字符串名字绑定到 define-sh 返回的定义值。")))
 
-(define (sexp-builtin-doc-lines name)
-  (hash-ref sexp-builtin-docs name #f))
+(define (repl-builtin-doc-lines name)
+  (hash-ref repl-builtin-docs name #f))

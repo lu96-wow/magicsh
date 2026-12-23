@@ -60,7 +60,7 @@
   (racket-context-cache-set! rctx 'racket-require-specs new)
   rctx)
 
-;; Top-level Racket definitions recorded from evaluated s-exp source, used to
+;; Top-level Racket definitions recorded from evaluated repl source, used to
 ;; show local definition snippets in the docs window across submissions.
 (define (racket-context-local-defs rctx)
   (racket-context-cache-ref rctx 'racket-local-defs (hash)))

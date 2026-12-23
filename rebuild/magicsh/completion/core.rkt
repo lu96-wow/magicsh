@@ -37,7 +37,7 @@
  dispatch-provider
  run-completion)
 
-;; mode     : 'shell | 'sexp | ...
+;; mode     : 'shell | 'repl | ...
 ;; text     : full input text
 ;; line/col : cursor position (0-based)
 ;; prefix   : current partial token being completed

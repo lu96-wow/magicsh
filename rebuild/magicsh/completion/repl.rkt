@@ -1,6 +1,6 @@
 #lang racket
 
-;;; rebuild/magicsh/completion/sexp.rkt
+;;; rebuild/magicsh/completion/repl.rkt
 ;;;
 ;;; S-expression completion provider adapting the existing pure Racket
 ;;; completion candidate generator to the shared completion-provider algebra.
@@ -13,7 +13,7 @@
          "../session.rkt"
          "core.rkt")
 
-(provide sexp-completion-provider)
+(provide repl-completion-provider)
 
 (define (cached-namespace-completion-names rctx)
   (or (racket-context-cache-ref rctx 'racket-completion-namespace-symbols #f)
@@ -22,7 +22,7 @@
         (racket-context-cache-set! rctx 'racket-completion-namespace-symbols names)
         names)))
 
-(define sexp-completion-provider
+(define repl-completion-provider
   (λ (req)
     (define session (completion-request-source req))
     (define cfg (session-config-env session))
@@ -46,4 +46,4 @@
     ;; priority (run-completion sorts lower priority first).
     (for/list ([name (in-list names)]
                [i (in-naturals)])
-      (candidate name #:kind 'sexp #:priority i))))
+      (candidate name #:kind 'repl #:priority i))))

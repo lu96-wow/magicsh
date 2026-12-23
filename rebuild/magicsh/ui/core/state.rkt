@@ -198,9 +198,9 @@
 (define (ui-state-reset-input st)
   (ui-state-set-input st (input-view-reset (ui-state-input st))))
 
-;; Ctrl+T / mode-toggle semantics: shell -> locked sexp; any sexp -> shell.
+;; Ctrl+T / mode-toggle semantics: shell -> locked repl; any repl -> shell.
 (define (ui-state-toggle-mode st)
   (define iv (ui-state-input st))
-  (if (eq? (input-view-mode iv) 'sexp)
+  (if (eq? (input-view-mode iv) 'repl)
       (ui-state-set-input st (input-view-set-mode iv 'shell #f))
-      (ui-state-set-input st (input-view-set-mode iv 'sexp #t))))
+      (ui-state-set-input st (input-view-set-mode iv 'repl #t))))

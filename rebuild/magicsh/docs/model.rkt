@@ -43,8 +43,8 @@
 (struct docs-entry
   (name
    kind        ; 'builtin | 'sh-def | 'shell-function | 'alias
-               ; | 'external | 'racket-library | 'sexp-builtin ...
-   source      ; 'shell | 'sexp
+               ; | 'external | 'racket-library | 'repl-builtin ...
+   source      ; 'shell | 'repl
    lines
    faces
    locked?

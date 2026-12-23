@@ -92,7 +92,7 @@
   (editor-set-text st ""))
 
 ;; Bind/unbind in a layered keymap.  Default layer is 'editor (common to all
-;; input modes); pass 'shell / 'sexp / 'global for mode-specific overrides.
+;; input modes); pass 'shell / 'repl / 'global for mode-specific overrides.
 ;; A flat keymap keeps its historical single-table behavior.
 (define (editor-bind-key st key mods cmd [layer 'editor])
   (define km (editor-state-keymap st))

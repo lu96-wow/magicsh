@@ -173,18 +173,18 @@
    (binding #\W ctrl command-delete-word-backward)
    (binding 'del ctrl command-delete-word-forward)
    (binding #\d alt command-delete-word-forward)
-   ;; explicit shell <-> s-exp input mode switch
+   ;; explicit shell <-> repl input mode switch
    (binding #\T ctrl command-toggle-input-mode)))
 
 (define default-key-bindings (build-default-bindings))
 (define default-keymap (compile-keymap default-key-bindings))
 
-;; Layered input-mode keymap: shell/sexp mode layers shadow the common editor
+;; Layered input-mode keymap: shell/repl mode layers shadow the common editor
 ;; layer, which shadows global.  Mode layers start empty so config can add
 ;; mode-specific C-/M- bindings without disturbing the other mode.
 (define default-keymap-layers
   (hash 'shell (make-keymap)
-        'sexp (make-keymap)
+        'repl (make-keymap)
         'editor default-keymap
         'global (make-keymap)))
 

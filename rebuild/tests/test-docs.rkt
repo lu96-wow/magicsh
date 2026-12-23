@@ -1,7 +1,7 @@
 #lang racket
 
 ;;; Tests for the docs application:
-;;;   * pure target resolution (shell command / sexp identifier)
+;;;   * pure target resolution (shell command / repl identifier)
 ;;;   * pure docs model (preview / history / lock / failure fallback)
 ;;;   * docs window projection + async request/result flow through UI API
 ;;;   * local builtin/sh-def docs complete synchronously; external/Racket async
@@ -92,25 +92,25 @@
                (string-join (doc-target-local-lines t-greet) "\n")
                "define-sh")))
 
-(test-case "sexp target resolves identifier, local defs and library docs"
+(test-case "repl target resolves identifier, local defs and library docs"
   (define cfg
     (config-env-define-sh default-config-env '(twice x)
                           '(sh-cmd "echo" x)))
   (define line "(string-append a b)")
-  (define t-sa (docs-target-at 'sexp line 3 cfg '()))
+  (define t-sa (docs-target-at 'repl line 3 cfg '()))
   (check-equal? (doc-target-name t-sa) "string-append")
   (check-equal? (doc-target-kind t-sa) 'racket-library)
   (check-false (doc-target-local-lines t-sa))
   (check-not-false (member 'racket/base (hash-ref (doc-target-meta t-sa) 'modules)))
 
-  ;; static magicsh s-exp API docs are local
-  (define t-shcmd (docs-target-at 'sexp "(sh-cmd \"echo\")" 3 cfg '()))
+  ;; static magicsh repl API docs are local
+  (define t-shcmd (docs-target-at 'repl "(sh-cmd \"echo\")" 3 cfg '()))
   (check-equal? (doc-target-name t-shcmd) "sh-cmd")
-  (check-equal? (doc-target-kind t-shcmd) 'sexp-builtin)
+  (check-equal? (doc-target-kind t-shcmd) 'repl-builtin)
   (check-true (pair? (doc-target-local-lines t-shcmd)))
 
   ;; local define-sh symbol resolves locally
-  (define t-twice (docs-target-at 'sexp "(twice 2)" 3 cfg '()))
+  (define t-twice (docs-target-at 'repl "(twice 2)" 3 cfg '()))
   (check-equal? (doc-target-kind t-twice) 'sh-def)
   (check-true (string-contains?
                (string-join (doc-target-local-lines t-twice) "\n")
@@ -330,11 +330,11 @@
   (check-true (and (docs-state-request-id (ui-state-docs st6)) #t))
   (check-equal? (ui-state-focus-id st6) 'input))
 
-(test-case "sexp completion C-x d queries cursor prefix not selected candidate"
+(test-case "repl completion C-x d queries cursor prefix not selected candidate"
   (define-values (st0 ctx log)
     (make-test-ui default-display-profile #:rows 18 #:cols 60))
   (define-values (st1 _c1 _e1) (press st0 ctx #\t ctrl-mods))
-  (check-equal? (input-view-mode (ui-state-input st1)) 'sexp)
+  (check-equal? (input-view-mode (ui-state-input st1)) 'repl)
   (define st2-typed (type-text st1 ctx "string-a"))
   (check-false (ui-completion-open? st2-typed))
   (define st2 (fire-completion-timer st2-typed ctx))
@@ -372,7 +372,7 @@
      (and (pair? x) (eq? (car x) 'docs-submit))))
   (check-false (docs-state-pending-display? ds)))
 
-(test-case "sexp C-x d submits Racket library lookup with candidate modules"
+(test-case "repl C-x d submits Racket library lookup with candidate modules"
   (define-values (st0 ctx log)
     (make-test-ui default-display-profile #:rows 14 #:cols 60))
   (define-values (st1 ctx1 _e1) (ui-handle-key st0 ctx #\t ctrl-mods))
@@ -623,11 +623,11 @@
      (check-equal? (shell-signal-mask-violations) '()))
    (λ () (putenv "MAGICSH_MAN" (or old-man "")))))
 
-(test-case "sexp completion uses Racket syntax and docs follow local defs"
+(test-case "repl completion uses Racket syntax and docs follow local defs"
   (define-values (st0 ctx _log)
     (make-test-ui default-display-profile #:rows 20 #:cols 60))
   (define-values (st1 ctx1 _e1) (ui-handle-key st0 ctx #\t ctrl-mods))
-  (check-equal? (input-view-mode (ui-state-input st1)) 'sexp)
+  (check-equal? (input-view-mode (ui-state-input st1)) 'repl)
   (define st2
     (ui-state-set-input-view-text
      st1 "(define (my-helper x) (+ x 1))\n(my-h"))

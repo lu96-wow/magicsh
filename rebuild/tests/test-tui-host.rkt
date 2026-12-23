@@ -80,14 +80,14 @@
     (define-values (s st fx)
       (session-run-source sess source))
     (values s st (effects-shell-exit-code fx) '()))
-  (define (run-sexp* sess source)
+  (define (run-repl* sess source)
     (define-values (s st vals fx)
-      (session-eval-sexp sess source))
+      (session-eval-repl sess source))
     (values s st vals (effects-shell-exit-code fx) '()))
   (define caps
     (make-ui-capabilities
      #:run-source run-source*
-     #:run-sexp run-sexp*
+     #:run-repl run-repl*
      #:print-values! (λ (vs) (set-box! values-log
                                        (cons vs (unbox values-log))))
      #:query-cursor (λ () (values #t 0 0))
@@ -127,12 +127,12 @@
   (define diff (session-config-diff (ui-context-session ctx1)))
   (check-not-false (member "X" (config-diff-added-vars diff))))
 
-(test-case "headless s-exp submit threads config/runtime through session"
+(test-case "headless repl submit threads config/runtime through session"
   (define-values (st0 ctx _out _err vl)
     (make-real-test-ui default-display-profile))
   (define-values (st1 ctx1 _e1)
     (ui-handle-key st0 ctx #\t (tui:mods #t #f #f)))
-  (check-equal? (input-view-mode (ui-state-input st1)) 'sexp)
+  (check-equal? (input-view-mode (ui-state-input st1)) 'repl)
   (define st2 (type-text st1 ctx1 "(sh-run (sh-cmd \"export\" \"Y=2\"))"))
   (define-values (st3 ctx3 exit3) (ui-submit st2 ctx1))
   (check-false exit3)
@@ -155,7 +155,7 @@
   (check-false (string-contains? (screen-text (ui-render st1 ctx1))
                                  "No such directory")))
 
-(test-case "headless UI s-exp runtime error stays on shell stderr, not notices"
+(test-case "headless UI repl runtime error stays on shell stderr, not notices"
   (define-values (st0 ctx _out err _vl)
     (make-real-test-ui default-display-profile))
   (define-values (st1 ctx1 _e1)

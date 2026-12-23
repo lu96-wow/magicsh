@@ -71,7 +71,7 @@
   (check-equal? (input-mode-name (resolve-input-mode default-display-profile 'shell))
                 'shell)
   (check-equal? (input-mode-submit-policy
-                 (resolve-input-mode default-display-profile 'sexp))
+                 (resolve-input-mode default-display-profile 'repl))
                 'balanced))
 
 (test-case "display-profile keymap overlay merges layers with default UI keys"

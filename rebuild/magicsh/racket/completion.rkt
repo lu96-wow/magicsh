@@ -11,7 +11,7 @@
 ;;;   * session namespace symbols (racket/base + required modules + defines)
 ;;;   * current input local definitions / bindings / symbols
 ;;;   * current input require specs (incl. only-in / prefix-in / rename-in)
-;;;   * static magicsh s-exp API names
+;;;   * static magicsh repl API names
 ;;;   * Racket keyword categories
 ;;;   * require / #lang module path completion (installed modules + local files)
 
@@ -43,7 +43,7 @@
     "shell-parse" "shell-parse-ast" "comp-display"
     "env" "env?" "env-digest" "env=?" "env-empty" "env-default"
     "env-current" "current-env" "env-use" "env-ref"
-    "env-ref-vars" "env-ref-sexp-func" "env-ref-shell-func" "env-ref-shell"
+    "env-ref-vars" "env-ref-repl-func" "env-ref-shell-func" "env-ref-shell"
     "env-add" "env-merge" "env-overlay" "env-sub"
     "env-load" "load-env" "env-save" "save-env"
     "env-set-var" "env-unset-var" "env-set-exported"

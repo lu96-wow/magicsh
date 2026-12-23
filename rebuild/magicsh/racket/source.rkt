@@ -31,7 +31,7 @@
 
 ;; 跳过 '#;' 后的一个 datum，返回其后下标；读不出 / 到末尾返回 #f。
 ;; 借 Racket reader 读（它会跳过 datum 内的注释与嵌套 '#;'），用端口位置求长度。
-(define (skip-sexp-comment text i)
+(define (skip-datum-comment text i)
   (define in (open-input-string (substring text (+ i 2))))
   (with-handlers ([exn:fail? (λ (_) #f)])
     (read in)
@@ -70,7 +70,7 @@
       [(and (char=? (string-ref text i) #\#)
             (< (add1 i) n)
             (char=? (string-ref text (add1 i)) #\;))
-       (define next (skip-sexp-comment text i))
+       (define next (skip-datum-comment text i))
        (if next (loop next blk) i)]
       [else i])))
 

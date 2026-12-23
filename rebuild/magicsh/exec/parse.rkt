@@ -9,7 +9,7 @@
 ;;;   (define-sh (search pat) (shell-parse "ls -a | grep -- ~a" pat))
 ;;;
 ;;; `shell-parse` is the bridge for shell surface syntax that intentionally has
-;;; no native s-exp constructor (redirections, heredoc, background, shell
+;;; no native repl constructor (redirections, heredoc, background, shell
 ;;; control-flow/function syntax, assignments, arithmetic, word expansion).
 ;;; It is lazy: it only parses and builds a sh-comp.  The returned computation
 ;;; resolves variables/commands/config-env at execution time, just like normal

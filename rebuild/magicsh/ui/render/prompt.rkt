@@ -3,7 +3,7 @@
 ;;; magicsh/ui/render/prompt.rkt - configurable prompt values and style normalization
 ;;;
 ;;; Responsibility:
-;;;   * hold the prompt configuration (shell + s-exp mode)
+;;;   * hold the prompt configuration (shell + repl mode)
 ;;;   * normalize user prompt specs into styled-line (semantic faces, no ANSI)
 ;;;
 ;;; A prompt spec may be:
@@ -43,7 +43,7 @@
     [(list? v) (andmap tui:op? v)]
     [else #f]))
 
-(struct prompt-config (shell-prompt sexp-prompt) #:transparent)
+(struct prompt-config (shell-prompt repl-prompt) #:transparent)
 
 (define (check-prompt-spec who v)
   (unless (prompt-spec? v)
@@ -51,14 +51,14 @@
   v)
 
 (define (make-prompt-config #:shell-prompt [shell-prompt "$ "]
-                            #:sexp-prompt [sexp-prompt "magicsh(sexp)> "])
+                            #:repl-prompt [repl-prompt "magicsh(repl)> "])
   (check-prompt-spec 'make-prompt-config shell-prompt)
-  (check-prompt-spec 'make-prompt-config sexp-prompt)
-  (prompt-config shell-prompt sexp-prompt))
+  (check-prompt-spec 'make-prompt-config repl-prompt)
+  (prompt-config shell-prompt repl-prompt))
 
 (define default-prompt-config
   (make-prompt-config #:shell-prompt "$ "
-                      #:sexp-prompt "magicsh(sexp)> "))
+                      #:repl-prompt "magicsh(repl)> "))
 
 (define current-prompt-config (make-parameter default-prompt-config))
 

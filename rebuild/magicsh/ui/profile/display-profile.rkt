@@ -41,10 +41,10 @@
          'prompt 'default
          'bracket-depth-0 'default)
    (hash 'shell 'default-shell-prompt
-         'sexp 'default-sexp-prompt)
+         'repl 'default-repl-prompt)
    (hash)
    (hash 'shell 'shell-mode
-         'sexp 'sexp-mode)
+         'repl 'repl-mode)
    (hash)
    (hash 'profile 'default)))
 

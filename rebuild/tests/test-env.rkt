@@ -155,7 +155,7 @@
   (check-equal? (display-profile-theme-ref p 'accent) 'bright)
   (check-equal? (display-profile-theme-ref p 'error) 'default)
   (check-equal? (display-profile-prompt-ref p 'shell) 'my-shell)
-  (check-equal? (display-profile-prompt-ref p 'sexp) 'default-sexp-prompt)
+  (check-equal? (display-profile-prompt-ref p 'repl) 'default-repl-prompt)
   (check-equal? (display-profile-input-mode-ref p 'custom) 'custom-mode)
   ;; base untouched
   (check-equal? (display-profile-theme-ref default-display-profile 'accent)

@@ -20,14 +20,14 @@
          "os/process-ops.rkt"
          "jobs/table.rkt"
          "jobs/operations.rkt"
-         "sexp/evaluator.rkt")
+         "repl/evaluator.rkt")
 
 (provide
  (struct-out session)
  make-session
  session-run-source
  session-run-command
- session-eval-sexp
+ session-eval-repl
  session-config-diff
  session-install-signals!
  session-hup-jobs!
@@ -77,11 +77,11 @@
           status
           effects))
 
-(define (session-eval-sexp sess source
+(define (session-eval-repl sess source
                             #:io [io (session-io sess)]
                             #:host [host (session-host sess)])
   (define-values (cfg* rt* status eval-values effects)
-    (eval-sexp-source (session-config-env sess)
+    (eval-repl-source (session-config-env sess)
                       (session-runtime-env sess)
                       (session-racket-context sess)
                       source

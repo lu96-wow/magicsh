@@ -11,7 +11,7 @@
 ;;; share this vocabulary so the theme is independent of input language.
 
 (provide
- sexp-bracket-color-count
+ repl-bracket-color-count
  bracket-color-count
  depth-index
  bracket-depth-role
@@ -23,7 +23,7 @@
  matching-close matching-open matches?)
 
 (define bracket-color-count 8)
-(define sexp-bracket-color-count bracket-color-count)
+(define repl-bracket-color-count bracket-color-count)
 
 (define depth-role-table
   (for/vector ([i (in-range bracket-color-count)])

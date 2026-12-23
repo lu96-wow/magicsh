@@ -28,14 +28,14 @@
   (normalize-command-result st ((command-handler cmd) st arg)))
 
 ;; input-mode-or-layers selects the keymap layer chain, e.g. 'shell ->
-;; (shell editor global), 'sexp -> (sexp editor global), or an explicit layer
+;; (shell editor global), 'repl -> (repl editor global), or an explicit layer
 ;; list.  #f skips mode-specific layers and uses (editor global).
 (define (input-mode-symbol mode-or-layers)
   (cond
-    [(memq mode-or-layers '(shell sexp)) mode-or-layers]
+    [(memq mode-or-layers '(shell repl)) mode-or-layers]
     [(list? mode-or-layers)
      (for/first ([m (in-list mode-or-layers)]
-                 #:when (memq m '(shell sexp)))
+                 #:when (memq m '(shell repl)))
        m)]
     [else #f]))
 

@@ -3,7 +3,7 @@
 ;;; magicsh/ui/core/controller.rkt
 ;;;
 ;;; Domain API for the default REPL UI.  State is immutable; capability
-;;; functions (run command/sexp, cursor query, terminal commit/scroll, snapshot
+;;; functions (run command/repl, cursor query, terminal commit/scroll, snapshot
 ;;; IO) are injected through ui-context.  Actions return
 ;;;
 ;;;   (values state' context' exit-code-or-#f)
@@ -27,7 +27,7 @@
          "../../editor/commands.rkt"
          "../../editor/dispatch.rkt"
          "../../editor/edit.rkt"
-         "../../editor/sexp-scan.rkt"
+         "../../editor/repl-scan.rkt"
          "../../syntax/parser.rkt"
          "state.rkt"
          "history.rkt"
@@ -101,12 +101,12 @@
   (define st1 (ui-completion-close st0))
   (ui-sync-input-prompt (ui-state-set-input st1 iv**) ctx))
 
-(define (sexp-editor-ready? ed)
+(define (repl-editor-ready? ed)
   (define src (editor-text ed))
-  (define scan (scan-sexp-text src))
+  (define scan (scan-repl-text src))
   (define sel (editor-primary ed))
   (define p (selection-point sel))
-  (and (sexp-scan-complete? scan)
+  (and (repl-scan-complete? scan)
        (selection-empty? sel)
        (cursor-at-document-end? src (cons (point-line p) (point-column p)))))
 
@@ -298,7 +298,7 @@
   (define st1 (sync-docs-with-completion (ui-completion-refresh st ctx) ctx))
   (maybe-scroll-up! (ui-context-capabilities ctx) st st1))
 
-;; After a text change: shell completion closes until Tab; s-exp completion
+;; After a text change: shell completion closes until Tab; repl completion
 ;; hides the old menu and schedules a debounced auto-open.
 (define (completion-after-edit st ctx text-changed?)
   (define iv (ui-state-input st))
@@ -634,9 +634,9 @@
   (cond
     [(string=? src "") (list 'empty)]
     [(string=? trimmed "") (list 'newline)]
-    [(eq? mode 'sexp)
-     (if (sexp-editor-ready? ed)
-         (list 'run-sexp src)
+    [(eq? mode 'repl)
+     (if (repl-editor-ready? ed)
+         (list 'run-repl src)
          (list 'newline))]
     [else
      (if (shell-incomplete-source? src)
@@ -659,7 +659,7 @@
       st*))
 
 ;; Capabilities return their established positional values; run-source /
-;; run-sexp may append one extra value: a list of notice strings (captured
+;; run-repl may append one extra value: a list of notice strings (captured
 ;; stderr / execution exceptions).  Fakes that only return the older values
 ;; remain valid.
 (define (normalize-notice-value v)
@@ -709,16 +709,16 @@
         (values (ui-state-set-running state1* #f) ctx* exit-code)]
        [else
         (values (reclaim-and-reset state1* ctx*) ctx* #f)])]
-    [(run-sexp)
+    [(run-repl)
      ((ui-capabilities-commit-line! caps))
      (define state1
        (ui-state-set-history
         (ui-completion-close (ui-state-set-running st #t))
-        (ui-history-add (ui-state-history st) 'sexp (cadr plan))))
+        (ui-history-add (ui-state-history st) 'repl (cadr plan))))
      (define cap-vals
        (capability-values
         (λ ()
-          ((ui-capabilities-run-sexp caps)
+          ((ui-capabilities-run-repl caps)
            (ui-context-session ctx) (cadr plan)))))
      (define sess* (list-ref cap-vals 0))
      (define vals (list-ref cap-vals 2))

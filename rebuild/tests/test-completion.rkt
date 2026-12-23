@@ -1,6 +1,6 @@
 #lang racket
 
-;;; Tests for the functional completion core and shell/sexp providers.
+;;; Tests for the functional completion core and shell/repl providers.
 ;;; Covers provider algebra, context classification, command/alias/PATH/
 ;;; variable/file providers, quoting, and UI replace-range acceptance.
 
@@ -12,7 +12,7 @@
          "../magicsh/completion/core.rkt"
          "../magicsh/completion/context.rkt"
          "../magicsh/completion/shell.rkt"
-         "../magicsh/completion/sexp.rkt"
+         "../magicsh/completion/repl.rkt"
          "../magicsh/env/config.rkt"
          "../magicsh/env/default.rkt"
          "../magicsh/env/runtime.rkt"
@@ -283,7 +283,7 @@
     (λ () (delete-directory/files tmp))))
 
 
-;; ── trigger policy: shell Tab-only, s-exp debounced auto ──────────────
+;; ── trigger policy: shell Tab-only, repl debounced auto ──────────────
 
 (test-case "shell completion opens only on Tab and typing closes an open menu"
   (define-values (st0 ctx _log)
@@ -304,19 +304,19 @@
   (check-false (ui-completion-open? st3))
   (check-false (ui-completion-auto-pending st3)))
 
-(test-case "s-exp completion is debounced and ignores stale timer tokens"
+(test-case "repl completion is debounced and ignores stale timer tokens"
   (define-values (st0 ctx _log)
     (make-test-ui default-display-profile #:rows 18 #:cols 60))
   (define-values (st1 _c1 _e1)
     (ui-handle-key st0 ctx #\t ctrl-mods))
-  (check-equal? (input-view-mode (ui-state-input st1)) 'sexp)
+  (check-equal? (input-view-mode (ui-state-input st1)) 'repl)
 
   (define st2 (type-text st1 ctx "str"))
   (check-false (ui-completion-open? st2))
   (define pending1 (ui-completion-auto-pending st2))
   (check-true (completion-pending? pending1))
   (check-equal? (completion-pending-delay-ms pending1)
-                sexp-completion-delay-ms)
+                repl-completion-delay-ms)
 
   ;; Continue typing: the old token becomes stale and a new pending snapshot
   ;; is installed; firing the old timer must do nothing.

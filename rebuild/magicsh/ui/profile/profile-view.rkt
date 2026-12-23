@@ -84,7 +84,7 @@
          [base (layered-keymap-set-layer base 'notices default-ui-notices-keymap)])
     (layer-with-bindings
      (layer-with-bindings base 'shell (list (binding "C-d" (ui-command 'toggle-docs))))
-     'sexp (list (binding "C-d" (ui-command 'toggle-docs))))))
+     'repl (list (binding "C-d" (ui-command 'toggle-docs))))))
 
 (define profile-keymap-cache (make-ephemeron-hasheq))
 
@@ -130,7 +130,7 @@
              'brand (theme-role-face theme 'accent)
              'cwd (theme-role-face theme 'muted)
              'shell (theme-role-face theme 'prompt)
-             'sexp (theme-role-face theme 'accent))
+             'repl (theme-role-face theme 'accent))
             role fallback))
 
 (define (prompt-line-for-token token mode theme cwd)
@@ -142,7 +142,7 @@
   (define brand-face (prompt-face theme 'brand #f))
   (define cwd-face (prompt-face theme 'cwd #f))
   (define shell-face (prompt-face theme 'shell #f))
-  (define sexp-face (prompt-face theme 'sexp #f))
+  (define repl-face (prompt-face theme 'repl #f))
   (define (piece text face) (cons text face))
   (define (pieces->line ps)
     (for/fold ([line (styled-line-empty)]) ([p (in-list ps)])
@@ -156,14 +156,14 @@
          (list (piece "magicsh" brand-face)
                (piece (string-append ":" cwd-str) cwd-face)
                (piece " $ " shell-face)))]
-       [(default-sexp-prompt)
+       [(default-repl-prompt)
         (pieces->line
          (list (piece "magicsh" brand-face)
-               (piece "(sexp)" sexp-face)
+               (piece "(repl)" repl-face)
                (piece "> " shell-face)))]
        [else
         (styled-line-from-string
-         (if (eq? mode 'sexp) "magicsh(sexp)> " "$ ")
+         (if (eq? mode 'repl) "magicsh(repl)> " "$ ")
          shell-face)])]
     [else
      (define line (prompt-spec->styled-line token))
@@ -171,10 +171,10 @@
          line
          (styled-line-fill (styled-line-from-string (styled-line-text line) #f)
                            0 (styled-line-length line)
-                           (if (eq? mode 'sexp) sexp-face shell-face)))]))
+                           (if (eq? mode 'repl) repl-face shell-face)))]))
 
 (define (profile-prompt-line profile mode theme [cwd (current-directory)])
   (define token
     (or (display-profile-prompt-ref profile mode #f)
-        (if (eq? mode 'sexp) 'default-sexp-prompt 'default-shell-prompt)))
+        (if (eq? mode 'repl) 'default-repl-prompt 'default-shell-prompt)))
   (prompt-line-for-token token mode theme cwd))

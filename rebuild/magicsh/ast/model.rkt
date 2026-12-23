@@ -48,7 +48,7 @@
 ;; assignments: list of (cons name value-word-token) before the command word
 ;; negated? : leading shell '!' prefixes toggled by parity
 (struct simple-command (words redirs assignments negated?) #:transparent)
-;; Lowered direct command invocation from s-exp command lambdas:
+;; Lowered direct command invocation from repl command lambdas:
 ;; handler #f + program string => external; handler procedure => in-process builtin.
 (struct direct-command (name args handler program redirs) #:transparent)
 ;; Surface compound command: kind = 'group (current state) | 'subshell

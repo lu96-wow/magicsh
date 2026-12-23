@@ -15,12 +15,12 @@
 ;;;   * backspace between an empty pair / delete on an empty pair removes both
 ;;;
 ;;; `current-pair-specs` lets a profile/caller customize per-mode pairs; the
-;;; default covers brackets and quotes for shell/sexp.  Angle brackets are not
+;;; default covers brackets and quotes for shell/repl.  Angle brackets are not
 ;;; paired by default because < > are shell redirection operators and Racket
 ;;; comparison identifiers, not bracket syntax.
 
 (require "model.rkt"
-         "sexp-scan.rkt"
+         "repl-scan.rkt"
          "shell-scan.rkt")
 
 (provide
@@ -38,7 +38,7 @@
   (hash
    'shell (list (cons #\( #\)) (cons #\[ #\]) (cons #\{ #\})
                 (cons #\" #\") (cons #\' #\'))
-   'sexp  (list (cons #\( #\)) (cons #\[ #\]) (cons #\{ #\})
+   'repl  (list (cons #\( #\)) (cons #\[ #\]) (cons #\{ #\})
                 (cons #\" #\"))))
 
 (define current-pair-specs
@@ -98,9 +98,9 @@
   (define line (point-line pt))
   (define col (point-column pt))
   (define pair
-    (if (eq? mode 'sexp)
-        (let ([scan (scan-sexp-text text)])
-          (sexp-pair-at scan line col))
+    (if (eq? mode 'repl)
+        (let ([scan (scan-repl-text text)])
+          (repl-pair-at scan line col))
         (let ([scan (scan-shell-text text)])
           (shell-pair-at scan line col))))
   (and pair (point<? (make-point (car pair) (cdr pair)) pt)))

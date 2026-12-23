@@ -41,7 +41,7 @@
 (define col-var       '(110 215 235))   ; cyan
 (define col-export    '(135 235 155))   ; green
 (define col-option    '(255 215 115))   ; yellow
-(define col-sexp      '(230 160 255))   ; magenta
+(define col-repl      '(230 160 255))   ; magenta
 (define col-shellfn   '(255 165 110))   ; orange
 (define col-builtin   '(150 245 185))   ; mint
 (define col-external  '(120 180 255))   ; blue
@@ -55,7 +55,7 @@
 (define col-racket    '(150 235 215))
 
 (define all-section-keys
-  '(vars exp opt sexp shell bind meta runtime inherited extra racket))
+  '(vars exp opt repl shell bind meta runtime inherited extra racket))
 
 ;; ── lines / segments ──────────────────────────────────────────────────
 
@@ -172,7 +172,7 @@
 
 (define (spec-kind-color kind)
   (case kind
-    [(sh-def) col-sexp]
+    [(sh-def) col-repl]
     [(shell-function) col-shellfn]
     [(builtin) col-builtin]
     [(external) col-external]
@@ -337,7 +337,7 @@
   (define options (config-env-option-table cfg))
   (define meta (config-env-metadata cfg))
 
-  (define sexp-def-entries
+  (define repl-def-entries
     (for/list ([p (in-list (sorted-entries defs symbol->string))]
                #:when (and (command-spec? (cdr p))
                            (eq? (command-spec-kind (cdr p)) 'sh-def)))
@@ -383,8 +383,8 @@
       (if (config-tombstone? v)
           (colored (format "~a <unset>" (key-text k)) col-del)
           (kv-line (key-text k) v maxw col-option))))
-  (define sexp-lines
-    (for/list ([p (in-list sexp-def-entries)])
+  (define repl-lines
+    (for/list ([p (in-list repl-def-entries)])
       (def-entry-line (car p) (cdr p) maxw)))
   (define shell-lines
     (for/list ([p (in-list shell-def-entries)])
@@ -401,7 +401,7 @@
      (counted-section opts 'vars "vars" col-var vars-lines)
      (counted-section opts 'exp "exp" col-export exports-lines)
      (counted-section opts 'opt "opt" col-option options-lines)
-     (counted-section opts 'sexp "sexp" col-sexp sexp-lines)
+     (counted-section opts 'repl "repl" col-repl repl-lines)
      (counted-section opts 'shell "shell" col-binding shell-lines)
      (counted-section opts 'bind "bind" col-binding bind-lines)
      (counted-section opts 'meta "meta" col-meta meta-lines)))

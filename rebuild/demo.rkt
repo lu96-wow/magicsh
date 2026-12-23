@@ -78,7 +78,7 @@
   ;; s-expression evaluator: config forms + Racket-side definitions + sh-run.
   (section "s-expression evaluator")
   (define-values (sess5 st5 vals5 _fx5)
-    (session-eval-sexp
+    (session-eval-repl
      sess4
      (string-append
       "(define-sh (hi who) (sh-cmd \"echo\" (format \"hi ~a\" who)))\n"
@@ -86,7 +86,7 @@
       "(sh-run (sh-cmd \"hi\" \"rebuild\"))\n"
       "(define answer (* 6 7))\n"
       "answer")))
-  (displayln (format "sexp status=~a last-value=~a hi-bound=~a"
+  (displayln (format "repl status=~a last-value=~a hi-bound=~a"
                      st5
                      (car (reverse vals5))
                      (config-env-has-binding? (session-config-env sess5) "hi"))))

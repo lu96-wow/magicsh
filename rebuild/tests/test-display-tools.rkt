@@ -39,7 +39,7 @@
   (define-values (st0 ctx _log)
     (make-test-ui default-display-profile #:rows 8 #:cols 60))
   (define-values (st1 _c1 _e1) (ui-toggle-mode st0 ctx))
-  (check-equal? (input-view-mode (ui-state-input st1)) 'sexp)
+  (check-equal? (input-view-mode (ui-state-input st1)) 'repl)
   (check-true (input-view-locked? (ui-state-input st1)))
   (define-values (st2 _c2 _e2) (ui-set-theme st0 ctx (theme-preset 'mono)))
   (check-equal? (face-attrs (hash-ref (ui-state-theme st2) 'accent))

@@ -178,8 +178,8 @@
   (define rt (session-runtime-env session))
   (define modules (racket-context-requires rctx))
   (define iv (ui-state-input st))
-  (if (eq? (input-view-mode iv) 'sexp)
-      (docs-target-for-sexp-name cfg name modules
+  (if (eq? (input-view-mode iv) 'repl)
+      (docs-target-for-repl-name cfg name modules
                                  #:text (input-view-text iv)
                                  #:session-defs (racket-context-local-defs rctx)
                                  #:specs (racket-context-require-specs rctx)
@@ -194,7 +194,7 @@
   (ui-docs-query-target st ctx (docs-target-for-input-name st ctx name) query-mode))
 
 ;; Show docs for the word/command under the input cursor.  Local docs
-;; (builtin/sh-def/shell-function/alias/static sexp API) complete immediately;
+;; (builtin/sh-def/shell-function/alias/static repl API) complete immediately;
 ;; external man and Racket library docs are submitted asynchronously.
 (define (ui-docs-query st ctx [query-mode 'manual])
   (ui-docs-query-target st ctx (docs-cursor-target st ctx) query-mode))

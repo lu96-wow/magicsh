@@ -21,7 +21,7 @@
          "../../completion/core.rkt"
          "../../completion/context.rkt"
          "../../completion/shell.rkt"
-         "../../completion/sexp.rkt"
+         "../../completion/repl.rkt"
          "../../session.rkt"
          "../../editor/model.rkt"
          "../../editor/state.rkt"
@@ -36,7 +36,7 @@
  ;; pure model
  (struct-out completion-state)
  (struct-out completion-pending)
- sexp-completion-delay-ms
+ repl-completion-delay-ms
  empty-completion-state
  completion-closed-state
  completion-prefix-at
@@ -80,11 +80,11 @@
 
 (define completion-max-rows 6)
 
-;; Pending debounced auto-completion (s-exp mode).  `token` identifies the
+;; Pending debounced auto-completion (repl mode).  `token` identifies the
 ;; input snapshot that scheduled it; stale timer events are ignored.
 (struct completion-pending (token delay-ms) #:transparent)
 
-(define sexp-completion-delay-ms 600)
+(define repl-completion-delay-ms 600)
 
 (define empty-completion-state
   (completion-state #f '() 0 "" 0 0 0 0 (hash)))
@@ -275,7 +275,7 @@
 (define (mode-completion-provider mode)
   (case mode
     [(shell) shell-completion-provider]
-    [(sexp) sexp-completion-provider]
+    [(repl) repl-completion-provider]
     [else empty-provider]))
 
 (define (ui-completion-refresh st ctx)
@@ -310,7 +310,7 @@
   (if (completion-pending? p) p #f))
 
 ;; Hide the current menu and schedule a delayed auto-completion for the current
-;; input snapshot (s-exp mode only).  Shell completion never opens on typing;
+;; input snapshot (repl mode only).  Shell completion never opens on typing;
 ;; it is triggered explicitly by Tab.
 (define (ui-completion-schedule-auto st ctx)
   (define iv (ui-state-input st))
@@ -324,11 +324,11 @@
                               (ui-context-session ctx)))
   (define prefix (completion-request-prefix req))
   (cond
-    [(or (not (eq? mode 'sexp)) (string=? prefix ""))
+    [(or (not (eq? mode 'repl)) (string=? prefix ""))
      (ui-state-set-completion st (completion-closed-state))]
     [else
      (define token (list (input-view-text iv) line col prefix))
-     (define pending (completion-pending token sexp-completion-delay-ms))
+     (define pending (completion-pending token repl-completion-delay-ms))
      (define cs
        (completion-state #f '() 0 "" 0 0 0 0
                          (hash 'auto-pending pending)))

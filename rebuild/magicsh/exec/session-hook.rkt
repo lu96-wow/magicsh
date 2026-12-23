@@ -18,7 +18,9 @@
  current-env-hook
  call-env-hook
  current-config-set-hook
- call-config-set-hook)
+ call-config-set-hook
+ current-effect-hook
+ call-effect-hook)
 
 ;; hook : (spec, #:io io-or-#f, #:host host-or-#f) -> exact-integer status
 (define current-session-hook (make-parameter #f))
@@ -49,3 +51,12 @@
     (error 'env-use
            "no active s-expression shell session for setting config-env"))
   (hook cfg))
+
+;; Optional effect recorder used by repl definition/binding forms.
+(define current-effect-hook (make-parameter #f))
+
+(define (call-effect-hook kind detail)
+  (define hook (current-effect-hook))
+  (when (procedure? hook)
+    (hook kind detail))
+  (void))

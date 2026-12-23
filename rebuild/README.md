@@ -56,7 +56,7 @@ completion/（函数式补全核心与 provider）
   core.rkt          request/candidate/result + provider 组合代数
   context.rkt       prefix 提取 + shell 上下文分类
   shell.rkt         command/variable/file providers（bindings/alias/keyword/PATH/环境/文件）
-  sexp.rkt          包装 Racket 补全候选为同类 provider
+  repl.rkt          包装 Racket 补全候选为同类 provider
 
 racket/（Racket 侧环境，不快照）
   context.rkt       Racket namespace + requires + session 编译缓存
@@ -67,7 +67,7 @@ racket/（Racket 侧环境，不快照）
   lex.rkt           Racket symbol token / identifier-at
   pool.rkt          require spec（only-in/prefix-in/rename-in）-> 导出名 + 绑定反查
   module-index.rkt  已安装模块路径索引（require/#lang 补全）
-  completion.rkt    s-exp Racket 语法补全候选池（namespace + 当前输入 + require）
+  completion.rkt    repl Racket 语法补全候选池（namespace + 当前输入 + require）
 
 os/（OS 能力边界 + Linux FFI，完全绕开 Racket subprocess/signal 机制）
   process-ops.rkt   spawn/pipe/fd/fa/wait/signal 能力 bundle（jobs 依赖）
@@ -86,14 +86,16 @@ tty/
 
 app/
   input-pump.rkt    one-shot 输入读取泵（foreground 期间不挂起 read-event）
-  lease-runtime.rkt 前台 lease 下执行 shell/s-exp 的共享适配；shell stderr
+  lease-runtime.rkt 前台 lease 下执行 shell/repl 的共享适配；shell stderr
                    直达终端，仅未捕获的内部异常转 notices
   signal-support.rkt signalfd 事件汇总（TERM/HUP + SIGCHLD）
   snapshot-ops.rkt  会话快照文件 IO（只改 config-env，不动 runtime）
   docs-runtime.rkt  懒启动 docs helper 进程 + supervisor/mailbox
   session-capabilities.rkt 真实 ui-capabilities（lease/terminal/snapshot/docs）
   tui-loop.rkt      唯一 TUI host loop：直接调用 ui-* 领域 API
-  repl-runner.rkt   组装 session/profile/state 并启动 tui-loop
+  startup-config.rkt 启动配置加载：~/.config/magic/config（shell）+
+                    ~/.config/magic/r-config（repl，含 env 自动加载）
+  repl-runner.rkt   加载启动配置 + 组装 session/profile/state 并启动 tui-loop
   boot.rkt          signal policy 前置 + terminal open/close + 退出清理
 
 jobs/（作业控制语义）
@@ -135,9 +137,10 @@ exec/（显式执行边界）
   api.rkt           命令计算聚合 API（sh-def 编译环境绑定集合）
   runner.rkt        run-source / run-command 执行边界
 
-sexp/
-  evaluator.rkt     s-exp 求值器：define-sh / bind-shell-command / 顶层 require
-                   依赖记录 / Racket eval
+repl/
+  evaluator.rkt     repl 求值器：顶层 require 依赖记录 / Racket eval / 注入 api
+  api.rkt           define-sh 宏 + bind-shell-command / unbind-shell-command
+  value.rkt         sh-def-value：define-sh 返回的可调用定义句柄
 
 ui/
   core/
@@ -148,13 +151,13 @@ ui/
     stack.rkt       底部窗口堆叠：layer 上下堆叠、同层左右拆分、weight/ratio、平铺布局
     focus.rkt       焦点顺序/循环：input -> 底部 stack 顺序
     input-view.rkt  输入区纯视图与坐标/layout
-    input-mode.rkt  shell / sexp 输入模式定义
+    input-mode.rkt  shell / repl 输入模式定义
     workspace.rkt   输入区/底部 dock 几何
     prompt-sync.rkt prompt / face 与 mode/cwd/theme 同步的纯辅助
   render/
     default-view.rkt 默认纯渲染器：ui-render -> screen（输入区 + 底部 stack）
     geometry.rkt / styled.rkt / viewport.rkt / frame.rkt / op.rkt
-    prompt.rkt / theme.rkt / syntax-theme.rkt / sexp-theme.rkt / shell-theme.rkt
+    prompt.rkt / theme.rkt / syntax-theme.rkt / repl-theme.rkt / shell-theme.rkt
   profile/
     display-profile.rkt 可 overlay 显示配置
     profile-view.rkt    display-profile -> keymap / prompt / theme face
@@ -186,7 +189,7 @@ posix/（POSIX 兼容实现：状态纯函数化 + 内建/模式/选项）
 editor/
   model/ command/ commands/ dispatch/ edit/ keymap/ state/ motion/ indent
   pair.rkt         输入符号自动配对（括号/引号、skip-over、成对删除；specs 可覆盖）
-  shell-scan.rkt / sexp-scan.rkt   编辑器高亮扫描
+  shell-scan.rkt / repl-scan.rkt   编辑器高亮扫描
   highlight/        bracket roles / word color / racket keywords
 
 output/（终端输出宿主，唯一 ANSI 产生点）
@@ -206,7 +209,7 @@ ast/ 是最底层：env/snapshot、syntax/*、posix/*、exec/*、ui/controller �
 env/ + syntax/ + posix/{pattern,state,options,alias} -> exec/
   (computation/forms/api -> compile -> runner；runner/exec builtins 注册 posix/builtins)
 exec/ -> jobs/ -> os/（process-ops/signals/linux FFI）
-sexp/evaluator -> exec/（反向不再成立）
+repl/evaluator -> exec/（反向不再成立）
 ui/（纯状态 + 领域 API + 纯渲染）-> session/context；session 不依赖 ui
 output/ -> ui/（frame/op/styled 纯数据）
 app/ 是唯一组合根：组装 session/profile/ui-context/capabilities
@@ -281,7 +284,7 @@ app/ 是唯一组合根：组装 session/profile/ui-context/capabilities
 (define-values (cfg2 rt2 status2 effects2)
   (run-source cfg1 rt1 rctx "cd /tmp"))
 
-;; 第一步：只定义 s-exp 命令
+;; 第一步：只定义 repl 命令
 (define cfg3
   (config-env-define-sh cfg2 '(greet who)
                         '(sh-cmd "echo" (format "hello ~a" who))))
@@ -322,6 +325,40 @@ app/ 是唯一组合根：组装 session/profile/ui-context/capabilities
   (session-run-source sess "export FOO=bar"))
 ```
 
+### 启动配置
+
+默认 TUI 启动时在挂载实时 UI 前（cooked 模式下）依次加载两个文件：
+
+```text
+~/.config/magic/config      shell 源码；走 run-source，只改 session
+~/.config/magic/r-config    repl 源码；走完整求值器，可自动加载 env
+```
+
+- `config`：适合简单 shell 配置，例如 `export EDITOR=vim`、`alias ll='ls -l'`、
+  shell 函数/绑定、`cd` 等；只更新 session 的 `config-env` / `runtime-env`，
+  不改 Racket 进程 cwd/env。
+- `r-config`：完整功能入口，支持顶层 `define-sh` / `bind-shell-command` /
+  `require` / Racket `define`，以及环境快照 API（`load-env` / `env-use` /
+  `env-add` / `env-print` 等），用于启动时自动加载并应用 env：
+
+```racket
+;; ~/.config/magic/r-config
+(env-use (load-env "/home/me/.config/magic/env"))
+;; 或与 shell config 合并（右侧优先）：
+;; (env-use (env-add (load-env "/home/me/.config/magic/env") (current-env)))
+(define greet
+  (define-sh (greet who) (sh-cmd "echo" (format "hello ~a" who))))
+(bind-shell-command "greet" greet)
+```
+
+- 加载顺序：先 shell `config`，后 `r-config`，后者可读取/覆盖前者。
+  注意 `env-use (load-env PATH)` 会整体替换当前 `config-env`（快照语义）；
+  要保留 shell `config` 中的设置请先 `env-add` 再 `env-use`。
+- 文件缺失静默跳过；读取/解析/求值错误写入终端 stderr 并继续启动，不会阻塞进入 REPL。
+- API：`app/startup-config.rkt` 提供 `default-config-dir`、`shell-config-path`、
+  `repl-config-path`、`load-startup-config`（返回 `(values session' startup-result)`；
+  测试可传 `#:config-dir` / `#:shell-file` / `#:repl-file`）。
+
 ---
 
 ## 4. 当前实现 vs 下一阶段
@@ -342,9 +379,16 @@ app/ 是唯一组合根：组装 session/profile/ui-context/capabilities
   顺序连接计算：前一阶段捕获的 stdout 作为后一阶段 stdin，stderr 直通外层，
   状态取最后一阶段；单阶段为恒等值）
 - `sh-def` 源码在 racket-context 中编译执行，可引用 Racket 侧函数
-- s-exp 求值器（`eval-sexp-source` / `session-eval-sexp`）：
-  - 顶层 `(define-sh (name params) body ...)` / lambda 糖 / 零参
-    `(define-sh name body ...)` 简写
+- repl 求值器（`eval-repl-source` / `session-eval-repl`）：
+  - `(define-sh (name params) body ...)` / lambda 糖 / 零参
+    `(define-sh name body ...)` 简写；`define-sh` 是表达式并返回可调用的
+    `sh-def-value` 定义句柄（同时写入 `config-env.command-defs` 并把 repl 名字
+    绑定到该句柄），可直接传给 `bind-shell-command`，不需要手写 `'name`：
+    ```racket
+    (define greet (define-sh (greet who) (sh-cmd "echo" who)))
+    (bind-shell-command "greet-who" greet)
+    ```
+    也支持 `(bind-shell-command "greet-who" (define-sh (greet who) ...))`。
   - `(shell-parse "ls -a | grep .")` 把 shell source 解析成 lazy `sh-comp`，
     可直接作为 `define-sh` body；额外参数按 Racket `format` 的 `~a` 占位
     顺序替换：
@@ -367,12 +411,13 @@ app/ 是唯一组合根：组装 session/profile/ui-context/capabilities
     `(env-add env1 env2 ...)`（两个及以上 env，右优先 overlay） /
     `(load-env PATH)` / `(save-env ENV PATH)` / `(env-use env)`；
     `(env-ref 类别 env [key])` 查分类数据；
-    `(env-ref-vars env)` / `(env-ref-sexp-func env)` /
+    `(env-ref-vars env)` / `(env-ref-repl-func env)` /
     `(env-ref-shell-func env)` / `(env-ref-shell env)` 返回子 env 快照；
     单条修改用独立的 `env-set-var` / `env-unset-var` / `env-set-exported` /
     `env-define-sh` / `env-set-def` / `env-bind-shell-command` /
     `env-set-option` / `env-unset-option` / `env-set-meta` 等
-  - 顶层 `(bind-shell-command "x" def)` / `(unbind-shell-command "x")`
+  - `(bind-shell-command "x" def-value)`（第二个参数直接是 `define-sh` 返回值）
+    / `(unbind-shell-command "x")`
   - 普通 Racket `define` / `require` 只改 racket-context，不脏 config/runtime；
     顶层 `require` 会把模块依赖（含 `only-in` / `prefix-in` 等包装）记录到
     `racket-context.requires` 并推进编译 generation
@@ -452,23 +497,23 @@ app/ 是唯一组合根：组装 session/profile/ui-context/capabilities
     `context.rkt` 负责 prefix 与 shell 上下文（命令/参数/变量/重定向/赋值）；
     `shell.rkt` 通过组合提供命令名（bindings + alias + keyword + PATH 外部命令）、
     变量（config + inherited env + runtime 派生 + 特殊参数）、文件/目录（cwd、
-    `~`、隐藏文件、shell quoting）补全；`sexp.rkt` 复用现有 Racket 补全候选。
+    `~`、隐藏文件、shell quoting）补全；`repl.rkt` 复用现有 Racket 补全候选。
   - `ui/apps/completion.rkt`：补全应用（菜单/滚动窗口 + 交互动作）；补全状态
     挂在 window.meta['completion]，候选投影到统一 window.editor
     document/selection，窗口不显示光标，核心 state/stack/render 不认识 completion。
-    触发策略：shell 输入不自动弹补全，按 Tab 才打开；s-exp 输入使用 600ms
+    触发策略：shell 输入不自动弹补全，按 Tab 才打开；repl 输入使用 600ms
     debounce 自动补全（输入时先隐藏旧菜单并重置待触发 token，旧 timer 事件
     自动失效；显式刷新/C-o 可立即打开）。候选列表第一项固定为当前前缀本身
     （接受它保持输入不变，避免误把完整命令替换成建议）；接受其他候选时按
     result 的替换范围插入（支持 quoted 文件名/`${...}` 整体替换）。
-    s-exp 模式的候选是 Racket 语法补全：session namespace 绑定（racket/base +
+    repl 模式的候选是 Racket 语法补全：session namespace 绑定（racket/base +
     已 require 模块 + 已 define 名字）、当前输入局部定义/绑定/symbol、当前
     `(require ...)` 导出（支持 only-in / prefix-in / rename-in / prefix-rename-in）、
-    关键字与 magicsh s-exp API；在 `(require ...)` / `#lang` 模块路径位置补全
+    关键字与 magicsh repl API；在 `(require ...)` / `#lang` 模块路径位置补全
     已安装模块和当前目录本地模块；按 exact-first + 短名优先排序
   - `ui/apps/docs.rkt`：文档窗口；状态在
-    window.meta['docs]，本地 builtin/sh-def/静态 s-exp 文档以及当前输入/会话
-    记录的 Racket 本地定义同步显示；s-exp 模式的 Racket 库文档会合并当前输入
+    window.meta['docs]，本地 builtin/sh-def/静态 repl 文档以及当前输入/会话
+    记录的 Racket 本地定义同步显示；repl 模式的 Racket 库文档会合并当前输入
     `(require ...)` 模块并按 prefix-in/rename-in 反查原始标识符与来源模块；
     外部命令 `man(1)` 与 Racket xref/bluebox/HTML 文档由独立 helper 进程
     异步查询，结果经 docs-ready 事件回到 tui-loop；`C-d` 唤出/关闭文档窗口，
@@ -481,9 +526,9 @@ app/ 是唯一组合根：组装 session/profile/ui-context/capabilities
     `notice` face；窗口高度上限 6 行并优先显示最新行；清空 notices 即隐藏；
     聚焦 notices 时 `C-g` / `Esc` 也可关闭（等价于清空并隐藏）
   - shell 输出与 notices 分离：`app/lease-runtime.rkt` 不捕获命令 stderr；
-    command not found、builtin 失败、shell 语法错误、s-exp read/runtime 错误等
+    command not found、builtin 失败、shell 语法错误、repl read/runtime 错误等
     shell 回显全部直达前台终端。只有未捕获的内部/宿主异常（项目问题）转成
-    `magicsh: ...` notice；`run-source` / `run-sexp` capability 在原有返回值
+    `magicsh: ...` notice；`run-source` / `run-repl` capability 在原有返回值
     后追加 notices 列表，`ui-submit` 用 `ui-notice` 投影到 notices/error 窗口。
     普通非零退出状态不弹窗（仍保存在 `$?`）；job Done/Stopped 等异步通知仍走
     notices 窗口。
@@ -507,7 +552,7 @@ app/ 是唯一组合根：组装 session/profile/ui-context/capabilities
     `C-Up` / `C-Down` 按输入区 + 底部窗口堆叠顺序循环切换焦点；`C-w d` 是
     通用关窗口快捷键（关闭聚焦窗口，否则关闭最上层可见窗口；docs/补全/
     notices 走各自关闭逻辑，其它窗口直接从 stack 移除）；`ui/core/history.rkt`
-    提供仅会话内、不持久化的输入历史：提交的命令按 shell/sexp 模式分道记录，
+    提供仅会话内、不持久化的输入历史：提交的命令按 shell/repl 模式分道记录，
     输入区首行按 `Up` 回溯上一条、末行按 `Down` 前进并恢复草稿，手动编辑或
     取消结束浏览；`ui/core/prompt-sync.rkt` 承载 prompt/theme 同步
   - `ui/render/default-view.rkt`：纯渲染 `ui-render state ctx -> screen`，输入区与
@@ -532,17 +577,19 @@ app/ 是唯一组合根：组装 session/profile/ui-context/capabilities
   - 启动 helper 进程后检查 `/proc/self/task/*/status` 的 `SigBlk` 不变量：
     主进程所有线程必须保持 shell 信号/SIGCHLD blocked
   - `app/tui-loop.rkt`：input pump + signalfd；直接调用 ui-* 领域 API；
-    SIGCHLD -> job notices；s-exp 补全 debounce timer；命令后终端 resize 同步；
+    SIGCHLD -> job notices；repl 补全 debounce timer；命令后终端 resize 同步；
     screen diff -> sink
   - `app/session-capabilities.rkt`：真实 capability 实现（lease/terminal/snapshot）
   - `app/snapshot-ops.rkt`：会话快照文件 IO，加载只改 config-env
+  - `app/startup-config.rkt`：启动配置加载（`~/.config/magic/config` +
+    `~/.config/magic/r-config`，支持 r-config 自动 env 加载）
   - `app/repl-runner.rkt` / `app/boot.rkt` / `repl.rkt`：默认 TUI 入口
-- 203 个单元测试覆盖 env/语法/进程/作业控制、sh-pipe/composition/require
-  记录、函数式补全核心/provider/文件/变量/命令补全、会话内输入历史、UI 状态/底部堆叠/焦点/文档窗口/notices 窗口/shell 回显与内部异常
+- 209 个单元测试覆盖 env/语法/进程/作业控制、sh-pipe/composition/require
+  记录、函数式补全核心/provider/文件/变量/命令补全、会话内输入历史、启动配置、UI 状态/底部堆叠/焦点/文档窗口/notices 窗口/shell 回显与内部异常
   分流/通用 `C-w d` 关窗/窗口光标/两键前缀与异步结果、渲染/snapshot 与
   headless session 执行
 
-s-exp 形式边界（必要原生 vs shell-parse 桥接）：
+repl 形式边界（必要原生 vs shell-parse 桥接）：
 
 - **必要原生**：`sh-cmd`/`sh-seq`/`sh-and`/`sh-or`/`sh-not`/`sh-subshell`/`sh-group`/`sh-pipe`/`sh-bind`（`sh-comp` 组合原语）、Racket 控制流、`define-sh`/`bind-shell-command`、`env-*`/快照/查询 API、`sh-run`/`shell-parse` 边界。
 - **交给 shell-parse**：重定向、heredoc/here-string、后台 `&`、赋值/前缀赋值、算术命令、shell `if/for/while/case/function` 语法、`${...}`/glob/tilde/IFS 等 word 语法、shell builtin 调用。
@@ -555,13 +602,13 @@ s-exp 形式边界（必要原生 vs shell-parse 桥接）：
    完整 alias 展开/`local`/信号 trap 派发等已列为明确非目标（见上）。
    仅按需补低成本 POSIX 兼容项（如 `read`/`getopts`/`printf` 边角语义、
    `source` 脚本支持）。
-3. **s-exp 求值增强**：当前已实现顶层 `define-sh` / `bind-shell-command` /
+3. **repl 求值增强**：当前已实现顶层 `define-sh` / `bind-shell-command` /
    `sh-run`、顶层 `require` 记录到 racket-context requires；后续补 `define-sh`
-   嵌套/宏形式、s-exp 输出显示、动态 def 查找/capture 的更多语法。
+   嵌套/宏形式、repl 输出显示、动态 def 查找/capture 的更多语法。
 4. **UI 后续增强**：补全候选/文档历史/布局的更多交互；
    显示 profile 的独立序列化/快照、更多主题/输入模式自定义。
 5. **终端/REPL 集成增强**：真实 TTY 交互场景下的回归测试与终端能力扩展。
-6. **可选的更纯 s-exp 子集**：按 DESIGN.md 讨论项收敛 `define-sh` 语法、
+6. **可选的更纯 repl 子集**：按 DESIGN.md 讨论项收敛 `define-sh` 语法、
    绑定跟随/capture 规则、独立赋值是否进快照等。
 
 ---
@@ -569,10 +616,10 @@ s-exp 形式边界（必要原生 vs shell-parse 桥接）：
 ## 5. 待讨论项在骨架中的临时取舍
 
 - `define-sh` 语法：纯配置 API 接受源码 datum（`'(greet who)` + body forms），
-  s-exp 语法糖留到 evaluator 阶段。
+  repl 语法糖留到 evaluator 阶段。
 - 命令引用：`def-ref` 默认动态跟随重定义；`capture-ref` 稳定捕获。
 - canonical IR：`ast/io.rkt` 输出带 `(ir (version 3) (node ...))` 版本包装的
-  s-exp；`sexpr->ast` 兼容旧的无包装 node，所有当前 AST 节点（含结构化
+  repl；`sexpr->ast` 兼容旧的无包装 node，所有当前 AST 节点（含结构化
   param / cmdsub / heredoc / arith / direct-command）可 roundtrip。`${...}`
   已升级为 `(param name op operand split?)`；`$(...)`/反引号 normalized 为嵌套
   program IR；heredoc body 为结构化 word parts。
@@ -618,7 +665,7 @@ s-exp 形式边界（必要原生 vs shell-parse 桥接）：
   负责内建注册；exec/builtins.rkt 只做注册，不再感知 magic extra key。
 - 显示 profile 与 config-env：二者独立，session 同时持有；各自可独立快照/overlay。
 - 文件边界：按 DESIGN.md §8 放在本目录 `magicsh/env/*`、`magicsh/exec/*`、
-  `magicsh/posix/*`、`magicsh/sexp/*`、`magicsh/ui/*`；稳定后再决定是否回填主目录。
+  `magicsh/posix/*`、`magicsh/repl/*`、`magicsh/ui/*`；稳定后再决定是否回填主目录。
 
 ---
 

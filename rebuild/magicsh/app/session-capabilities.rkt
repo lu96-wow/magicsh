@@ -3,7 +3,7 @@
 ;;; rebuild/magicsh/app/session-capabilities.rkt
 ;;;
 ;;; Build the real host capability bundle for the TUI:
-;;;   * foreground shell/s-exp execution through the terminal lease
+;;;   * foreground shell/repl execution through the terminal lease
 ;;;   * DSR cursor query / commit-line / scroll terminal controls via display-host
 ;;;   * snapshot file IO
 ;;; The redraw? box is set when a capability performs terminal control directly
@@ -30,8 +30,8 @@
   (make-ui-capabilities
    #:run-source (λ (sess source)
                   (lease-run-command lease term sess source))
-   #:run-sexp (λ (sess source)
-                (lease-run-sexp lease term sess source))
+   #:run-repl (λ (sess source)
+                (lease-run-repl lease term sess source))
    #:print-values! (λ (values-list)
                      (for ([v (in-list values-list)] #:unless (void? v))
                        (pretty-print v)))

@@ -1,6 +1,6 @@
 #lang racket
 
-;;; Tests for Racket s-exp syntax completion and docs target integration.
+;;; Tests for Racket repl syntax completion and docs target integration.
 
 (require rackunit
          racket/file
@@ -9,7 +9,7 @@
          "../magicsh/env/default.rkt"
          "../magicsh/env/runtime.rkt"
          "../magicsh/exec/io.rkt"
-         "../magicsh/sexp/evaluator.rkt"
+         "../magicsh/repl/evaluator.rkt"
          "../magicsh/racket/completion.rkt"
          "../magicsh/racket/context.rkt"
          "../magicsh/docs/target.rkt")
@@ -26,7 +26,7 @@
                                   #:seed seed))
   (check-not-false (member "string-append" cands))
   (check-false (for/or ([c (in-list cands)]) (string-prefix? c "#%")))
-  ;; static magicsh s-exp API names are available even before evaluation
+  ;; static magicsh repl API names are available even before evaluation
   (define api
     (racket-completion-candidates "" 0 0
                                   #:prefix "sh-p"
@@ -43,7 +43,7 @@
     (racket-completion-candidates "(let ([inner 1]) inn)" 0 21
                                   #:prefix "inn" #:seed '()))
   (check-not-false (member "inner" bind-cands))
-  ;; define-sh parameters/target are visible in s-exp mode too
+  ;; define-sh parameters/target are visible in repl mode too
   (define sh-cands
     (racket-completion-candidates
      "(define-sh (greet who) (sh-cmd \"echo\" who))\n(gree" 1 5
@@ -106,7 +106,7 @@
   (define out (open-output-string))
   (define err (open-output-string))
   (define io (io-ports (open-input-string "") out err))
-  (eval-sexp-source
+  (eval-repl-source
    cfg rt rctx
    "(define (twice x) (* 2 x))\n(require (prefix-in s: racket/string))"
    #:io io)
@@ -117,7 +117,7 @@
    (member '(prefix-in s: racket/string)
            (racket-context-require-specs rctx))))
 
-(test-case "sexp docs resolve local Racket defs and prefixed require bindings"
+(test-case "repl docs resolve local Racket defs and prefixed require bindings"
   (define text
     (string-append
      "(define (double x) (* 2 x))\n"
@@ -125,7 +125,7 @@
      "(double 2)"))
   ;; local definition from current input completes synchronously
   (define t-local
-    (docs-target-at 'sexp "(double 2)" 2 default-config-env '()
+    (docs-target-at 'repl "(double 2)" 2 default-config-env '()
                     #:text text))
   (check-equal? (doc-target-name t-local) "double")
   (check-equal? (doc-target-kind t-local) 'racket-local)
@@ -135,13 +135,13 @@
                "(define (double x)"))
   ;; session-recorded definition also works outside the current text
   (define t-session
-    (docs-target-at 'sexp "(double 2)" 2 default-config-env '()
+    (docs-target-at 'repl "(double 2)" 2 default-config-env '()
                     #:text "(double 2)"
                     #:session-defs (hash "double" "(define (double x) (* 2 x))")))
   (check-equal? (doc-target-kind t-session) 'racket-local)
   ;; prefix-in binding resolves the original identifier and module
   (define t-prefix
-    (docs-target-at 'sexp "(s:string-join a b)" 4 default-config-env '()
+    (docs-target-at 'repl "(s:string-join a b)" 4 default-config-env '()
                     #:text text))
   (check-equal? (doc-target-name t-prefix) "s:string-join")
   (check-equal? (docs-target-query-name t-prefix) "string-join")

@@ -29,7 +29,7 @@
 
  empty-config-env config-env?
 
- ;; command definitions (s-exp side)
+ ;; command definitions (repl side)
  config-env-def config-env-def-entry config-env-has-def?
  config-env-def-keys config-env-defs
  config-env-set-def config-env-remove-def
@@ -123,7 +123,7 @@
     (error who "key must be a symbol, got: ~s" sym))
   sym)
 
-;; ── command definitions (s-exp side) ──────────────────────────────────
+;; ── command definitions (repl side) ──────────────────────────────────
 
 ;; Active definition or #f (absent/tombstoned).
 (define (config-env-def cfg key)

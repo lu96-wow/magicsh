@@ -10,8 +10,8 @@
 ;;;        -> local-lines is already complete; no async job needed
 ;;;   'external
 ;;;        -> async man(1) lookup
-;;;   'sexp-builtin
-;;;        -> local static docs for magicsh s-exp API
+;;;   'repl-builtin
+;;;        -> local static docs for magicsh repl API
 ;;;   'racket-local
 ;;;        -> local Racket definition snippet from current input/session
 ;;;   'racket-library
@@ -32,13 +32,13 @@
  (struct-out doc-target)
  docs-target-at
  docs-target-for-shell-name
- docs-target-for-sexp-name
+ docs-target-for-repl-name
  docs-target-query-name)
 
 (struct doc-target
   (name          ; display name (word as typed, or command name)
    kind          ; symbol
-   source        ; 'shell | 'sexp
+   source        ; 'shell | 'repl
    local-lines   ; #f | (listof string): synchronous complete doc
    meta)         ; hash: query-name, modules, etc.
   #:transparent)
@@ -53,7 +53,7 @@
         #\; #\| #\& #\< #\> #\( #\) #\{ #\}
         #\[ #\] #\' #\" #\`))
 
-(define sexp-delimiters
+(define repl-delimiters
   (list #\space #\tab #\newline #\return
         #\( #\) #\[ #\] #\{ #\}
         #\' #\" #\` #\, #\;))
@@ -158,8 +158,8 @@
           (loop (skip-ws text end))]
          [else token])])))
 
-(define (sexp-identifier-at line col)
-  (word-at-col line col sexp-delimiters))
+(define (repl-identifier-at line col)
+  (word-at-col line col repl-delimiters))
 
 ;; ── target classification ─────────────────────────────────────────────
 
@@ -235,7 +235,7 @@
     [(string? m) (list 'file m)]
     [else m]))
 
-(define (docs-target-for-sexp-name cfg name modules
+(define (docs-target-for-repl-name cfg name modules
                                    #:text [text #f]
                                    #:session-defs [session-defs (hash)]
                                    #:specs [specs '()]
@@ -261,20 +261,20 @@
     [spec
      (define lines (command-spec-local-lines spec))
      (if lines
-         (local-target name (command-spec-kind spec) 'sexp lines
+         (local-target name (command-spec-kind spec) 'repl lines
                        (hash 'def sym))
-         (doc-target name 'racket-library 'sexp #f
+         (doc-target name 'racket-library 'repl #f
                      (hash 'modules (list 'racket/base 'racket))))]
     [(hash-ref defs name #f)
      => (λ (snippet)
           (define lines
             (append (list name "── 本地定义 ──")
                     (string-split snippet "\n" #:trim? #f)))
-          (local-target name 'racket-local 'sexp lines
+          (local-target name 'racket-local 'repl lines
                         (hash 'local-name name)))]
-    [(sexp-builtin-doc-lines name)
+    [(repl-builtin-doc-lines name)
      => (λ (lines)
-          (local-target name 'sexp-builtin 'sexp lines (hash)))]
+          (local-target name 'repl-builtin 'repl lines (hash)))]
     [else
      (define query-name (if binding (cadr binding) name))
      (define binding-module (and binding (safe-binding-module (car binding))))
@@ -285,7 +285,7 @@
                 (filter (λ (m) (or (symbol? m) (pair? m))) modules)
                 (list 'racket/base 'racket))
         equal?))
-     (doc-target name 'racket-library 'sexp #f
+     (doc-target name 'racket-library 'repl #f
                  (hash 'query-name query-name
                        'modules mods
                        'binding binding))]))
@@ -296,16 +296,16 @@
                         #:specs [specs '()]
                         #:base-dir [base-dir (current-directory)]
                         #:cache [cache #f])
-  (unless (memq mode '(shell sexp))
-    (error 'docs-target-at "expected shell or sexp mode, got: ~s" mode))
+  (unless (memq mode '(shell repl))
+    (error 'docs-target-at "expected shell or repl mode, got: ~s" mode))
   (define word
     (if (eq? mode 'shell)
         (shell-command-word-at line col)
-        (sexp-identifier-at line col)))
+        (repl-identifier-at line col)))
   (cond
     [(or (not word) (string=? word "")) #f]
     [(eq? mode 'shell) (docs-target-for-shell-name cfg word)]
-    [else (docs-target-for-sexp-name cfg word modules
+    [else (docs-target-for-repl-name cfg word modules
                                      #:text text
                                      #:session-defs session-defs
                                      #:specs specs

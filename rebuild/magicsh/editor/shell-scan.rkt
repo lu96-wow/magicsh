@@ -2,7 +2,7 @@
 
 ;;; rebuild/magicsh/editor/shell-scan.rkt - pure shell input scanner (brackets, quotes, variables, keywords)
 ;;;
-;;; Mirrors editor/sexp-scan.rkt for shell input mode.  Produces semantic role
+;;; Mirrors editor/repl-scan.rkt for shell input mode.  Produces semantic role
 ;;; layers only (no colors / ANSI):
 ;;;
 ;;;   bracket roles : bracket-depth-N / -bracket / -match
