@@ -193,6 +193,7 @@
   (define ctx (make-ui-context sess0 profile caps))
   (define st (make-default-ui-state
               profile
+              #:session sess0
               #:rows 24 #:cols 100
               #:cwd (runtime-env-cwd (session-runtime-env sess0))))
   (values st ctx out err))

@@ -89,6 +89,27 @@
   (displayln (format "repl status=~a last-value=~a hi-bound=~a"
                      st5
                      (car (reverse vals5))
-                     (config-env-has-binding? (session-config-env sess5) "hi"))))
+                     (config-env-has-binding? (session-config-env sess5) "hi")))
+
+  ;; define-sh-lambda: plain Racket body, return value lifted automatically.
+  (section "define-sh-lambda lifts Racket return values")
+  (define-values (sess6 st6 vals6 _fx6)
+    (session-eval-repl
+     sess5
+     (string-append
+      "(define-sh-lambda (up (who string #:positional? #t))\n"
+      "  (string-upcase who))\n"
+      "(bind-shell-command \"up\" up)\n"
+      "(define-sh-lambda (check (n integer #:positional? #t))\n"
+      "  (if (> n 0) 0 3))\n"
+      "(bind-shell-command \"check\" check)\n"
+      "(sh-run (sh-cmd \"check\" \"0\"))\n"
+      "(sh-run/string (sh-cmd \"up\" \"magic\"))")))
+  (displayln (format "lambda status=~a check-status=~a up-output=~s up-bound=~a check-bound=~a"
+                     st6
+                     (cadr (reverse vals6))
+                     (car (reverse vals6))
+                     (config-env-has-binding? (session-config-env sess6) "up")
+                     (config-env-has-binding? (session-config-env sess6) "check"))))
 
 (demo)

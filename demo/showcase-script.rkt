@@ -2,9 +2,10 @@
 
 ;;; demo/showcase-script.rkt - scripted tour of magicsh's core features
 ;;;
-;;; Kept deliberately simple: env first, one custom command built into env,
-;;; save/load/switch env, shell/repl completion and docs, then sh-parse in
-;;; three small steps (placeholder, composition, positional parameter).
+;;; Kept deliberately simple: env first, custom commands built into env with
+;;; define-sh / define-sh-lambda, save/load/switch env, shell/repl completion
+;;; and docs, then sh-parse in three small steps (placeholder, composition,
+;;; positional parameter).
 
 (require "script-input.rkt")
 
@@ -101,7 +102,24 @@
    (build-line "(displayln \"note: #:positional? #t binds the first argv token to pat.\")")
    (build-wait 1300)
 
-   ;; ── 4. show env + shell completion for the custom command ────────────
+   ;; ── 4. define-sh-lambda: plain Racket body, lifted return value ──────
+   ;; A string return becomes stdout; an integer return becomes exit status.
+   (build-line "(define-sh-lambda (up (who string #:positional? #t))")
+   (build-line "  (string-upcase who))")
+   (build-enter)
+   (build-wait 950)
+   (build-line "(bind-shell-command \"shout\" up)")
+   (build-wait 850)
+   (build-line "(define-sh-lambda (check-status (n integer #:positional? #t))")
+   (build-line "  (if (> n 0) 0 3))")
+   (build-enter)
+   (build-wait 950)
+   (build-line "(bind-shell-command \"check\" check-status)")
+   (build-wait 850)
+   (build-line "(displayln \"note: define-sh-lambda lifts string to stdout and integer to status.\")")
+   (build-wait 1300)
+
+   ;; ── 5. show env + shell completion for the custom command ────────────
    (build-line "(env-print (current-env) #:sections '(vars repl bind) #:color? #f)")
    (build-wait 1900)
 
@@ -117,9 +135,13 @@
    (build-text " beta")
    (build-wait 300)
    (build-key "enter")
-   (build-wait 1200)
+   (build-wait 1100)
+   (build-line "shout magic")
+   (build-wait 1100)
+   (build-line "check 0")
+   (build-wait 1100)
 
-   ;; ── 5. save / switch / load env (snapshots include commands) ─────────
+   ;; ── 6. save / switch / load env (snapshots include commands) ─────────
    (build-key "C-t")
    (build-wait 850)
    (build-line "(define env-a (current-env))")
@@ -153,7 +175,7 @@
    (build-line "search beta")
    (build-wait 1000)
 
-   ;; ── 6. async notice + cleanup + exit ─────────────────────────────────
+   ;; ── 7. async notice + cleanup + exit ─────────────────────────────────
    (build-line "sleep 1 &")
    (build-wait 2300)
    (build-key "C-down")

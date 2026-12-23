@@ -6,6 +6,10 @@
 ;;; input source is replaced by a program; every demo action goes through the
 ;;; same ui-handle-key/paste path as a human typing.  All demo logic lives in
 ;;; demo/, never in magicsh/.
+;;;
+;;; The step list itself lives in showcase-script.rkt (env, define-sh,
+;;; define-sh-lambda, sh-parse, completion/docs, snapshot switching); this
+;;; entry only wires that script into the real TUI.
 
 (require "../magicsh/app/startup-check.rkt"
          "../magicsh/app/boot.rkt"

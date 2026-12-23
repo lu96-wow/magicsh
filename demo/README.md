@@ -8,8 +8,9 @@ execution, but replaces only the keyboard input stream with a program.
   `tui` key/paste/resize events.
 - `showcase-script.rkt` — readable step list: env inspection first, then
   building typed custom commands into config-env (sh-cmd and sh-parse +
-  sh-quote), shell/repl completion and docs, env-add/env-save/env-load/env-use
-  switching, async notices.
+  sh-quote), define-sh-lambda plain-Racket commands with lifted return values,
+  shell/repl completion and docs, env-add/env-save/env-load/env-use switching,
+  async notices.
 - `tui-demo.rkt` — runs the real TUI with `showcase-script`; ends with `exit`.
 - `debug-replay.rkt` — headless debug replay; prints buffer/mode/cursor/
   completion/docs/notices state after every script step (and optionally every
