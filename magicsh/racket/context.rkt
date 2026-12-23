@@ -27,8 +27,17 @@
    [generation #:mutable])
   #:transparent)
 
+;; Match the normal Racket REPL language environment: base bindings are
+;; available at phase 0 and also in the transformer phase.  Without the
+;; for-syntax require, `(define-syntax name (lambda (stx) ...))` fails with
+;; "lambda: unbound identifier ... in the transformer phase".
+(define (default-racket-namespace)
+  (define ns (make-base-namespace))
+  (namespace-require '(for-syntax racket/base) ns)
+  ns)
+
 (define (make-racket-context
-         #:namespace [namespace (make-base-namespace)]
+         #:namespace [namespace (default-racket-namespace)]
          #:requires [requires '()])
   (unless (namespace? namespace)
     (error 'make-racket-context "expected namespace, got: ~s" namespace))

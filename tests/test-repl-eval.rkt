@@ -32,6 +32,21 @@
           (get-output-string out)
           (get-output-string err)))
 
+(test-case "repl supports top-level define-syntax transformers"
+  (define cfg0 default-config-env)
+  (define rt0 (initial-runtime-env #:cwd "/tmp" #:env (hash)))
+  (define rctx (make-racket-context))
+  (define-values (_cfg _rt status values _fx out err)
+    (capture-eval
+     cfg0 rt0 rctx
+     (string-append
+      "(define-syntax wow (lambda (stx) #'\"wow\"))\n"
+      "(wow)")))
+  (check-equal? status 0)
+  (check-equal? out "")
+  (check-equal? err "")
+  (check-equal? (last values) "wow"))
+
 (test-case "define-sh in repl writes defs only; call is lazy"
   (define cfg0 default-config-env)
   (define rt0 (initial-runtime-env #:cwd "/tmp" #:env (hash)))
