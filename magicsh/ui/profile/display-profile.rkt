@@ -24,7 +24,7 @@
 
 (struct display-profile
   (theme          ; hash role -> face | theme-token
-   prompt         ; hash mode -> prompt-generator (prompt-context -> string)
+   prompt         ; hash mode -> prompt-generator (prompt-context -> prompt-output)
    keymap         ; hash layer -> keymap
    input-modes    ; hash mode-name -> input-mode | mode-token
    commands       ; hash name -> procedure (key/UI command overrides)

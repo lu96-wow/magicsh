@@ -5,19 +5,39 @@
 ;;; Attached to the session namespace alongside repl/api.rkt so boot-r and the
 ;;; repl can install prompt generators:
 ;;;
-;;;   (define (my-prompt ctx)
-;;;     (prompt-concat "magicsh:" prompt-cwd-short (prompt-text " $ ")))
+;;;   (define my-prompt
+;;;     (prompt-concat
+;;;       (prompt-segment "magicsh" #:fg (prompt-rgb 255 200 0))
+;;;       (prompt-text ":")
+;;;       (prompt-color (prompt-rgb 120 200 255) prompt-cwd-short)
+;;;       (prompt-text " $ ")))
 ;;;   (set-shell-prompt! my-prompt)
 ;;;
-;;; A prompt generator is a procedure (prompt-context -> string).  The
-;;; generator closure is stored in racket-context's runtime cache, not in
-;;; config-env snapshots.
+;;; A prompt generator is a procedure (prompt-context -> prompt-output), where
+;;; prompt-output is a plain string, a prompt-segment with optional RGB color,
+;;; or a list of outputs.  The generator closure is stored in racket-context's
+;;; runtime cache, not in config-env snapshots.
 
 (require "../prompt.rkt"
          "../exec/session-hook.rkt")
 
 (provide
  prompt-context?
+
+ ;; styled output values
+ prompt-rgb
+ prompt-rgb?
+ prompt-rgb-r
+ prompt-rgb-g
+ prompt-rgb-b
+ prompt-color?
+ prompt-segment
+ prompt-segment?
+ prompt-segment-text
+ prompt-segment-fg
+ prompt-segment-bg
+ prompt-segment-attrs
+ prompt-output?
 
  ;; combinators
  prompt-text
@@ -28,6 +48,8 @@
  prompt-map
  prompt-wrap
  prompt-format
+ prompt-color
+ prompt-style
 
  ;; state readers
  prompt-cwd

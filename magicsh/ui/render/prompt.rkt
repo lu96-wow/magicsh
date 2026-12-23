@@ -2,15 +2,18 @@
 
 ;;; magicsh/ui/render/prompt.rkt - prompt output normalization
 ;;;
-;;; Prompt generators return strings.  A generated string may contain ANSI
-;;; SGR sequences; those are parsed here into semantic faces before display.
-;;; This module stays pure and never evaluates user prompt generators.
+;;; Prompt generators return a string, a prompt-segment, or a list of those.
+;;; Plain strings may contain ANSI SGR sequences; prompt-segments carry
+;;; semantic colors (including custom RGB) directly.  Everything is converted
+;;; into a styled-line here; this module stays pure and never evaluates user
+;;; prompt generators.
 
 (require racket/string
+         "../../prompt.rkt"
          "styled.rkt")
 
 (provide
- prompt-string->styled-line
+ prompt-output->styled-line
  ansi->styled-line)
 
 ;; ── style state shared by ANSI conversion ─────────────────────────────
@@ -196,11 +199,36 @@
     (error who "prompt must be a single line"))
   l)
 
-(define (prompt-string->styled-line s)
-  (unless (string? s)
-    (error 'prompt-string->styled-line "prompt generator must return a string, got: ~s" s))
+(define (plain-string->styled-line s)
+  (if (string-contains? s "\u001b")
+      (ansi->styled-line s)
+      (styled-line-from-string s #f)))
+
+(define (styled-prompt-color c)
+  (cond
+    [(prompt-rgb? c) (rgb (prompt-rgb-r c) (prompt-rgb-g c) (prompt-rgb-b c))]
+    [else c]))
+
+(define (prompt-segment->styled-line seg)
+  (define fg (styled-prompt-color (prompt-segment-fg seg)))
+  (define bg (styled-prompt-color (prompt-segment-bg seg)))
+  (define attrs (prompt-segment-attrs seg))
+  (define face*
+    (and (or fg bg (pair? attrs))
+         (make-face #:fg fg #:bg bg #:attrs attrs)))
+  (styled-line-from-string (prompt-segment-text seg) face*))
+
+(define (prompt-output->styled-line out)
   (define l
-    (if (string-contains? s "\u001b")
-        (ansi->styled-line s)
-        (styled-line-from-string s #f)))
-  (ensure-single-line 'prompt-string->styled-line l))
+    (cond
+      [(string? out) (plain-string->styled-line out)]
+      [(prompt-segment? out) (prompt-segment->styled-line out)]
+      [(list? out)
+       (for/fold ([acc (styled-line-empty)])
+                 ([piece (in-list out)])
+         (styled-line-append acc (prompt-output->styled-line piece)))]
+      [else
+       (error 'prompt-output->styled-line
+              "prompt generator must return a string, prompt-segment, or list of outputs, got: ~s"
+              out)]))
+  (ensure-single-line 'prompt-output->styled-line l))

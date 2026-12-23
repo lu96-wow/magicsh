@@ -712,15 +712,18 @@ magicsh 里“env”不是单一对象，而是按快照/运行态/宿主角逐�
     session 的 prompt register，否则内置默认；generator 异常回退默认 prompt
   - `display-profile` 可 overlay：theme/prompt/keymap/input-modes/commands
   - `prompt.rkt` + `repl/prompt-api.rkt`：prompt 不是模板/转义语言。
-    每个 prompt 是 Racket 函数 `(prompt-context -> string)`，在显示前由
-    `ui/core/prompt-sync.rkt` 构造不可变上下文并求值。上下文含 mode/cwd/
-    previous-cwd/status/shell-name/user/host/now/config-env/runtime-env/session；
-    基本函数 `prompt-cwd`/`prompt-cwd-short`/`prompt-status`/`prompt-var` 等 +
-    组合子 `prompt-text`/`prompt-concat`/`prompt-join`/`prompt-if`/`prompt-when`/
-    `prompt-map`/`prompt-wrap`/`prompt-format`。可在 `~/.config/magic/boot-r` 用
-    `set-shell-prompt!` / `set-repl-prompt!` / `set-prompt!` 安装；closure 存在
-    racket-context 运行期 cache，不进 config-env/快照。`prompt-run/string` 可
-    同步捕获 shell s-exp 输出（不提交其状态变更）。
+    每个 prompt 是 Racket 函数 `(prompt-context -> prompt-output)`，在显示前由
+    `ui/core/prompt-sync.rkt` 构造不可变上下文并求值。`prompt-output` 可以是
+    字符串、`prompt-segment`（支持 `#:fg`/`#:bg` 自定义 RGB 颜色及 attrs），或
+    它们的列表；`prompt-color`/`prompt-style` 可给整段输出着色，组合子保留
+    分段结构。上下文含 mode/cwd/previous-cwd/status/shell-name/user/host/now/
+    config-env/runtime-env/session；基本函数 `prompt-cwd`/`prompt-cwd-short`/
+    `prompt-status`/`prompt-var` 等 + 组合子 `prompt-text`/`prompt-concat`/
+    `prompt-join`/`prompt-if`/`prompt-when`/`prompt-map`/`prompt-wrap`/
+    `prompt-format`。可在 `~/.config/magic/boot-r` 用 `set-shell-prompt!` /
+    `set-repl-prompt!` / `set-prompt!` 安装；closure 存在 racket-context 运行期
+    cache，不进 config-env/快照。`prompt-run/string` 可同步捕获 shell s-exp
+    输出（不提交其状态变更）。
   - profile `commands` 支持按 symbol 覆盖按键/UI 命令
   - 不存在通用 event/effect 协议或 effect 解释器
 - 纯渲染与显示工具：

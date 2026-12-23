@@ -554,7 +554,7 @@ output/sink.rkt : ops->bytes / write-ops!  （唯一 op IR -> ANSI 字节点）
 
 - 纯数据、可 `display-profile-overlay`，独立于 `config-env`（但同属 session 级配置）。
 - `ui/profile/profile-view.rkt` 解析：profile keymap = 默认 layered keymap + profile layers；
-  theme role/token → face；prompt generator（`prompt-context -> string`）→ styled-line；
+  theme role/token → face；prompt generator（`prompt-context -> prompt-output`）→ styled-line；
   `commands` 支持按 symbol 覆盖按键/UI 命令。
 - 默认 `shell` / `repl` 输入模式、keymap、主题（default/bright/mono/solarized）
   都是默认 profile 的一部分，而不是硬编码分支。
@@ -563,10 +563,12 @@ output/sink.rkt : ops->bytes / write-ops!  （唯一 op IR -> ANSI 字节点）
   session/run-string）、generator registry（racket-context runtime cache，不进快照）
   及 `prompt-cwd`/`prompt-status`/`prompt-var` 等状态读取函数和 `prompt-text`/
   `prompt-concat`/`prompt-join`/`prompt-if`/`prompt-when`/`prompt-map`/
-  `prompt-wrap`/`prompt-format` 组合子。`repl/prompt-api.rkt` 注入
+  `prompt-wrap`/`prompt-format` 组合子，以及 `prompt-rgb`/`prompt-segment`/
+  `prompt-color`/`prompt-style` 分段 RGB 着色 API（`prompt-output` = 字符串、
+  带自定义 RGB fg/bg 的 segment，或它们的列表）。`repl/prompt-api.rkt` 注入
   `set-shell-prompt!`/`set-repl-prompt!`/`set-prompt!` 与 `prompt-run/string`；
   `ui/core/prompt-sync.rkt` 在显示前构造上下文并求值，异常时回退内置默认。
-  `ui/render/prompt.rkt` 只把生成字符串（可选 ANSI）归一化为 styled-line。
+  `ui/render/prompt.rkt` 把生成输出（字符串/ANSI/分段）归一化为 styled-line。
 
 ### 8.5 集中设置（`settings.rkt`）
 

@@ -64,7 +64,7 @@
   (check-equal? (face-fg (resolve-theme-face profile 'prompt)) 'blue)
   ;; `default token resolves to the default-theme face for that role
   (check-true (face? (resolve-theme-face default-display-profile 'accent)))
-  (define ansi (prompt-string->styled-line "\u001b[31mX\u001b[0m "))
+  (define ansi (prompt-output->styled-line "\u001b[31mX\u001b[0m "))
   (check-equal? (styled-line-text ansi) "X ")
   (check-true (vector? (styled-line-faces ansi)))
   (check-equal? (face-fg (styled-line-face ansi 0)) 'red)

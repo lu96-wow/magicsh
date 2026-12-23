@@ -151,8 +151,8 @@
 (define (evaluate-prompt-generator gen ctx fallback-gen)
   (with-handlers
       ([exn? (λ (_e)
-               (prompt-string->styled-line (fallback-gen ctx)))])
-    (prompt-string->styled-line (gen ctx))))
+               (prompt-output->styled-line (fallback-gen ctx)))])
+    (prompt-output->styled-line (gen ctx))))
 
 (define (profile-prompt-line profile ctx theme)
   (define mode (prompt-context-mode ctx))
@@ -160,8 +160,6 @@
   (define line
     (evaluate-prompt-generator gen ctx (default-prompt-generator mode)))
   (define face (prompt-role-face theme mode))
-  (if (styled-line-faces line)
-      line
-      (styled-line-fill (styled-line-from-string (styled-line-text line) #f)
-                        0 (styled-line-length line)
-                        face)))
+  ;; Unstyled positions inherit the active prompt role face; explicitly
+  ;; colored segments keep their own faces.
+  (styled-line-map-faces line (λ (f _i _ch) (or f face))))

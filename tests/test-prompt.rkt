@@ -28,7 +28,10 @@
          "../magicsh/ui/core/controller.rkt"
          "../magicsh/ui/core/input-view.rkt"
          "../magicsh/ui/core/state.rkt"
-         "../magicsh/ui/render/styled.rkt")
+         "../magicsh/ui/render/op.rkt"
+         "../magicsh/ui/render/prompt.rkt"
+         "../magicsh/ui/render/styled.rkt"
+         "../magicsh/output/sink.rkt")
 
 (define no-mods (tui:mods #f #f #f))
 (define ctrl-mods (tui:mods #t #f #f))
@@ -65,6 +68,19 @@
    #:host (make-host (λ (_argv _env _cwd _io) 0))
    #:io (io-ports (open-input-string "") out err)))
 
+(define (sample-prompt-context)
+  (define cfg (config-env-set-var default-config-env "TAG" "abc"))
+  (define rt (initial-runtime-env
+              #:cwd "/home/me/work"
+              #:previous-cwd "/home/me"
+              #:status 7
+              #:env (hash "HOME" "/home/me"
+                          "USER" "me"
+                          "HOSTNAME" "box")))
+  (prompt-context 'shell "/home/me/work" "/home/me" 7 "magicsh"
+                  "me" "box" (seconds->date 0 #f)
+                  cfg rt #f #f))
+
 (define (make-ui-from-session sess profile)
   (define caps
     (make-ui-capabilities
@@ -94,18 +110,7 @@
   (values st ctx))
 
 (test-case "prompt context helpers and combinators are pure"
-  (define cfg (config-env-set-var default-config-env "TAG" "abc"))
-  (define rt (initial-runtime-env
-              #:cwd "/home/me/work"
-              #:previous-cwd "/home/me"
-              #:status 7
-              #:env (hash "HOME" "/home/me"
-                          "USER" "me"
-                          "HOSTNAME" "box")))
-  (define ctx
-    (prompt-context 'shell "/home/me/work" "/home/me" 7 "magicsh"
-                    "me" "box" (seconds->date 0 #f)
-                    cfg rt #f #f))
+  (define ctx (sample-prompt-context))
   (check-equal? (prompt-cwd ctx) "/home/me/work")
   (check-equal? (prompt-cwd-short ctx) "~/work")
   (check-equal? (prompt-cwd-base ctx) "work")
@@ -133,6 +138,58 @@
   (check-equal? ((prompt-wrap "<" ">" prompt-host) ctx) "<box>")
   (check-equal? ((prompt-format "~a@~a" prompt-user prompt-host) ctx)
                 "me@box"))
+
+(test-case "prompt segments carry per-segment RGB color and compose"
+  (define ctx (sample-prompt-context))
+  (define red (prompt-rgb 255 0 0))
+  (define blue (prompt-rgb 0 0 255))
+  (check-true (prompt-rgb? red))
+  (check-equal? (prompt-rgb-r red) 255)
+  (check-equal? (prompt-rgb-g red) 0)
+  (check-equal? (prompt-rgb-b red) 0)
+  (check-exn exn? (λ () (prompt-rgb 256 0 0)))
+  (check-exn exn? (λ () (prompt-rgb -1 0 0)))
+  (define seg-a (prompt-segment "A" #:fg red))
+  (define seg-b (prompt-segment "B" #:fg blue #:bg (prompt-rgb 10 20 30)
+                                 #:attrs '(bold)))
+  (check-true (prompt-segment? seg-a))
+  (check-equal? (prompt-segment-text seg-a) "A")
+  (check-equal? (prompt-segment-fg seg-a) red)
+  (check-equal? (prompt-segment-bg seg-b) (prompt-rgb 10 20 30))
+  (check-equal? (prompt-segment-attrs seg-b) '(bold))
+  (check-true (prompt-output? (list seg-a "x" (list seg-b))))
+  (check-false (prompt-output? (list seg-a 123)))
+  ;; Concatenation preserves segmented output when any part is styled.
+  (check-equal? ((prompt-concat seg-a (prompt-text "-") seg-b) ctx)
+                (list seg-a "-" seg-b))
+  (check-equal? ((prompt-join ":" (prompt-color red (prompt-text "a"))
+                              (prompt-color blue (prompt-text "b"))) ctx)
+                (list (prompt-segment "a" #:fg red)
+                      ":"
+                      (prompt-segment "b" #:fg blue)))
+  ;; Styling an existing segment overrides/extends its face.
+  (define styled
+    ((prompt-style (prompt-segment "x" #:fg red) #:bg blue #:attrs '(bold)) ctx))
+  (check-equal? styled
+                (list (prompt-segment "x" #:fg red #:bg blue #:attrs '(bold))))
+  ;; Normalization converts RGB segments into semantic faces.
+  (define line
+    (prompt-output->styled-line
+     (list (prompt-segment "A" #:fg red #:bg blue #:attrs '(bold))
+           (prompt-segment "B" #:fg (prompt-rgb 1 2 3)))))
+  (check-equal? (styled-line-text line) "AB")
+  (check-equal? (face-fg (styled-line-face line 0)) (rgb 255 0 0))
+  (check-equal? (face-bg (styled-line-face line 0)) (rgb 0 0 255))
+  (check-equal? (face-attrs (styled-line-face line 0)) '(bold))
+  (check-equal? (face-fg (styled-line-face line 1)) (rgb 1 2 3))
+  (define sgr (bytes->string/utf-8
+               (ops->bytes
+                (list (op-styled-text "A" (styled-line-face line 0))))))
+  (check-true (string-contains? sgr "38;2;255;0;0"))
+  (check-true (string-contains? sgr "48;2;0;0;255"))
+  (check-exn exn?
+             (λ () (prompt-output->styled-line
+                    (prompt-segment "a\nb")))))
 
 (test-case "prompt generators are stored in racket-context runtime cache"
   (define rctx (make-racket-context))
@@ -192,6 +249,31 @@
       (check-equal? (styled-line-text (input-view-prompt-line (ui-state-input st6)))
                     "me|box|/tmp|0|tag $ "))
 
+    (λ () (delete-directory/files dir))))
+
+(test-case "boot-r prompt segments render custom RGB faces"
+  (define dir (make-temp-dir))
+  (dynamic-wind
+    void
+    (λ ()
+      (write-file
+       (boot-r-path dir)
+       (string-append
+        "(set-shell-prompt!\n"
+        "  (prompt-concat\n"
+        "    (prompt-segment \"M\" #:fg (prompt-rgb 255 128 0))\n"
+        "    (prompt-text \":\")\n"
+        "    (prompt-color (prompt-rgb 0 200 255) prompt-cwd-short)\n"
+        "    (prompt-text \" $ \")))\n"))
+      (define sess0 (make-test-session))
+      (define-values (sess1 _result)
+        (load-startup-config sess0 #:config-dir dir))
+      (define-values (st0 _ctx0) (make-ui-from-session sess1 default-display-profile))
+      (define line (input-view-prompt-line (ui-state-input st0)))
+      (check-equal? (styled-line-text line) "M:~/sub $ ")
+      (check-equal? (face-fg (styled-line-face line 0)) (rgb 255 128 0))
+      (check-true (face? (styled-line-face line 1)))
+      (check-equal? (face-fg (styled-line-face line 2)) (rgb 0 200 255)))
     (λ () (delete-directory/files dir))))
 
 (test-case "prompt-run/string captures shell s-expression stdout"

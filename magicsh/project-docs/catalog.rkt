@@ -830,15 +830,57 @@
    "prompt-context?"
    (api-doc "prompt-context?" "(prompt-context? v)" "Return #t when v is the immutable prompt-context snapshot passed to prompt generators.")
 
+   "prompt-rgb"
+   (api-doc "prompt-rgb" "(prompt-rgb r g b)" "Construct a custom RGB color (components 0..255) for a prompt segment."
+            #:examples '("(prompt-rgb 255 128 0)"))
+
+   "prompt-rgb?"
+   (api-doc "prompt-rgb?" "(prompt-rgb? v)" "Return #t when v is a prompt RGB color value.")
+
+   "prompt-rgb-r"
+   (api-doc "prompt-rgb-r" "(prompt-rgb-r c)" "Return the red channel (0..255) of a prompt RGB color.")
+
+   "prompt-rgb-g"
+   (api-doc "prompt-rgb-g" "(prompt-rgb-g c)" "Return the green channel (0..255) of a prompt RGB color.")
+
+   "prompt-rgb-b"
+   (api-doc "prompt-rgb-b" "(prompt-rgb-b c)" "Return the blue channel (0..255) of a prompt RGB color.")
+
+   "prompt-color?"
+   (api-doc "prompt-color?" "(prompt-color? v)" "Return #t when v is a valid prompt color (#f, prompt-rgb, color symbol, or 0..255 index).")
+
+   "prompt-segment"
+   (api-doc "prompt-segment" "(prompt-segment text #:fg color #:bg color #:attrs attrs)" "Construct one styled prompt segment with optional foreground/background color (including custom RGB) and face attributes."
+            #:examples '("(prompt-segment \"magicsh\" #:fg (prompt-rgb 255 128 0))")
+            #:see-also '("prompt-rgb" "prompt-color" "prompt-style"))
+
+   "prompt-segment?"
+   (api-doc "prompt-segment?" "(prompt-segment? v)" "Return #t when v is a prompt-segment value.")
+
+   "prompt-segment-text"
+   (api-doc "prompt-segment-text" "(prompt-segment-text seg)" "Return the text string of a prompt segment.")
+
+   "prompt-segment-fg"
+   (api-doc "prompt-segment-fg" "(prompt-segment-fg seg)" "Return the foreground color of a prompt segment.")
+
+   "prompt-segment-bg"
+   (api-doc "prompt-segment-bg" "(prompt-segment-bg seg)" "Return the background color of a prompt segment.")
+
+   "prompt-segment-attrs"
+   (api-doc "prompt-segment-attrs" "(prompt-segment-attrs seg)" "Return the face attribute symbols of a prompt segment.")
+
+   "prompt-output?"
+   (api-doc "prompt-output?" "(prompt-output? v)" "Return #t when v is a valid prompt output (string, prompt-segment, or list of outputs).")
+
    "prompt-text"
-   (api-doc "prompt-text" "(prompt-text s)" "Return a prompt function that always returns string S.")
+   (api-doc "prompt-text" "(prompt-text s)" "Return a prompt function that always returns plain string S.")
 
    "prompt-concat"
-   (api-doc "prompt-concat" "(prompt-concat part ...)" "Return a prompt function concatenating the results of PART functions or literal values."
-            #:examples '("(prompt-concat (prompt-text \"magicsh:\") prompt-cwd-short (prompt-text \" $ \"))"))
+   (api-doc "prompt-concat" "(prompt-concat part ...)" "Return a prompt function concatenating PART functions or literal values; segmented parts are preserved as a list of segments while all-plain parts return a string."
+            #:examples '("(prompt-concat (prompt-segment \"magicsh\" #:fg (prompt-rgb 255 128 0)) (prompt-text \":\") prompt-cwd-short)"))
 
    "prompt-join"
-   (api-doc "prompt-join" "(prompt-join sep part ...)" "Return a prompt function joining evaluated parts with SEP.")
+   (api-doc "prompt-join" "(prompt-join sep part ...)" "Return a prompt function joining evaluated parts with SEP, preserving segmented outputs.")
 
    "prompt-if"
    (api-doc "prompt-if" "(prompt-if pred then else)" "Return a prompt function choosing THEN or ELSE by evaluating PRED on the prompt-context.")
@@ -853,9 +895,18 @@
    (api-doc "prompt-wrap" "(prompt-wrap pre post part)" "Return a prompt function wrapping PART output with PRE and POST.")
 
    "prompt-format"
-   (api-doc "prompt-format" "(prompt-format fmt part ...)" "Return a prompt function formatting evaluated PART values with Racket format string FMT."
+   (api-doc "prompt-format" "(prompt-format fmt part ...)" "Return a prompt function formatting evaluated PART values with Racket format string FMT as a plain string."
             #:examples '("(prompt-format \"~a@~a \" prompt-user prompt-host)"))
 
+   "prompt-color"
+   (api-doc "prompt-color" "(prompt-color fg part)" "Return a prompt function applying foreground color FG to all pieces produced by PART, preserving segmentation."
+            #:examples '("(prompt-color (prompt-rgb 0 200 255) prompt-cwd-short)")
+            #:see-also '("prompt-style" "prompt-segment" "prompt-rgb"))
+
+   "prompt-style"
+   (api-doc "prompt-style" "(prompt-style part #:fg color #:bg color #:attrs attrs)" "Return a prompt function applying foreground/background color and attributes to all pieces produced by PART."
+            #:examples '("(prompt-style prompt-cwd-short #:fg (prompt-rgb 0 200 255) #:attrs '(bold))")
+            #:see-also '("prompt-color" "prompt-segment"))
    "prompt-cwd"
    (api-doc "prompt-cwd" "(prompt-cwd ctx)" "Return the full current working directory string.")
 
@@ -1050,23 +1101,28 @@
    "magicsh-prompt"
    (topic-doc
     "magicsh-prompt"
-    "Prompt generators: a prompt is a Racket function (prompt-context -> string)."
+    "Prompt generators: a prompt is a Racket function (prompt-context -> prompt-output)."
     (list (cons section-description
                 (list "Prompt is not an escape/template language: compose Racket functions instead."
+                      "A prompt-output is a string, a prompt-segment, or a list of outputs."
+                      "Each prompt-segment can carry a custom RGB foreground/background color and face attributes."
                       "A generator receives an immutable prompt-context snapshot (mode, cwd, previous-cwd,"
                       "  status, shell-name, user, host, now, config-env, runtime-env, session)."
                       "State readers: prompt-cwd, prompt-cwd-short, prompt-cwd-base, prompt-status, prompt-var, ..."
-                      "Combinators: prompt-text, prompt-concat, prompt-join, prompt-if, prompt-when, prompt-map, prompt-wrap, prompt-format."
+                      "Combinators: prompt-text, prompt-concat, prompt-join, prompt-if, prompt-when, prompt-map, prompt-wrap, prompt-format, prompt-color, prompt-style."
                       "Install from ~/.config/magic/boot-r with set-shell-prompt! / set-repl-prompt! / set-prompt!."
                       "Generators live in racket-context runtime state, not in config-env snapshots."
                       "prompt-run/string synchronously captures a shell s-expression result; its state changes are not committed."))
           (cons section-examples
                 (list ";; ~/.config/magic/boot-r"
                       "(define my-prompt"
-                      "  (prompt-concat (prompt-text \"magicsh:\") prompt-cwd-short"
-                      "                 (prompt-when (λ (ctx) (not (zero? (prompt-status ctx))))"
-                      "                              (prompt-map (λ (s) (format \" [~a]\" s)) prompt-status))"
-                      "                 (prompt-text \" $ \")))"
+                      "  (prompt-concat"
+                      "    (prompt-segment \"magicsh\" #:fg (prompt-rgb 255 200 0) #:attrs '(bold))"
+                      "    (prompt-text \":\")"
+                      "    (prompt-color (prompt-rgb 120 200 255) prompt-cwd-short)"
+                      "    (prompt-when (λ (ctx) (not (zero? (prompt-status ctx))))"
+                      "                 (prompt-map (λ (s) (format \" [~a]\" s)) prompt-status))"
+                      "    (prompt-text \" $ \")))"
                       "(set-shell-prompt! my-prompt)"
                       "(set-repl-prompt! (prompt-format \"magicsh(repl)> \"))"))))
 

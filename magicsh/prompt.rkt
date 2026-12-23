@@ -4,17 +4,18 @@
 ;;;
 ;;; A prompt is a Racket function:
 ;;;
-;;;     prompt-context -> string
+;;;     prompt-context -> prompt-output
 ;;;
-;;; It is evaluated by the UI prompt sync immediately before the prompt is
-;;; displayed.  There is no prompt escape/template language: users compose
-;;; these functions with ordinary Racket and the small set of helpers below.
+;;; A prompt-output is a plain string, a prompt-segment (text + optional
+;;; foreground/background RGB color and attributes), or a list of outputs.
+;;; Combinators preserve segmentation, so colored pieces can be composed with
+;;; ordinary Racket functions and mixed with plain text.
 ;;;
-;;; Prompt generators are closures, so they live in racket-context's runtime
-;;; cache (session-local, never snapshotted and never stored in config-env).
-;;; A generator may read the immutable prompt-context snapshot, including the
-;;; config-env/runtime-env and full session, to use magicsh environment and
-;;; shell s-expression APIs.
+;;; There is no prompt escape/template language.  Prompt generators are
+;;; closures and live in racket-context's runtime cache (session-local, never
+;;; snapshotted and never stored in config-env).  A generator may read the
+;;; immutable prompt-context snapshot, including config-env/runtime-env and
+;;; the full session, to use magicsh environment and shell s-expression APIs.
 
 (require racket/date
          racket/path
@@ -26,6 +27,19 @@
 
 (provide
  (struct-out prompt-context)
+ prompt-rgb
+ prompt-rgb?
+ prompt-rgb-r
+ prompt-rgb-g
+ prompt-rgb-b
+ prompt-color?
+ prompt-segment
+ prompt-segment?
+ prompt-segment-text
+ prompt-segment-fg
+ prompt-segment-bg
+ prompt-segment-attrs
+ prompt-output?
  prompt-generator?
  prompt-generator-ref
  prompt-generator-set!
@@ -34,8 +48,7 @@
  default-shell-prompt
  default-repl-prompt
 
- ;; combinators: prompt functions are values; literals are also accepted where
- ;; a helper evaluates a prompt part.
+ ;; combinators
  prompt-text
  prompt-concat
  prompt-join
@@ -44,6 +57,8 @@
  prompt-map
  prompt-wrap
  prompt-format
+ prompt-color
+ prompt-style
 
  ;; state readers
  prompt-cwd
@@ -77,6 +92,99 @@
    session         ; session or #f
    run-string)     ; (spec -> string) or #f; captured shell-s-exp runner
   #:transparent)
+
+;; ── styled prompt output ──────────────────────────────────────────────
+
+;; RGB color for one prompt segment.  Components are checked in the public
+;; constructor; `prompt-rgb?` values are converted to UI faces at display time.
+(struct prompt-rgb-value (r g b) #:transparent)
+
+(define (prompt-rgb r g b)
+  (unless (and (exact-integer? r) (<= 0 r 255)
+               (exact-integer? g) (<= 0 g 255)
+               (exact-integer? b) (<= 0 b 255))
+    (error 'prompt-rgb
+           "RGB components must be exact integers in 0..255, got: ~s ~s ~s"
+           r g b))
+  (prompt-rgb-value r g b))
+
+(define (prompt-rgb? v) (prompt-rgb-value? v))
+(define prompt-rgb-r prompt-rgb-value-r)
+(define prompt-rgb-g prompt-rgb-value-g)
+(define prompt-rgb-b prompt-rgb-value-b)
+
+;; A color may be #f, prompt-rgb, a theme color symbol, or a 0..255 color
+;; index; these are normalized to semantic faces by ui/render/prompt.rkt.
+(define (prompt-color? v)
+  (or (not v)
+      (prompt-rgb? v)
+      (symbol? v)
+      (and (exact-integer? v) (<= 0 v 255))))
+
+(define (check-prompt-color who v)
+  (unless (prompt-color? v)
+    (error who
+           "color must be #f, prompt-rgb, symbol, or 0..255 integer, got: ~s"
+           v))
+  v)
+
+(struct prompt-segment-value (text fg bg attrs) #:transparent)
+
+(define (check-prompt-attrs who attrs)
+  (unless (and (list? attrs) (andmap symbol? attrs))
+    (error who "attrs must be a list of symbols, got: ~s" attrs))
+  attrs)
+
+(define (prompt-segment text
+                       #:fg [fg #f]
+                       #:bg [bg #f]
+                       #:attrs [attrs '()])
+  (unless (string? text)
+    (error 'prompt-segment "text must be a string, got: ~s" text))
+  (check-prompt-color 'prompt-segment fg)
+  (check-prompt-color 'prompt-segment bg)
+  (check-prompt-attrs 'prompt-segment attrs)
+  (prompt-segment-value text fg bg attrs))
+
+(define (prompt-segment? v) (prompt-segment-value? v))
+(define prompt-segment-text prompt-segment-value-text)
+(define prompt-segment-fg prompt-segment-value-fg)
+(define prompt-segment-bg prompt-segment-value-bg)
+(define prompt-segment-attrs prompt-segment-value-attrs)
+
+(define (prompt-output? v)
+  (cond
+    [(or (string? v) (prompt-segment? v)) #t]
+    [(list? v) (andmap prompt-output? v)]
+    [else #f]))
+
+(define (scalar->string v)
+  (cond
+    [(string? v) v]
+    [(bytes? v) (bytes->string/utf-8 v #\uFFFD)]
+    [(symbol? v) (symbol->string v)]
+    [else (format "~a" v)]))
+
+(define (coerce-output who v)
+  (cond
+    [(or (string? v) (prompt-segment? v)) v]
+    [(list? v)
+     (unless (prompt-output? v)
+       (error who "invalid prompt output: ~s" v))
+     v]
+    [else (scalar->string v)]))
+
+(define (flatten-output v)
+  (cond
+    [(list? v) (append-map flatten-output v)]
+    [else (list v)]))
+
+(define (output->text v)
+  (cond
+    [(string? v) v]
+    [(prompt-segment? v) (prompt-segment-text v)]
+    [(list? v) (apply string-append (map output->text v))]
+    [else (scalar->string v)]))
 
 ;; ── generator registry (racket-context runtime cache) ─────────────────
 
@@ -131,20 +239,23 @@
 
 ;; ── value/part helpers ────────────────────────────────────────────────
 
-(define (stringify-value v)
-  (cond
-    [(string? v) v]
-    [(bytes? v) (bytes->string/utf-8 v #\uFFFD)]
-    [(symbol? v) (symbol->string v)]
-    [else (format "~a" v)]))
-
 (define (eval-part part ctx)
   (if (procedure? part)
       (part ctx)
       part))
 
+(define (part->output part ctx)
+  (coerce-output 'prompt (eval-part part ctx)))
+
 (define (part->string part ctx)
-  (stringify-value (eval-part part ctx)))
+  (output->text (part->output part ctx)))
+
+(define (format-value v)
+  (cond
+    [(or (string? v) (number? v) (symbol? v) (char? v) (boolean? v)) v]
+    [(prompt-segment? v) (prompt-segment-text v)]
+    [(list? v) (output->text v)]
+    [else v]))
 
 ;; ── combinators ───────────────────────────────────────────────────────
 
@@ -155,25 +266,34 @@
 
 (define (prompt-concat . parts)
   (λ (ctx)
-    (apply string-append
-           (for/list ([p (in-list parts)])
-             (part->string p ctx)))))
+    (define vals
+      (for/list ([p (in-list parts)])
+        (part->output p ctx)))
+    (cond
+      [(andmap string? vals) (apply string-append vals)]
+      [else (append-map flatten-output vals)])))
 
 (define (prompt-join sep . parts)
   (unless (string? sep)
     (error 'prompt-join "separator must be a string, got: ~s" sep))
   (λ (ctx)
-    (string-join
-     (for/list ([p (in-list parts)])
-       (part->string p ctx))
-     sep)))
+    (define vals
+      (for/list ([p (in-list parts)])
+        (part->output p ctx)))
+    (cond
+      [(andmap string? vals) (string-join vals sep)]
+      [else
+       (append*
+        (for/list ([v (in-list vals)] [i (in-naturals)])
+          (append (if (zero? i) '() (list sep))
+                  (flatten-output v))))])))
 
 (define (prompt-if pred then else)
   (unless (and (procedure? pred) (procedure-arity-includes? pred 1))
     (error 'prompt-if
            "predicate must be a procedure of one context argument, got: ~s" pred))
   (λ (ctx)
-    (part->string (if (pred ctx) then else) ctx)))
+    (part->output (if (pred ctx) then else) ctx)))
 
 (define (prompt-when pred then [else (prompt-text "")])
   (prompt-if pred then else))
@@ -183,13 +303,17 @@
     (error 'prompt-map
            "transform must be a procedure of one argument, got: ~s" proc))
   (λ (ctx)
-    (stringify-value (proc (eval-part part ctx)))))
+    (coerce-output 'prompt-map (proc (eval-part part ctx)))))
 
 (define (prompt-wrap pre post part)
   (λ (ctx)
-    (string-append (part->string pre ctx)
-                   (part->string part ctx)
-                   (part->string post ctx))))
+    (define vals
+      (list (part->output pre ctx)
+            (part->output part ctx)
+            (part->output post ctx)))
+    (cond
+      [(andmap string? vals) (apply string-append vals)]
+      [else (append-map flatten-output vals)])))
 
 (define (prompt-format fmt . parts)
   (unless (string? fmt)
@@ -197,7 +321,31 @@
   (λ (ctx)
     (apply format fmt
            (for/list ([p (in-list parts)])
-             (if (procedure? p) (p ctx) p)))))
+             (format-value (if (procedure? p) (p ctx) p))))))
+
+(define (prompt-style part #:fg [fg #f] #:bg [bg #f] #:attrs [attrs '()])
+  (check-prompt-color 'prompt-style fg)
+  (check-prompt-color 'prompt-style bg)
+  (check-prompt-attrs 'prompt-style attrs)
+  (λ (ctx)
+    (define out (part->output part ctx))
+    (cond
+      [(and (not fg) (not bg) (null? attrs)) out]
+      [else
+       (for/list ([piece (in-list (flatten-output out))])
+         (cond
+           [(string? piece)
+            (prompt-segment piece #:fg fg #:bg bg #:attrs attrs)]
+           [else
+            (prompt-segment (prompt-segment-text piece)
+                            #:fg (or fg (prompt-segment-fg piece))
+                            #:bg (or bg (prompt-segment-bg piece))
+                            #:attrs (remove-duplicates
+                                     (append (prompt-segment-attrs piece) attrs)))]))])))
+
+(define (prompt-color fg part)
+  (check-prompt-color 'prompt-color fg)
+  (prompt-style part #:fg fg))
 
 ;; ── state readers ─────────────────────────────────────────────────────
 
@@ -222,7 +370,7 @@
   (cond
     [(not v) #f]
     [(string? v) v]
-    [else (stringify-value v)]))
+    [else (scalar->string v)]))
 
 (define (home-dir ctx)
   (define h (shell-var-string (prompt-context-config-env ctx)
