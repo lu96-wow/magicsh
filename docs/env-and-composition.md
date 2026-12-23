@@ -351,6 +351,49 @@ Composing shell syntax inside `define-sh`:
 - They synchronize config-env/runtime-env and return status or captured stdout.
 - `sh-run/string` captures stdout; stderr follows normal io rules.
 
+### 5.4 Higher-order composition: retry any computation
+
+Because `sh-comp` is a value, ordinary Racket higher-order functions compose
+new control flow. This `retry` combinator uses `sh-bind` recursively to run a
+computation up to `n` times:
+
+```racket
+(define (retry n comp)
+  (sh-bind comp
+           (λ (status)
+             (cond
+               [(zero? status) (sh-cmd "true")]
+               [(<= n 1)       (sh-cmd "false")]
+               [else           (retry (sub1 n) comp)]))))
+
+(define-sh (wait-for-cache)
+  (retry 3 (sh-cmd "test" "-f" "/tmp/cache.json")))
+(bind-shell-command "wait-for-cache" wait-for-cache)
+```
+
+### 5.5 A real composition: branching, piping, and shell-syntax bridge
+
+This command combines typed parameters, `sh-bind` status branching, `sh-pipe`
+stages, and `sh-parse`/`sh-quote` for a shell-syntax error path:
+
+```racket
+(define-sh (scan (phrase string #:positional? #t)
+                 (dir path #:positional? #t #:default ".")
+                 (max integer #:long "max" #:default 10))
+  (sh-seq
+   (sh-cmd "echo" (format "scanning ~a under ~a" phrase dir))
+   (sh-bind
+    (sh-cmd "test" "-d" dir)
+    (λ (status)
+      (if (zero? status)
+          (sh-pipe
+           (sh-cmd "grep" "-R" "-n" "--" phrase dir)
+           (sh-cmd "head" "-n" (number->string max)))
+          (sh-parse "echo ~a >&2; false"
+                    (sh-quote (format "not a directory: ~a" dir))))))))
+(bind-shell-command "scan" scan)
+```
+
 ---
 
 ## 6. Prompt Is a Function over the Session Environment
@@ -572,7 +615,96 @@ You can also build a complete env purely without touching the current session, t
 
 ---
 
-## 9. Design Boundaries in One Summary
+## 9. Composition Showcase: Command Packs as Envs
+
+An `env` is not just a variable table: it bundles vars, exports, options,
+command definitions (`sh-def` / shell functions / aliases / compositions), and
+shell bindings. That means an entire command library can be built as a pure
+value, saved to a file, combined with other libraries, sliced, or reduced with
+tombstones.
+
+```racket
+;; Build a reusable "ops" command pack purely from env-empty
+(define ops-pack
+  (let* ([e0 (env-empty)]
+         [e1 (env-set-exported-var e0 "DEPLOY_ROOT" "/srv/app")]
+         [e2 (env-define-sh
+              e1
+              '(deploy-check (service string #:positional? #t))
+              '(sh-seq
+                (sh-cmd "echo" (format "checking ~a" service))
+                (sh-parse "printf 'alpha\\nbeta\\n' | grep -F -- ~a"
+                          (sh-quote service))))]
+         [e3 (env-bind-shell-command e2 "deploy-check" 'deploy-check)]
+         [e4 (env-define-sh
+              e3
+              '(release (version string #:positional? #t))
+              '(sh-seq
+                (sh-cmd "deploy-check" "api")
+                (sh-cmd "echo" (format "releasing ~a" version))))]
+         [e5 (env-bind-shell-command e4 "release" 'release)])
+    e5))
+
+;; Treat profiles as values; env-add is right-biased
+(define base-env
+  (env-add (env-empty)
+           (env-set-exported-var (env-empty) "PROJECT" "magicsh")
+           ops-pack))
+
+(define debug-env
+  (env-add base-env
+           (env-set-exported-var (env-empty) "DEBUG" "1")
+           (env-set-option (env-empty) 'xtrace #t)))
+
+;; Save and load profiles without touching the current session
+(save-env base-env  "/home/me/.config/magic/base.env")
+(save-env debug-env "/home/me/.config/magic/debug.env")
+
+;; Envs compose as values: load + overlay + apply
+(define merged
+  (env-add (load-env "/home/me/.config/magic/base.env")
+           (load-env "/home/me/.config/magic/debug.env")
+           (current-env)))          ; rightmost wins on conflicts
+(env-use merged)
+
+;; Subtract entries with tombstone semantics
+(define minimal
+  (env-sub (load-env "/home/me/.config/magic/base.env")
+           'binding "release"))
+(env-use minimal)
+
+;; Slice an env into focused pieces
+(define vars-only (env-ref-vars (load-env "/home/me/.config/magic/base.env")))
+(define defs-only (env-ref-repl-func (load-env "/home/me/.config/magic/base.env")))
+(define shell-only (env-ref-shell (load-env "/home/me/.config/magic/base.env")))
+```
+
+A startup profile can select and combine packs in `boot-r`:
+
+```racket
+;; ~/.config/magic/boot-r
+(env-use
+ (env-add
+  (load-env "/home/me/.config/magic/base.env")
+  (load-env "/home/me/.config/magic/work.env")
+  (current-env)))
+```
+
+Why this is powerful:
+
+- **Command libraries are portable values**: definitions + bindings + vars +
+  options travel together in one file.
+- **Profiles are algebra**: `env-add` overlays packs, `env-sub` removes entries
+  with tombstones, and `env-ref-*` extracts focused slices.
+- **Nothing is hidden**: `env-digest` and `env=?` compare snapshots; `env-print`
+  inspects sections; `env-use` is the single explicit point where config is
+  applied to the session.
+- **No accidental side effects**: building, saving, loading, or combining envs
+  never changes cwd, jobs, Racket namespace, or the host process environment.
+
+---
+
+## 10. Design Boundaries in One Summary
 
 - **Configuration and runtime are strictly separated**: `config-env` snapshots are serializable, diffable, and overlayable; cwd/`$?`/jobs/Racket namespace never enter them.
 - **Definition and binding are separate**: REPL definitions and shell names are two layers; bindings can follow redefinitions or capture a frozen version.

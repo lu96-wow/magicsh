@@ -33,7 +33,7 @@ The same input area supports two modes over one shared `session`:
 
 ### 2. A layered, snapshot-able environment model
 
-magicsh does not treat “the environment” as one mutable global table.
+magicsh does not treat "the environment" as one mutable global table.
 
 | Layer | Contents | In config snapshot? |
 |---|---|---|
@@ -186,6 +186,44 @@ up hello
 ;; => "HELLO\n"
 ```
 
+Composition is ordinary Racket over lazy computations. This command branches
+on a filesystem check, then pipes a search into `head`:
+
+```racket
+(define-sh (scan (phrase string #:positional? #t)
+                 (dir path #:positional? #t #:default ".")
+                 (max integer #:long "max" #:default 10))
+  (sh-seq
+   (sh-cmd "echo" (format "scanning ~a under ~a" phrase dir))
+   (sh-bind
+    (sh-cmd "test" "-d" dir)
+    (λ (status)
+      (if (zero? status)
+          (sh-pipe
+           (sh-cmd "grep" "-R" "-n" "--" phrase dir)
+           (sh-cmd "head" "-n" (number->string max)))
+          (sh-parse "echo ~a >&2; false"
+                    (sh-quote (format "not a directory: ~a" dir))))))))
+(bind-shell-command "scan" scan)
+```
+
+Higher-order combinators are just Racket functions over `sh-comp`. For
+example, `retry` composes `sh-bind` recursively to retry any command:
+
+```racket
+(define (retry n comp)
+  (sh-bind comp
+           (λ (status)
+             (cond
+               [(zero? status) (sh-cmd "true")]
+               [(<= n 1)       (sh-cmd "false")]
+               [else           (retry (sub1 n) comp)]))))
+
+(define-sh (wait-for-cache)
+  (retry 3 (sh-cmd "test" "-f" "/tmp/cache.json")))
+(bind-shell-command "wait-for-cache" wait-for-cache)
+```
+
 ### 4. Bridge shell syntax into s-expressions
 
 ```racket
@@ -199,30 +237,72 @@ up hello
 
 `sh-parse` is lazy: parse now, resolve variables/commands/env at execution time. Use `sh-quote` for untrusted values.
 
-### 5. Pure environment algebra
+### 5. Build command packs and treat environments as values
+
+An `env` contains vars, exports, options, command definitions, and shell
+bindings. That means a whole command library can be built purely, saved to a
+file, combined with other libraries, or subtracted without touching the
+current session:
 
 ```racket
-;; Build a new environment without touching the current session
-(define e1
-  (env-set-exported-var (current-env) "PROJECT" "magicsh"))
+;; A reusable "ops" command pack, built purely from env-empty
+(define ops-pack
+  (let* ([e0 (env-empty)]
+         [e1 (env-set-exported-var e0 "DEPLOY_ROOT" "/srv/app")]
+         [e2 (env-define-sh
+              e1
+              '(deploy-check (service string #:positional? #t))
+              '(sh-seq
+                (sh-cmd "echo" (format "checking ~a" service))
+                (sh-parse "printf 'alpha\\nbeta\\n' | grep -F -- ~a"
+                          (sh-quote service))))]
+         [e3 (env-bind-shell-command e2 "deploy-check" 'deploy-check)]
+         [e4 (env-define-sh
+              e3
+              '(release (version string #:positional? #t))
+              '(sh-seq
+                (sh-cmd "deploy-check" "api")
+                (sh-cmd "echo" (format "releasing ~a" version))))]
+         [e5 (env-bind-shell-command e4 "release" 'release)])
+    e5))
 
-(define e2
-  (env-define-sh e1
-    '(repeat (n integer #:positional? #t) text)
-    '(sh-cmd "echo" text)))
+;; Compose profiles as values (right side wins on conflicts)
+(define base-env
+  (env-add (env-empty)
+           (env-set-exported-var (env-empty) "PROJECT" "magicsh")
+           ops-pack))
 
-(define e3
-  (env-bind-shell-command e2 "repeat" 'repeat))
+(define debug-env
+  (env-add base-env
+           (env-set-exported-var (env-empty) "DEBUG" "1")
+           (env-set-option (env-empty) 'xtrace #t)))
 
-;; Apply explicitly
-(env-use e3)
+;; Save/load profiles without changing the session
+(save-env base-env  "/home/me/.config/magic/base.env")
+(save-env debug-env "/home/me/.config/magic/debug.env")
 
-;; Save / load / merge / remove
-(save-env (current-env) "/home/me/.config/magic/env")
-(define saved (load-env "/home/me/.config/magic/env"))
-(define merged (env-add saved (current-env)))
-(define trimmed (env-sub merged 'binding "repeat"))
+;; Loaded envs are normal values: overlay, slice, subtract, then apply
+(define merged
+  (env-add (load-env "/home/me/.config/magic/base.env")
+           (load-env "/home/me/.config/magic/debug.env")
+           (current-env)))
+
+(env-use merged)
+
+;; Remove one binding or a whole definition using tombstones
+(define minimal
+  (env-sub (load-env "/home/me/.config/magic/base.env")
+           'binding "release"))
+(env-use minimal)
+
+;; Extract just variables or just REPL command definitions
+(define vars-only (env-ref-vars (load-env "/home/me/.config/magic/base.env")))
+(define defs-only (env-ref-repl-func (load-env "/home/me/.config/magic/base.env")))
 ```
+
+This is the heart of magicsh's env model: a command pack is data, `env-add`
+composes packs, `env-sub` removes entries with tombstone semantics, and
+`save-env` / `load-env` make those packs portable across sessions.
 
 ### 6. Compose a custom prompt
 
@@ -267,7 +347,13 @@ up hello
 ### Requirements
 
 - Linux (process/signal/terminal backend uses Linux FFI)
-- Racket (`racket` and `raco` available, with the `racket-tui` / `tui` dependency installed)
+- Racket (`racket` and `raco` available)
+- `racket-tui` dependency:
+
+```bash
+raco pkg install racket-tui
+```
+
 - Interactive TUI requires stdin/stdout to be a TTY
 
 ### Build and run
