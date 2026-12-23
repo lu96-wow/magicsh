@@ -13,6 +13,7 @@
          file/sha1
          "command-spec.rkt"
          "config.rkt"
+         "arg-spec.rkt"
          "../ast/io.rkt")
 
 (provide
@@ -106,8 +107,9 @@
     (error 'sexpr->sh-def-source "missing body in ~s" v))
   (unless (symbol? name)
     (error 'sexpr->sh-def-source "name must be symbol: ~s" name))
-  (unless (and (list? params) (andmap symbol? params))
-    (error 'sexpr->sh-def-source "params must be symbols: ~s" params))
+  (unless (and (list? params) (andmap param-decl? params))
+    (error 'sexpr->sh-def-source "params must be parameter declarations: ~s"
+           params))
   (sh-def-source name params (cdr body-entry)))
 
 (define (command-spec->sexpr spec)

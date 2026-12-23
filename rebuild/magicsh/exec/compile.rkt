@@ -14,6 +14,7 @@
          racket/set
          "../env/command-spec.rkt"
          "../env/config.rkt"
+         "../env/arg-spec.rkt"
          "../env/runtime.rkt"
          "../env/effective.rkt"
          "../racket/context.rkt"
@@ -80,7 +81,15 @@
 
 ;; ── sh-def compilation ────────────────────────────────────────────────
 
-(define (sh-def-expression src)
+(define (sh-def-arg-specs src rctx)
+  (define params (sh-def-source-params src))
+  (define cache-key (list 'sh-def-arg-specs params))
+  (or (racket-context-cache-ref rctx cache-key #f)
+      (let ([specs (parse-param-specs params)])
+        (racket-context-cache-set! rctx cache-key specs)
+        specs)))
+
+(define (sh-def-expression src specs)
   (define body (sh-def-source-body src))
   (when (null? body)
     (error 'compile-sh-def-proc "sh-def has empty body: ~s" src))
@@ -88,7 +97,7 @@
     (if (= (length body) 1)
         (car body)
         `(sh-seq ,@body)))
-  `(lambda ,(sh-def-source-params src) ,body-expr))
+  `(lambda ,(map arg-spec-name specs) ,body-expr))
 
 ;; Returns a procedure (argv-after-command-name) -> shell computation.
 (define (compile-sh-def-proc src rctx)
@@ -99,7 +108,8 @@
     (list 'sh-def-proc src (racket-context-generation rctx)))
   (or (racket-context-cache-ref rctx cache-key #f)
       (let* ([ns (racket-context-namespace rctx)]
-             [expr (sh-def-expression src)]
+             [specs (sh-def-arg-specs src rctx)]
+             [expr (sh-def-expression src specs)]
              [proc (eval expr ns)])
         (racket-context-cache-set! rctx cache-key proc)
         proc)))
@@ -107,18 +117,17 @@
 (define (sh-def-handler spec rctx)
   (define src (command-spec-payload spec))
   (define proc (compile-sh-def-proc src rctx))
-  (define params (sh-def-source-params src))
+  (define specs (sh-def-arg-specs src rctx))
   (λ (args ctx)
+    (define-values (bound-values err)
+      (bind-argv specs args))
     (cond
-      [(not (= (length args) (length params)))
+      [err
        (io-write-err (sh-ctx-io ctx)
-                     (format "~a: expected ~a argument(s), got ~a\n"
-                             (sh-def-source-name src)
-                             (length params)
-                             (length args)))
+                     (format "~a: ~a\n" (sh-def-source-name src) err))
        (values ctx 2)]
       [else
-       (define comp (apply proc args))
+       (define comp (apply proc bound-values))
        (run-comp comp ctx)])))
 
 ;; ── command-spec compilation ──────────────────────────────────────────

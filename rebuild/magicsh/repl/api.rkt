@@ -24,6 +24,7 @@
 (require racket/list
          "../env/command-spec.rkt"
          "../env/config.rkt"
+         "../env/arg-spec.rkt"
          "../racket/context.rkt"
          "../exec/compile.rkt"
          "../exec/session-hook.rkt"
@@ -39,7 +40,7 @@
     ;; (define-sh (name param ...) body ...)
     [(and (pair? header)
           (symbol? (car header))
-          (andmap symbol? (cdr header)))
+          (andmap param-decl? (cdr header)))
      (values header body)]
     ;; (define-sh name (lambda (param ...) body ...))
     [(and (symbol? header)
@@ -49,7 +50,7 @@
                  (eq? (car lam) 'lambda)
                  (pair? (cdr lam))
                  (list? (cadr lam))
-                 (andmap symbol? (cadr lam)))))
+                 (andmap param-decl? (cadr lam)))))
      (define lam (car body))
      (values (cons header (cadr lam)) (cddr lam))]
     ;; (define-sh name body ...) : zero-parameter shorthand
@@ -66,9 +67,11 @@
   (define name (if (symbol? full-header) full-header (car full-header)))
   (define-values (cfg _rt rctx) (call-env-hook))
   (define cfg1 (apply config-env-define-sh cfg full-header body*))
-  (call-config-set-hook cfg1)
   (define spec (config-env-def cfg1 name))
+  ;; Compile before committing so invalid parameter declarations do not
+  ;; partially update the session config.
   (define proc (compile-sh-def-proc (command-spec-payload spec) rctx))
+  (call-config-set-hook cfg1)
   (define value (sh-def-value name spec proc))
   ;; Bind the repl name to the callable definition handle (like define).
   (namespace-set-variable-value! name value #f (current-namespace))

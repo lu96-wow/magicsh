@@ -19,7 +19,8 @@
 
 (require racket/list
          racket/string
-         "command-spec.rkt")
+         "command-spec.rkt"
+         "arg-spec.rkt")
 
 (provide
  (struct-out config-env)
@@ -173,7 +174,7 @@
     [(symbol? header) (values header '())]
     [(and (pair? header)
           (symbol? (car header))
-          (andmap symbol? (cdr header)))
+          (andmap param-decl? (cdr header)))
      (values (car header) (cdr header))]
     [else
      (error who

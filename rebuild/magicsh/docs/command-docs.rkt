@@ -10,6 +10,7 @@
          racket/pretty
          racket/string
          "../env/command-spec.rkt"
+         "../env/arg-spec.rkt"
          "../syntax/display.rkt")
 
 (provide
@@ -262,7 +263,8 @@
     (format "(define-sh (~a~a)"
             name
             (apply string-append
-                   (for/list ([p (in-list params)]) (format " ~a" p)))))
+                   (for/list ([p (in-list params)])
+                     (format " ~a" (param-decl-display p))))))
   (append
    (list (symbol->string name)
          "── 类型 ──"
@@ -355,7 +357,9 @@
      "(define-sh (name param ...) body ...)"
      "── 说明 ──"
      "定义 repl 侧命令（写入 config-env.command-defs），返回可调用的定义值（sh-def-value）并绑定 repl 名字。"
-     "把返回值直接传给 bind-shell-command 即可暴露为 shell 名字，不需要手写符号。")
+     "把返回值直接传给 bind-shell-command 即可暴露为 shell 名字，不需要手写符号。"
+     "参数可声明为 (name type #:aliases (...) #:default ...)：默认是可位置无关的选项参数，"
+     "按 (选项 . 参数) 成对解析，- 前缀可省略；也支持 flag/enum/list 类型和 #:positional? 位置参数。")
    "bind-shell-command"
    '("bind-shell-command"
      "── 签名 ──"

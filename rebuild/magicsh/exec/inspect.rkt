@@ -23,6 +23,7 @@
          (prefix-in ansi: tui/base/ansi/ansi-format)
          "../env/config.rkt"
          "../env/command-spec.rkt"
+         "../env/arg-spec.rkt"
          "../env/runtime.rkt"
          "../racket/context.rkt"
          "../syntax/display.rkt"
@@ -240,7 +241,9 @@
          (define src (command-spec-payload v))
          (format "~a(~a) = ~a~a"
                  key
-                 (string-join (map symbol->string (sh-def-source-params src)) " ")
+                 (string-join (map param-decl-display
+                                   (sh-def-source-params src))
+                              " ")
                  (truncate-text (format-sh-def-body src) max-width)
                  suffix)]
         [(shell-function)

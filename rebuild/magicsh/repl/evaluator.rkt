@@ -8,23 +8,18 @@
 ;;;                     #:io io #:host host)
 ;;;     -> (values config-env' runtime-env' status values effects)
 ;;;
-;;; Top-level shell configuration forms are interpreted explicitly:
-;;;   (define-sh (name params ...) body ...)
-;;;   (define-sh name body ...)
-;;;   (define-sh name (lambda (params ...) body ...))
-;;;   (bind-shell-command "shell-name" def-value)
-;;;   (unbind-shell-command "shell-name")
-;;;
-;;; Everything else is evaluated as Racket in the racket-context namespace.
-;;; Therefore ordinary `define` / `require` only mutate racket-context and do
-;;; not affect config-env / runtime-env snapshots.  Inside evaluated Racket
-;;; expressions, `(sh-run comp)` uses a session-local parameter hook to run
-;;; through the explicit run-source boundary and thread config/runtime back.
+;;; Top-level `require` forms are handled explicitly so module dependencies
+;;; are recorded in racket-context.  Everything else is evaluated as Racket
+;;; in the racket-context namespace; `repl/api.rkt` is attached there and
+;;; supplies the define-sh macro plus bind-shell-command / unbind-shell-command
+;;; functions (usable in any expression position).  Ordinary `define` /
+;;; `require` only mutate racket-context and do not affect config-env /
+;;; runtime-env snapshots.  Inside evaluated Racket expressions, `(sh-run
+;;; comp)` uses a session-local parameter hook to run through the explicit
+;;; run-source boundary and thread config/runtime back.
 
 (require racket/list
          racket/runtime-path
-         racket/string
-         "../env/command-spec.rkt"
          "../env/config.rkt"
          "../env/runtime.rkt"
          "../racket/context.rkt"
@@ -105,7 +100,7 @@
     (racket-context-cache-set! rctx 'repl-api-prepared #t))
   rctx)
 
-; Immutable evaluator state threaded through the evaluation loop.  Racket
+;; Immutable evaluator state threaded through the evaluation loop.  Racket
 ;; eval may call `(sh-run ...)` at arbitrary points, so the boundary needs a
 ;; single cell holding the current immutable state value; all updates go
 ;; through the pure transitions below.

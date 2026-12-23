@@ -53,56 +53,55 @@
   (io-write-err (session-io sess)
                 (format "magicsh: startup config ~a: ~a\n"
                         path (exn-message e)))
-  (values #f 'read-error))
+  'read-error)
 
-;; Returns (values source-or-#f status); a missing file is silently skipped.
-(define (read-startup-file sess kind path)
+;; Returns (values source status) where status is 'missing, 'read-error, or #f.
+(define (read-startup-source sess path)
   (cond
     [(not (file-exists? path))
-     (values #f (startup-file-result kind path #f #f))]
+     (values #f 'missing)]
     [else
      (with-handlers
          ([exn? (λ (e)
-                  (define-values (_src status) (report-io-error sess path e))
-                  (values #f (startup-file-result kind path #f status)))])
-       (values (file->string path)
-               (startup-file-result kind path #t #f)))]))
+                  (values #f (report-io-error sess path e)))])
+       (values (file->string path) #f))]))
+
+(define (missing-status read-status)
+  (and (not (eq? read-status 'missing)) read-status))
 
 (define (load-shell-file sess path)
-  (define-values (source result)
-    (read-startup-file sess 'shell path))
+  (define-values (source read-status) (read-startup-source sess path))
   (cond
     [(not source)
-     (values sess result)]
+     (values sess
+             (startup-file-result 'shell path #f
+                                  (missing-status read-status)))]
     [else
-     (define outcome
-       (with-handlers
-           ([exn? (λ (e)
-                    (define-values (_src status) (report-io-error sess path e))
-                    (cons #f status))])
-         (define-values (sess1 status _effects)
-           (session-run-source sess source))
-         (cons sess1 status)))
-     (values (car outcome)
-             (startup-file-result 'shell path #t (cdr outcome)))]))
+     (with-handlers
+         ([exn? (λ (e)
+                  (values sess
+                          (startup-file-result
+                           'shell path #t (report-io-error sess path e))))])
+       (define-values (sess1 status _effects)
+         (session-run-source sess source))
+       (values sess1 (startup-file-result 'shell path #t status)))]))
 
 (define (load-repl-file sess path)
-  (define-values (source result)
-    (read-startup-file sess 'repl path))
+  (define-values (source read-status) (read-startup-source sess path))
   (cond
     [(not source)
-     (values sess result)]
+     (values sess
+             (startup-file-result 'repl path #f
+                                  (missing-status read-status)))]
     [else
-     (define outcome
-       (with-handlers
-           ([exn? (λ (e)
-                    (define-values (_src status) (report-io-error sess path e))
-                    (cons #f status))])
-         (define-values (sess1 status _vals _effects)
-           (session-eval-repl sess source))
-         (cons sess1 status)))
-     (values (car outcome)
-             (startup-file-result 'repl path #t (cdr outcome)))]))
+     (with-handlers
+         ([exn? (λ (e)
+                  (values sess
+                          (startup-file-result
+                           'repl path #t (report-io-error sess path e))))])
+       (define-values (sess1 status _vals _effects)
+         (session-eval-repl sess source))
+       (values sess1 (startup-file-result 'repl path #t status)))]))
 
 ;; Load the shell config first, then the repl config so the full
 ;; repl file can inspect/override shell settings and auto-load env
@@ -111,7 +110,7 @@
                              #:config-dir [config-dir (default-config-dir)]
                              #:shell-file [shell-file (shell-config-path config-dir)]
                              #:repl-file [repl-file
-                                                 (repl-config-path config-dir)])
+                                          (repl-config-path config-dir)])
   (define-values (sess1 shell-res)
     (load-shell-file sess shell-file))
   (define-values (sess2 repl-res)

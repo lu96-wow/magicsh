@@ -8,7 +8,7 @@
 > - 本文：把这些串成一张完整的架构图，并标出模块职责、关键不变量和扩展点。
 >
 > 仓库目录：
-> - `rebuild/`：当前实现（167 个 Racket 模块 ≈ 3.4 万行，含 209 个单元测试）。
+> - `rebuild/`：当前实现（168 个 Racket 模块 ≈ 3.5 万行，含 213 个单元测试）。
 > - `history/`：重构前的旧实现，仅作参考。
 > - `refs/zsh/`：zsh 源码/补全脚本参考，不参与构建。
 
@@ -316,6 +316,8 @@ forms
   │      返回可调用的 sh-def-value 句柄并绑定 repl 名字（宏+api.rkt）
   ├─ (bind-shell-command "x" def-value) / (unbind-shell-command "x")
   │    → 接收 define-sh 返回值（必须是 sh-def-value）写 shell-bindings
+  ├─ compiled sh-def argv binding（env/arg-spec.rkt）
+  │    → 类型化参数声明：选项/位置参数 + 类型转换 + 成对解析（- 前缀可选）
   ├─ (require ...) → 记录依赖到 racket-context.requires + Racket eval
   └─ 其它 form → 在 racket-context.namespace 里 Racket eval
         其中 (sh-run comp/string) 通过 exec/session-hook.rkt 的
@@ -567,7 +569,7 @@ tui-loop (唯一 host loop):
 | `magicsh/ast/` | shell AST 纯数据 + AST↔sexpr 编解码（版本化 IR） |
 | `magicsh/syntax/` | shell 词法/解析/word-expand/算术/显示 |
 | `magicsh/posix/` | POSIX 兼容实现：options/alias/traps/getopts/umask/pattern/printf/builtins |
-| `magicsh/env/` | config-env / command-spec / runtime-env / shell-state / fd / effective / diff / snapshot / default |
+| `magicsh/env/` | config-env / command-spec / arg-spec / runtime-env / shell-state / fd / effective / diff / snapshot / default |
 | `magicsh/exec/` | 执行边界：context/computation/transform/compile/expand/pipeline/process-pipeline/runner/builtins/api/inspect |
 | `magicsh/repl/` | repl 求值器（define-sh/bind/require 记录/Racket eval） |
 | `magicsh/racket/` | Racket 侧环境与工具：context/source 分析/完成/文档/模块索引 |
@@ -677,7 +679,7 @@ make run-repl  # 交互 TUI
 ```
 
 测试覆盖：环境/快照/session 边界（`test-env.rkt`、`test-runner.rkt`）、
-shell 语法与执行（`test-shell-syntax.rkt`）、repl（`test-repl-eval.rkt`）、
+shell 语法与执行（`test-shell-syntax.rkt`）、repl（`test-repl-eval.rkt`、`test-arg-spec.rkt`）、
 作业控制（`test-job-control.rkt`）、函数式补全（`test-completion.rkt`）、UI 输入/渲染/profile/窗口焦点/文档/notices
 （`test-input-view.rkt`、`test-display-surface.rkt`、`test-display-tools.rkt`、
 `test-window-focus.rkt`、`test-notices.rkt`、`test-error-routing.rkt`、`test-docs.rkt`、

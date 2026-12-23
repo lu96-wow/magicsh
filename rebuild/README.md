@@ -41,6 +41,7 @@ ast/（最底层纯数据）               │
 
 env/（纯数据，可快照）             │
   command-spec.rkt  command-spec / sh-def-source / command-ref
+  arg-spec.rkt      参数声明解析 + argv 选项/位置绑定器（类型化参数）
   config.rkt        config-env + tombstone + 纯配置操作（含 config-env-overlay）
   default.rkt       空配置 + core builtins/external = default-config-env
   diff.rkt          纯 config-env diff 代数（不依赖序列化/codec）
@@ -389,6 +390,25 @@ app/ 是唯一组合根：组装 session/profile/ui-context/capabilities
     (bind-shell-command "greet-who" greet)
     ```
     也支持 `(bind-shell-command "greet-who" (define-sh (greet who) ...))`。
+  - **参数绑定**（`env/arg-spec.rkt`）：除了原来的裸 symbol 位置字符串参数，
+    `define-sh` 的参数还可是类型化声明 `(name type kwarg ...)`。带类型的声明
+    默认是**位置无关的可选选项**：shell 按 `(选项 . 参数)` 成对消费并映射到
+    canonical key；选项名前导 `-`/`--` 不是必须的，匹配时忽略：`-a 10`、
+    `a 10`、`--alpha 10`、`--alpha=10` 都绑定到同一声明；`--` 结束选项解析。
+    支持类型 `string`/`integer`/`number`/`boolean`/`flag`/`path`/`(enum ...)`/
+    `(list T)`/`(maybe T)`；支持 `#:aliases`、`#:short`、`#:long`、`#:default`、
+    `#:required?`、`#:positional?`、`#:repeat?`。选项缺省时用默认值，必填项/
+    类型错误/未知选项/缺参数按 status 2 报错并打印到 stderr。
+    ```racket
+    (define cmd
+      (define-sh (cmd
+                  (a integer #:aliases '("-a" "--alpha" "a"))
+                  (b string  #:aliases '("-b" "--beta" "b"))
+                  (v flag    #:aliases '("-v" "verbose")))
+        (sh-cmd "echo" (format "~a|~a|~a" a b v))))
+    (bind-shell-command "cmd" cmd)
+    ;; shell: cmd -b hello a 10 -v  -> 10|hello|#t
+    ```
   - `(shell-parse "ls -a | grep .")` 把 shell source 解析成 lazy `sh-comp`，
     可直接作为 `define-sh` body；额外参数按 Racket `format` 的 `~a` 占位
     顺序替换：
@@ -584,8 +604,9 @@ app/ 是唯一组合根：组装 session/profile/ui-context/capabilities
   - `app/startup-config.rkt`：启动配置加载（`~/.config/magic/config` +
     `~/.config/magic/r-config`，支持 r-config 自动 env 加载）
   - `app/repl-runner.rkt` / `app/boot.rkt` / `repl.rkt`：默认 TUI 入口
-- 209 个单元测试覆盖 env/语法/进程/作业控制、sh-pipe/composition/require
-  记录、函数式补全核心/provider/文件/变量/命令补全、会话内输入历史、启动配置、UI 状态/底部堆叠/焦点/文档窗口/notices 窗口/shell 回显与内部异常
+- 213 个单元测试覆盖 env/语法/进程/作业控制、sh-pipe/composition/require
+  记录、函数式补全核心/provider/文件/变量/命令补全、命令参数绑定/选项解析、
+  会话内输入历史、启动配置、UI 状态/底部堆叠/焦点/文档窗口/notices 窗口/shell 回显与内部异常
   分流/通用 `C-w d` 关窗/窗口光标/两键前缀与异步结果、渲染/snapshot 与
   headless session 执行
 
