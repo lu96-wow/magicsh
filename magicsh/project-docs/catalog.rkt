@@ -296,6 +296,29 @@
 (define repl-api-docs
   (hash
    ;; definitions and bindings
+   "define-sh-lambda"
+   (api-doc
+    "define-sh-lambda"
+    (list "(define-sh-lambda (name param ...) body ...)"
+          "(define-sh-lambda name body ...)"
+          "(define-sh-lambda name (lambda (params ...) body ...))")
+    (list "Like define-sh, but the body is an ordinary Racket function whose return value is lifted into a shell computation automatically (no make-comp needed)."
+          "Parameters use the same plain/typed declarations and option/positional binding as define-sh."
+          "Return one of: a sh-comp or sh-ctx -> (values sh-ctx status) procedure; an exact integer exit status; a boolean (#t => 0, #f => 1); a string/bytes/char written to stdout as-is; void (status 0); or (values status output)."
+          "Output values are written through the command io capability; do not rely on ambient display/printf ports, return output or a sh-comp instead.")
+    #:examples
+    (list "(define-sh-lambda (up (who string #:positional? #t))"
+          "  (string-upcase who))"
+          "(bind-shell-command \"up\" up)"
+          ";; shell: up hello  => HELLO (status 0)"
+          "(define-sh-lambda (check (n integer #:positional? #t))"
+          "  (if (> n 0) 0 3))"
+          "(bind-shell-command \"check\" check)"
+          ";; shell: check 0   => status 3")
+    #:notes (list "The definition is stored in config-env as sh-def source (not a closure) and survives snapshot/restore."
+                  "For side effects or ctx access return a sh-comp such as (sh-cmd ...) or (make-comp ...).")
+    #:see-also '("define-sh" "racket-command-comp" "make-comp" "bind-shell-command" "sh-cmd"))
+
    "define-sh"
    (api-doc
     "define-sh"
@@ -423,6 +446,13 @@
    (api-doc
     "make-comp" "(make-comp proc [description])"
     "Construct a sh-comp from a procedure (sh-ctx -> (values sh-ctx' status)); description is used by comp-display.")
+
+   "racket-command-comp"
+   (api-doc
+    "racket-command-comp" "(racket-command-comp thunk [description])"
+    "Lift a zero-argument Racket thunk into a sh-comp, adapting string/bytes/char to stdout, integer/boolean to status, void to 0, (values status output), or a returned sh-comp/procedure. This is the adapter used by define-sh-lambda."
+    #:examples '("(define c (racket-command-comp (lambda () (format \"~a\" (+ 1 2)))))")
+    #:see-also '("define-sh-lambda" "make-comp" "normalize-comp"))
 
    "normalize-comp"
    (api-doc

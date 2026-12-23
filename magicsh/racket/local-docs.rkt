@@ -33,7 +33,7 @@
     [(not (pair? f)) '()]
     [else
      (case (car f)
-       [(define define-syntax define-syntax-rule define-sh)
+       [(define define-syntax define-syntax-rule define-sh define-sh-lambda)
         (define t (and (pair? (cdr f)) (cadr f)))
         (cond
           [(symbol? t) (list t)]

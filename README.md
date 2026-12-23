@@ -475,6 +475,16 @@ magicsh 里“env”不是单一对象，而是按快照/运行态/宿主角逐�
     (bind-shell-command "greet-who" greet)
     ```
     也支持 `(bind-shell-command "greet-who" (define-sh (greet who) ...))`。
+  - `define-sh-lambda`：与 `define-sh` 相同的参数声明/绑定/快照语义，但 body
+    是普通 Racket 函数，返回值由 `racket-command-comp` 自动提升，不需要写
+    `make-comp`：`string`/`bytes`/`char` 原样写 stdout、`exact-integer` 作为
+    status、boolean 映射 0/1、`void` 为 0、`(values status output)` 同时输出，
+    或返回 `sh-comp`/`sh-ctx -> (values sh-ctx status)` 过程保留完整控制：
+    ```racket
+    (define-sh-lambda (up (who string #:positional? #t))
+      (string-upcase who))          ; 名字只写一次，repl 名字 up 已绑定句柄
+    (bind-shell-command "up" up)
+    ```
   - **参数绑定**（`env/arg-spec.rkt`）：除了原来的裸 symbol 位置字符串参数，
     `define-sh` 的参数还可是类型化声明 `(name type kwarg ...)`。带类型的声明
     默认是**位置无关的可选选项**：shell 按 `(选项 . 参数)` 成对消费并映射到

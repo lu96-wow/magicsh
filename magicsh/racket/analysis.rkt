@@ -162,7 +162,7 @@
        [(quote quasiquote syntax quasisyntax) '()]
 
        ;; ---------- 定义 ----------
-       [(define define-syntax define-syntax-rule define-sh)
+       [(define define-syntax define-syntax-rule define-sh define-sh-lambda)
         (define target (and (pair? (cdr form)) (safe-cadr form)))
         (append (define-target-names target)
                 (walk-body (safe-cddr form)))]

@@ -239,6 +239,84 @@
   (check-equal? values2 (list "captured\n"))
   (check-true (eq? cfg2 cfg1)))
 
+(test-case "define-sh-lambda lifts pure Racket return values without make-comp"
+  (define cfg0 default-config-env)
+  (define rt0 (initial-runtime-env #:cwd "/tmp" #:env (hash)))
+  (define rctx (make-racket-context))
+  (define-values (cfg1 _rt1 status1 _values1 _fx1 out1 err1)
+    (capture-eval
+     cfg0 rt0 rctx
+     (string-append
+      "(define-sh-lambda (up (who string #:positional? #t))\n"
+      "  (string-upcase who))\n"
+      "(bind-shell-command \"up\" up)\n"
+      "(define-sh-lambda (check (n integer #:positional? #t))\n"
+      "  (if (> n 0) 0 3))\n"
+      "(bind-shell-command \"check\" check)\n"
+      "(define-sh-lambda (pair-out x)\n"
+      "  (values 4 (string-append \"out:\" x \"\\n\")))\n"
+      "(bind-shell-command \"pair-out\" pair-out)\n"
+      "(define-sh-lambda (lazy x)\n"
+      "  (sh-cmd \"echo\" (string-upcase x)))\n"
+      "(bind-shell-command \"lazy\" lazy)")))
+  (check-equal? status1 0)
+  (check-equal? err1 "")
+  (check-equal? out1 "")
+  (check-true (config-env-has-binding? cfg1 "up"))
+  (check-true (config-env-has-binding? cfg1 "check"))
+  (check-true (config-env-has-binding? cfg1 "pair-out"))
+  (check-true (config-env-has-binding? cfg1 "lazy"))
+
+  ;; string result => stdout as-is, status 0
+  (define-values (_c2 _r2 st2 vals2 _fx2 out2 err2)
+    (capture-eval cfg1 rt0 rctx "(sh-run (sh-cmd \"up\" \"hello\"))"))
+  (check-equal? st2 0)
+  (check-equal? err2 "")
+  (check-equal? out2 "HELLO")
+  (check-equal? vals2 (list 0))
+
+  ;; typed integer param + integer return => status
+  (define-values (_c3 _r3 st3 vals3 _fx3 out3 err3)
+    (capture-eval cfg1 rt0 rctx "(sh-run (sh-cmd \"check\" \"5\"))"))
+  (check-equal? st3 0)
+  (check-equal? err3 "")
+  (check-equal? out3 "")
+  (check-equal? vals3 (list 0))
+  (define-values (_c4 _r4 st4 vals4 _fx4 _out4 err4)
+    (capture-eval cfg1 rt0 rctx "(sh-run (sh-cmd \"check\" \"0\"))"))
+  (check-equal? st4 3)
+  (check-equal? err4 "")
+  (check-equal? vals4 (list 3))
+
+  ;; (values status output)
+  (define-values (_c5 _r5 st5 vals5 _fx5 out5 err5)
+    (capture-eval cfg1 rt0 rctx "(sh-run (sh-cmd \"pair-out\" \"x\"))"))
+  (check-equal? st5 4)
+  (check-equal? err5 "")
+  (check-equal? out5 "out:x\n")
+  (check-equal? vals5 (list 4))
+
+  ;; returning a sh-comp keeps full shell composition
+  (define-values (_c6 _r6 st6 vals6 _fx6 out6 err6)
+    (capture-eval cfg1 rt0 rctx "(sh-run (sh-cmd \"lazy\" \"hi\"))"))
+  (check-equal? st6 0)
+  (check-equal? err6 "")
+  (check-equal? out6 "HI\n")
+  (check-equal? vals6 (list 0))
+
+  ;; definition survives snapshot/restore as source (no closure stored)
+  (define restored (config-env-from-snapshot (config-env-snapshot cfg1)))
+  (define host0 (make-host (λ (_argv _env _cwd _io) 0)))
+  (define out7 (open-output-string))
+  (define err7 (open-output-string))
+  (define io7 (io-ports (open-input-string "") out7 err7))
+  (define-values (_c7 _r7 st7 _fx7)
+    (run-source restored rt0 (make-racket-context) "up hello"
+                #:io io7 #:host host0))
+  (check-equal? st7 0)
+  (check-equal? (get-output-string err7) "")
+  (check-equal? (get-output-string out7) "HELLO"))
+
 (test-case "evaluator error stops and reports status 1"
   (define cfg0 default-config-env)
   (define rt0 (initial-runtime-env #:cwd "/tmp" #:env (hash)))

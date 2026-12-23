@@ -15,6 +15,7 @@
 (provide
  (struct-out sh-comp)
  make-comp normalize-comp run-comp
+ racket-command-comp
  sh-bind
  comp-seq comp-and comp-or comp-negate comp-subshell comp-pipe
  comp-description)
@@ -38,6 +39,96 @@
      (make-comp spec "computation")]
     [else
      (error 'normalize-comp "not a shell computation: ~s" spec)]))
+
+;; Lift a zero-argument Racket thunk into a shell computation.  This is the
+;; adapter behind define-sh-lambda: the thunk runs with ordinary Racket
+;; semantics and its return value is interpreted as a command result:
+;;
+;;   sh-comp / procedure      -> run as a computation (full sh-ctx escape hatch)
+;;   exact-integer            -> exit status, no output
+;;   boolean                  -> #t => status 0, #f => status 1
+;;   string / bytes / char    -> written to stdout as-is, status 0
+;;   void                     -> status 0, no output
+;;   (values status output)   -> status is integer/boolean; output written as-is
+;;   (values sh-ctx status)   -> direct context/status result
+;;
+;; Note: output is written through the command's io capability, not ambient
+;; Racket ports.  Use an explicit output value (or return a sh-comp) instead
+;; of display/printf inside a lifted function.
+(define (racket-command-comp thunk [description "racket command"])
+  (unless (and (procedure? thunk) (procedure-arity-includes? thunk 0))
+    (error 'racket-command-comp
+           "expected a zero-argument procedure, got: ~s" thunk))
+  (unless (string? description)
+    (error 'racket-command-comp
+           "description must be a string, got: ~s" description))
+  (make-comp
+   (λ (ctx)
+     (define results (call-with-values thunk list))
+     (racket-results->ctx/status ctx results))
+   description))
+
+(define (racket-status-value v)
+  (cond
+    [(exact-integer? v) v]
+    [(eq? v #t) 0]
+    [(eq? v #f) 1]
+    [else
+     (error 'racket-command-comp
+            "status must be an exact integer or boolean, got: ~s" v)]))
+
+(define (racket-output! ctx v)
+  (cond
+    [(void? v) (void)]
+    [(or (string? v) (bytes? v) (char? v))
+     (io-write (sh-ctx-io ctx) v)]
+    [else
+     (error 'racket-command-comp
+            "output must be string, bytes, char, or void, got: ~s" v)]))
+
+(define (racket-results->ctx/status ctx results)
+  (define count (length results))
+  (cond
+    [(zero? count) (values ctx 0)]
+    [(= count 1)
+     (define v (car results))
+     (cond
+       [(sh-comp? v) (run-comp v ctx)]
+       [(procedure? v)
+        (unless (procedure-arity-includes? v 1)
+          (error 'racket-command-comp
+                 "returned procedure must accept one sh-ctx argument, got: ~s"
+                 v))
+        (run-comp v ctx)]
+       [(void? v) (values ctx 0)]
+       [(boolean? v) (values ctx (if v 0 1))]
+       [(exact-integer? v) (values ctx v)]
+       [(or (string? v) (bytes? v) (char? v))
+        (io-write (sh-ctx-io ctx) v)
+        (values ctx 0)]
+       [else
+        (error 'racket-command-comp
+               "unsupported command result: ~s (expected sh-comp, exact integer, boolean, string/bytes/char, void, or (values status output))"
+               v)])]
+    [(= count 2)
+     (define a (car results))
+     (define b (cadr results))
+     (cond
+       [(sh-ctx? a)
+        (unless (exact-integer? b)
+          (error 'racket-command-comp
+                 "second value with sh-ctx must be an exact integer status, got: ~s"
+                 b))
+        (values a b)]
+       [(or (exact-integer? a) (boolean? a))
+        (racket-output! ctx b)
+        (values ctx (racket-status-value a))]
+       [else
+        (error 'racket-command-comp
+               "unsupported two-value command result: ~s" results)])]
+    [else
+     (error 'racket-command-comp
+            "unsupported number of command result values: ~a" count)]))
 
 (define (run-comp comp ctx)
   (define c (normalize-comp comp))

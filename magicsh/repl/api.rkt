@@ -9,6 +9,13 @@
 ;;;   (define-sh name body ...)               ; zero-param shorthand
 ;;;   (define-sh name (lambda (params ...) body ...))
 ;;;
+;;;   (define-sh-lambda (name param ...) body ...)
+;;;   (define-sh-lambda name (lambda (params ...) body ...))
+;;;     ; same definition/binding semantics as define-sh, but the body is a
+;;;     ; pure Racket function whose return value is lifted automatically
+;;;     ; (string/bytes/char => stdout, integer/boolean => status, void => 0,
+;;;     ; (values status output) => status + stdout, or sh-comp/procedure).
+;;;
 ;;;   (bind-shell-command "shell-name" def-value)
 ;;;   (unbind-shell-command "shell-name")
 ;;;
@@ -32,6 +39,7 @@
 
 (provide
  define-sh
+ define-sh-lambda
  bind-shell-command
  unbind-shell-command
  (struct-out sh-def-value))
@@ -79,10 +87,33 @@
   (call-effect-hook 'config/define-sh name)
   value)
 
+;; Called by the define-sh-lambda syntax macro.  The lambda body is wrapped
+;; with racket-command-comp so a plain Racket return value is sufficient:
+;; users do not write make-comp themselves.  The stored sh-def source still
+;; contains only source data plus the adapter symbol exported by exec/api,
+;; so snapshots remain portable and closures never enter config-env.
+(define (%repl-define-sh-lambda-form header body)
+  (define-values (full-header body*) (normalize-define-sh header body))
+  (when (null? body*)
+    (error 'define-sh-lambda "at least one body form is required"))
+  (define name (car full-header))
+  ;; The outer sh-def lambda already binds the declared parameters; the inner
+  ;; thunk simply closes over those bound values when the command runs.
+  (define wrapped-body
+    `((racket-command-comp
+       (lambda () ,@body*)
+       ,(symbol->string name))))
+  (%repl-define-sh-form full-header wrapped-body))
+
 (define-syntax define-sh
   (syntax-rules ()
     [(_ header body ...)
      (%repl-define-sh-form (quote header) (quote (body ...)))]))
+
+(define-syntax define-sh-lambda
+  (syntax-rules ()
+    [(_ header body ...)
+     (%repl-define-sh-lambda-form (quote header) (quote (body ...)))]))
 
 (define (bind-shell-command name target)
   (unless (string? name)

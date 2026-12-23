@@ -216,7 +216,7 @@
     [(not (pair? f)) '()]
     [else
      (case (car f)
-       [(define define-syntax define-syntax-rule define-sh) (define-names f)]
+       [(define define-syntax define-syntax-rule define-sh define-sh-lambda) (define-names f)]
        [(define-values)
         (if (and (pair? (cdr f)) (pair? (cadr f)))
             (filter symbol? (cadr f))

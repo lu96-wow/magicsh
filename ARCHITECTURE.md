@@ -338,6 +338,7 @@ source string
   ▼
 forms
   ├─ (define-sh (name params) body ...)  / (define-sh name body ...)
+  ├─ (define-sh-lambda (name params) body ...) ; pure Racket result lifting
   │    → 写 command-defs（仅配置，不出现在 shell-bindings），
   │      返回可调用的 sh-def-value 句柄并绑定 repl 名字（宏+api.rkt）
   ├─ (bind-shell-command "x" def-value) / (unbind-shell-command "x")
