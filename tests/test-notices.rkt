@@ -86,6 +86,27 @@
   (check-equal? (ui-state-notices st3) '())
   (check-equal? (bottom-layout-window-rect (ui-state-layout st3) 'notices) #f))
 
+(test-case "closing notices keeps the pushed-up input anchor like other panels"
+  (define-values (st0 ctx _log)
+    (make-test-ui default-display-profile #:rows 14 #:cols 60 #:anchor-row 13))
+  (define before-top
+    (input-layout-top-row (layout-input (ui-state-input st0))))
+  (define st1 (ui-notice st0 '("error: boom")))
+  (define open-top
+    (input-layout-top-row (layout-input (ui-state-input st1))))
+  (check-true (< open-top before-top))
+  ;; Closing via C-w d shrinks the dock but does not snap the input back down.
+  (define-values (st2 _c2 _e2) (close-window-key st1 ctx))
+  (check-false (ui-notices-open? st2))
+  (check-equal? (input-layout-top-row (layout-input (ui-state-input st2)))
+                open-top)
+  ;; C-l clear-notices follows the same rule.
+  (define st3 (ui-notice st0 '("error: boom")))
+  (define st4 (ui-clear-notices st3))
+  (check-false (ui-notices-open? st4))
+  (check-equal? (input-layout-top-row (layout-input (ui-state-input st4)))
+                open-top))
+
 (test-case "notices window height is capped and shows newest lines"
   (define-values (st0 _ctx _log)
     (make-test-ui default-display-profile #:rows 20 #:cols 60))

@@ -126,10 +126,16 @@
 
 ;; ── pure mode / state helpers ─────────────────────────────────────────
 
-(define (ui-notice st lines)
-  (ui-state-sync-notices
-   (ui-state-set-notices st
-                         (append (ui-state-notices st) lines))))
+(define (ui-notice st lines [ctx #f])
+  (define st1
+    (ui-state-sync-notices
+     (ui-state-set-notices st
+                           (append (ui-state-notices st) lines))))
+  ;; When a context is available, opening/growing the notices dock uses the
+  ;; same physical scroll-up + anchor stabilization path as docs/completion.
+  (if ctx
+      (maybe-scroll-up! (ui-context-capabilities ctx) st st1)
+      st1))
 
 (define (ui-resize st rows cols)
   (ui-state-resize st rows cols))
@@ -750,7 +756,7 @@
      (define exit-code (list-ref cap-vals 2))
      (define notices (notices-at cap-vals 3))
      (define ctx* (ui-context-with-session ctx sess*))
-     (define state1* (if (null? notices) state1 (ui-notice state1 notices)))
+     (define state1* (if (null? notices) state1 (ui-notice state1 notices ctx)))
      (cond
        [exit-code
         (values (ui-state-set-running state1* #f) ctx* exit-code)]
@@ -774,7 +780,7 @@
      (define ctx* (ui-context-with-session ctx sess*))
      ((ui-capabilities-print-values! caps)
       (printable-top-level-values vals))
-     (define state1* (if (null? notices) state1 (ui-notice state1 notices)))
+     (define state1* (if (null? notices) state1 (ui-notice state1 notices ctx)))
      (cond
        [exit-code
         (values (ui-state-set-running state1* #f) ctx* exit-code)]

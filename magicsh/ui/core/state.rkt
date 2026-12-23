@@ -79,7 +79,18 @@
   (define raw (layout-bottom-stack (ui-state-stack st) usable))
   (define dock-h (bottom-layout-total-height raw))
   (define iv1 (input-view-set-bottom-dock iv0 dock-h))
-  (struct-copy ui-state st [input iv1]))
+  ;; A bottom dock pushes the live input upward.  Keep the pushed-up top row
+  ;; as the new anchor so closing any panel (completion/docs/notices/generic)
+  ;; shrinks the dock without snapping the input back down to stale rows.
+  (define iv2
+    (if (positive? dock-h)
+        (let ([top (input-layout-top-row (layout-input iv1))]
+              [anchor (input-view-anchor-row iv1)])
+          (if (< top anchor)
+              (input-view-set-anchor iv1 top (input-view-anchor-col iv1))
+              iv1))
+        iv1))
+  (struct-copy ui-state st [input iv2]))
 
 (define (make-ui-state input
                        [notices '()]

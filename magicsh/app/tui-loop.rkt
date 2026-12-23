@@ -228,7 +228,7 @@
          [(null? lines*)
           (loop state ctx rows cols tracker1 mask-warned?* #f last-screen)]
          [else
-          (define state* (ui-notice state lines*))
+          (define state* (ui-notice state lines* ctx))
           (define screen
             (render-and-present! state* ctx rows cols last-screen #f))
           (loop state* ctx rows cols tracker1 mask-warned?* #f screen)])]
@@ -252,7 +252,7 @@
             (if reap?
                 (poll-notice-lines tracker (ui-context-session ctx))
                 (values tracker '())))
-          (define state* (if (null? lines) state (ui-notice state lines)))
+          (define state* (if (null? lines) state (ui-notice state lines ctx)))
           (define screen
             (render-and-present! state* ctx rows cols last-screen #f))
           (loop state* ctx rows cols tracker1 mask-warned? #f screen)])]
