@@ -341,8 +341,8 @@ forms
   ├─ (define-sh-lambda (name params) body ...) ; pure Racket result lifting
   │    → 写 command-defs（仅配置，不出现在 shell-bindings），
   │      返回可调用的 sh-def-value 句柄并绑定 repl 名字（宏+api.rkt）
-  ├─ (bind-shell-command "x" def-value) / (unbind-shell-command "x")
-  │    → 接收 define-sh 返回值（必须是 sh-def-value）写 shell-bindings
+  ├─ (bind-shell-command "x" target) / (unbind-shell-command "x")
+  │    → target 可为 sh-def-value / 定义 symbol / command-ref / command-spec；写 shell-bindings
   ├─ compiled sh-def argv binding（env/arg-spec.rkt）
   │    → 类型化参数声明：选项/位置参数 + 类型转换 + 成对解析（- 前缀可选）
   ├─ (require ...) → 记录依赖到 racket-context.requires + Racket eval
@@ -354,13 +354,14 @@ forms
 eval-repl-source -> (values config-env' runtime-env' status values effects)
 ```
 
-repl 侧可用 API（`exec/api.rkt` 聚合导出）：
+repl 侧可用 API（由 `exec/user-api.rkt` 聚合导出；`exec/api.rkt` 保留为内部/宿主聚合）：
 
 - 计算构造器：`sh-cmd` / `sh-seq` / `sh-and` / `sh-or` / `sh-not` / `sh-subshell` /
   `sh-group` / `sh-pipe`；
 - 解析桥：`(sh-parse "...")` 把 shell 源码解析成 lazy `sh-comp`（支持 `~a` 参数替换）；
 - 参数引用：`(sh-quote STRING)` 把任意字符串转成单个安全 shell word（`||`/空格/引号/`$` 等保持字面量），与 `sh-parse` 配合；
-- 快照/差异与运行态只读数据：`config-env-snapshot` / `config-env-from-snapshot` / `config-env-diff` / `config-env-digest` / `config-env=?`、`runtime-env` 纯类型/选择器、`sh-def-value?` 均随 `exec/api.rkt` + `repl/api.rkt` 暴露给 repl 表达式；
+- 执行捕获：`sh-run` / `sh-run/string` / `sh-run/capture(status stdout stderr)`；
+- 快照/差异与运行态只读数据：`config-env-snapshot` / `config-env-from-snapshot` / `config-env-diff` / `config-env-digest` / `config-env=?`、`runtime-env` 纯类型/选择器、`sh-def-value?` 均随 `exec/user-api.rkt` + `repl/api.rkt` 暴露给 repl 表达式；
 - 环境对象：`(current-env)` / `env-empty` / `env-default` / `env-add` (右优先 overlay) /
   `load-env` / `save-env` / `env-use` / `env-ref*` / `env-set-*`；
 - 检查打印：`env-print` / `print-env` / `print-save-env` / `env->lines`
@@ -422,7 +423,7 @@ repl 侧不再追求“所有 POSIX 语法都有原生 repl 构造器”，而�
 
 - `exec/runner.rkt: invoke-argv` 查 binding → `command-spec` →
   `exec/compile.rkt: compile-command-spec`（按 `racket-context` 缓存）→ handler。
-- `sh-def` body 在 `racket-context` 中求值并注入 `exec/api.rkt`；
+- `sh-def` body 在 `racket-context` 中求值并注入 `exec/user-api.rkt`；
   `shell-function` body 是已解析 AST；`composition` 是可序列化描述，懒编译缓存。
 - `exec/effects` 记录语义事件（`command/invoke`、`command/missing`、`shell/exit` 等），
   供测试、显示与后续工具使用。

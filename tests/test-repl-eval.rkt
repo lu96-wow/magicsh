@@ -133,11 +133,25 @@
   (check-true (config-env-has-binding? cfg4 "nested"))
   (check-true (config-env-has-def? cfg4 'nested))
 
-  ;; Symbols (hand-written def keys) are not accepted as bind targets.
-  (define-values (_c5 _r5 st5 _vals5 _fx5 _out5 err5)
-    (capture-eval cfg4 rt0 rctx "(bind-shell-command \"bad\" 'nested)"))
-  (check-equal? st5 1)
-  (check-true (regexp-match? #rx"define-sh" err5)))
+  ;; Definition symbols, command-refs, and command-specs are accepted targets.
+  (define-values (cfg5 _rt5 st5 _vals5 _fx5 _out5 err5)
+    (capture-eval
+     cfg4 rt0 rctx
+     "(bind-shell-command \"nested-by-symbol\" 'nested)\n(bind-shell-command \"ls-fixed\" (make-external-spec \"ls\"))\n(bind-shell-command \"greet-ref\" (def-ref 'greet))"))
+  (check-equal? st5 0)
+  (check-equal? err5 "")
+  (check-true (config-env-has-binding? cfg5 "nested-by-symbol"))
+  (check-equal? (command-ref-kind (config-env-binding cfg5 "nested-by-symbol")) 'def)
+  (check-equal? (command-ref-target (config-env-binding cfg5 "nested-by-symbol")) 'nested)
+  (check-true (config-env-has-binding? cfg5 "ls-fixed"))
+  (check-equal? (command-ref-kind (config-env-binding cfg5 "ls-fixed")) 'spec)
+  (check-true (config-env-has-binding? cfg5 "greet-ref"))
+
+  ;; Invalid targets still fail clearly.
+  (define-values (_c6 _r6 st6 _vals6 _fx6 _out6 err6)
+    (capture-eval cfg5 rt0 rctx "(bind-shell-command \"bad\" 42)"))
+  (check-equal? st6 1)
+  (check-true (regexp-match? #rx"sh-def-value" err6)))
 
 (test-case "bind-shell-command in repl + sh-run through hook"
   (define cfg0
@@ -252,7 +266,29 @@
   (check-equal? err2 "")
   (check-equal? out2 "")
   (check-equal? values2 (list "captured\n"))
-  (check-true (eq? cfg2 cfg1)))
+  (check-true (eq? cfg2 cfg1))
+
+  ;; stderr is not swallowed: it follows the normal error-port rules.
+  (define-values (_cfg3 _rt3 _status3 values3 _fx3 _out3 err3)
+    (capture-eval cfg1 rt0 rctx
+                  "(sh-run/string (sh-cmd \"cd\" \"/definitely-no-such-dir\"))"))
+  (check-equal? values3 (list ""))
+  (check-true (regexp-match? #rx"No such directory" err3))
+
+  ;; sh-run/capture returns status/stdout/stderr separately.
+  (define-values (_cfg4 _rt4 _status4 values4 _fx4 _out4 err4)
+    (capture-eval
+     cfg1 rt0 rctx
+     (string-append
+      "(call-with-values\n"
+      "  (lambda () (sh-run/capture\n"
+      "    (sh-seq (sh-cmd \"echo\" \"out\")\n"
+      "            (sh-cmd \"cd\" \"/definitely-no-such-dir\"))))\n"
+      "  list)")))
+  (define captured (last values4))
+  (check-equal? (list-ref captured 0) 1)
+  (check-equal? (list-ref captured 1) "out\n")
+  (check-true (regexp-match? #rx"No such directory" (list-ref captured 2))))
 
 (test-case "define-sh-lambda lifts pure Racket return values without make-comp"
   (define cfg0 default-config-env)
@@ -364,6 +400,23 @@
   (check-equal? (config-env-var (session-config-env sess1) "S") "1")
   (check-equal? (runtime-env-cwd (session-runtime-env sess1)) "/tmp")
   (check-equal? (get-output-string err) ""))
+
+(test-case "repl session exposes curated user API, not raw config-env table internals"
+  (define rt0 (initial-runtime-env #:cwd "/tmp" #:env (hash)))
+  (define-values (_cfg _rt status values _fx _out err)
+    (capture-eval
+     default-config-env rt0 (make-racket-context)
+     (string-append
+      "(list (procedure? sh-cmd)\n"
+      "      (procedure? env-add)\n"
+      "      (env? (current-env))\n"
+      "      (with-handlers ([exn:fail? (lambda (_e) 'hidden)])\n"
+      "        (eval 'config-env-command-defs))\n"
+      "      (with-handlers ([exn:fail? (lambda (_e) 'hidden)])\n"
+      "        (eval 'config-env-var-table)))")))
+  (check-equal? status 0)
+  (check-equal? err "")
+  (check-equal? (last values) (list #t #t #t 'hidden 'hidden)))
 
 (test-case "sh-parse builds lazy shell computations usable from define-sh"
   (define cfg0 default-config-env)
@@ -517,6 +570,8 @@
   (check-equal? (sh-quote "a||b") "'a||b'")
   (check-equal? (sh-quote "a b;$HOME") "'a b;$HOME'")
   (check-equal? (sh-quote "a'b") "'a'\\''b'")
+  ;; NAME=VALUE is quoted so it cannot turn into an assignment at command position
+  (check-equal? (sh-quote "FOO=bar") "'FOO=bar'")
   (define cfg0 default-config-env)
   (define rt0 (initial-runtime-env #:cwd "/tmp" #:env (hash "PATH" "/bin")))
   (define rctx (make-racket-context))

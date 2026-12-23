@@ -58,13 +58,13 @@
   (and p (path->string p)))
 
 (define (docs-request-error-result req msg)
-  (docs-result (hash-ref req 'id #f)
-               'error
-               (hash-ref req 'name "docs")
-               (hash-ref req 'target-kind 'docs)
-               (hash-ref req 'source 'shell)
-               (docs-helper-error-lines "docs" msg)
-               (hash 'service 'helper)))
+  (make-docs-result (docs-request-id req)
+                    'error
+                    (docs-request-name req)
+                    (docs-request-target-kind req)
+                    (docs-request-source req)
+                    (docs-helper-error-lines "docs" msg)
+                    (hash 'service 'helper)))
 
 (define (post-request-error! rt req msg)
   (docs-mailbox-post! (docs-runtime-mailbox rt)
@@ -114,10 +114,10 @@
             (define res
               (with-handlers
                   ([exn? (λ (e)
-                           (docs-result #f 'error "docs" 'docs 'helper
-                                        (docs-helper-message-error-lines
-                                         (exn-message e))
-                                        (hash 'service 'helper)))])
+                           (make-docs-result #f 'error "docs" 'docs 'helper
+                                             (docs-helper-message-error-lines
+                                              (exn-message e))
+                                             (hash 'service 'helper)))])
                 (list->docs-result msg)))
             (with-docs-lock
              rt
@@ -176,7 +176,8 @@
          (start-docs-receiver! rt hp)))
      rt]))
 
-(define (docs-runtime-submit! rt req)
+(define (docs-runtime-submit! rt req-in)
+  (define req (coerce-docs-request 'docs-runtime-submit! req-in))
   (ensure-docs-started! rt)
   (define hp (with-docs-lock rt (λ () (docs-runtime-helper rt))))
   (cond
@@ -185,21 +186,19 @@
        (with-docs-lock rt (λ () (docs-runtime-start-error rt))))
      (post-request-error! rt req (or err docs-helper-start-failure))]
     [else
-     (define id (hash-ref req 'id #f))
-     (when id
-       (with-docs-lock
-        rt
-        (λ ()
-          (hash-set! (docs-runtime-pending rt) id req))))
+     (define id (docs-request-id req))
+     (with-docs-lock
+      rt
+      (λ ()
+        (hash-set! (docs-runtime-pending rt) id req)))
      (with-handlers
          ([exn?
            (λ (e)
-             (when id
-               (with-docs-lock
-                rt
-                (λ () (hash-remove! (docs-runtime-pending rt) id))))
+             (with-docs-lock
+              rt
+              (λ () (hash-remove! (docs-runtime-pending rt) id)))
              (post-request-error! rt req (exn-message e)))])
-       (helper-send! hp (list 'docs-request req)))])
+       (helper-send! hp (docs-request-wire req)))])
   (void))
 
 (define (docs-runtime-drain! rt)

@@ -45,11 +45,15 @@
 ;; Build the immutable snapshot passed to prompt generators.  `cwd` may be
 ;; supplied by the caller to keep initial state construction aligned with the
 ;; session's runtime-env; otherwise runtime-env cwd is used.
+(define (session-error-port session)
+  (define p (io-err-port (session-io session)))
+  (if (and p (output-port? p)) p (current-error-port)))
+
 (define (make-prompt-run-string session)
   (λ (spec)
     (define out (open-output-string))
-    (define err (open-output-string))
-    (define io (io-ports (open-input-string "") out err))
+    (define io (io-ports (open-input-string "") out
+                         (session-error-port session)))
     (session-run-source session spec #:io io)
     (get-output-string out)))
 

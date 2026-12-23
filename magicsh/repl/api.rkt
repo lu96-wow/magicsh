@@ -2,7 +2,7 @@
 
 ;;; magicsh/repl/api.rkt - repl definition/binding forms
 ;;;
-;;; Loaded into the session namespace alongside exec/api.rkt so these are real
+;;; Loaded into the session namespace alongside exec/user-api.rkt so these are real
 ;;; Racket bindings that can be used in any expression position:
 ;;;
 ;;;   (define-sh (name param ...) body ...)   ; returns sh-def-value
@@ -16,17 +16,18 @@
 ;;;     ; (string/bytes/char => stdout, integer/boolean => status, void => 0,
 ;;;     ; (values status output) => status + stdout, or sh-comp/procedure).
 ;;;
-;;;   (bind-shell-command "shell-name" def-value)
+;;;   (bind-shell-command "shell-name" target)
 ;;;   (unbind-shell-command "shell-name")
 ;;;
 ;;; `define-sh` writes the definition into config-env.command-defs, binds the
 ;;; repl name to a callable sh-def-value handle, and returns that handle.
-;;; `bind-shell-command` consumes the handle directly:
+;;; `bind-shell-command` accepts a sh-def-value handle, a definition symbol,
+;;; a command-ref, or a command-spec (captured by value):
 ;;;
 ;;;   (define greet (define-sh (greet who) (sh-cmd "echo" who)))
 ;;;   (bind-shell-command "greet-who" greet)
-;;;
-;;; It accepts only the sh-def-value returned by define-sh.
+;;;   (bind-shell-command "greet-by-key" 'greet)
+;;;   (bind-shell-command "ls-fixed" (make-external-spec "ls"))
 
 (require racket/list
          "../env/command-spec.rkt"
@@ -115,16 +116,24 @@
     [(_ header body ...)
      (%repl-define-sh-lambda-form (quote header) (quote (body ...)))]))
 
+(define (bind-target-ref who target)
+  (cond
+    [(sh-def-value? target) (def-ref (sh-def-value-name target))]
+    [(symbol? target) (def-ref target)]
+    [(command-ref? target) target]
+    [(command-spec? target) (capture-ref target)]
+    [else
+     (error who
+            "expected a sh-def-value, definition symbol, command-ref, or command-spec; got: ~s"
+            target)]))
+
 (define (bind-shell-command name target)
   (unless (string? name)
     (error 'bind-shell-command
            "expected shell command name string, got: ~s" name))
-  (unless (sh-def-value? target)
-    (error 'bind-shell-command
-           "expected the value returned by define-sh, got: ~s" target))
-  (define cfg-target (def-ref (sh-def-value-name target)))
+  (define ref (bind-target-ref 'bind-shell-command target))
   (define-values (cfg _rt _rctx) (call-env-hook))
-  (define cfg1 (config-env-bind-shell-command cfg name cfg-target))
+  (define cfg1 (config-env-bind-shell-command cfg name ref))
   (call-config-set-hook cfg1)
   (call-effect-hook 'config/bind-shell-command name)
   (void))

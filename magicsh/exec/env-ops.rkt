@@ -35,6 +35,7 @@
 ;;; env snapshot objects from all constructors/combinators.
 
 (require racket/list
+         racket/path
          racket/string
          "../env/config.rkt"
          "../env/default.rkt"
@@ -263,7 +264,9 @@
               (hash) (hash)
               (config-env-var-table cfg)
               (config-env-export-table cfg)
-              (hash) (hash)))
+              (hash)
+              ;; Preserve variable-related metadata such as readonly-vars.
+              (config-env-metadata cfg)))
 
 (define (env-ref-repl-func v)
   (define cfg (ensure-config 'env-ref-repl-func v))
@@ -296,7 +299,7 @@
               (config-env-var-table cfg)
               (config-env-export-table cfg)
               (config-env-option-table cfg)
-              (hash)))
+              (config-env-metadata cfg)))
 
 ;; ── env-sub (category removal -> new env) ─────────────────────────────
 
@@ -422,6 +425,11 @@
 
 (define (path-string? x) (or (string? x) (path? x)))
 
+(define (expand-snapshot-path who p)
+  (unless (path-string? p)
+    (error who "expected snapshot file path, got: ~s" p))
+  (expand-user-path p))
+
 (define (env-save a [b #f])
   (define e
     (cond
@@ -435,7 +443,7 @@
        (error 'env-save
               "expected (env-save PATH) or (env-save ENV PATH); got: ~s ~s"
               a b)]))
-  (with-output-to-file (if (path-string? b) b a)
+  (with-output-to-file (expand-snapshot-path 'env-save (if (path-string? b) b a))
     (λ ()
       (write (config-snapshot->sexpr (env-snapshot e)))
       (newline))
@@ -443,10 +451,9 @@
   e)
 
 (define (env-load path)
-  (unless (path-string? path)
-    (error 'env-load "expected snapshot file path, got: ~s" path))
+  (define path* (expand-snapshot-path 'env-load path))
   (define sx
-    (call-with-input-file path
+    (call-with-input-file path*
       (λ (in) (read in))))
   (define snap (sexpr->config-snapshot sx))
   (define cfg (config-env-from-snapshot snap))

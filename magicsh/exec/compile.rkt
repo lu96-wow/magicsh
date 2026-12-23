@@ -19,7 +19,7 @@
          "../env/effective.rkt"
          "../racket/context.rkt"
          "../env/process-env.rkt"
-         "api.rkt"
+         "user-api.rkt"
          "builtins.rkt"
          "computation.rkt"
          "transform.rkt"
@@ -34,7 +34,7 @@
  compile-sh-def-proc
  ensure-racket-api!)
 
-(define-runtime-path api-path "api.rkt")
+(define-runtime-path user-api-path "user-api.rkt")
 (define-runtime-path forms-path "forms.rkt")
 (define-runtime-path run-path "run.rkt")
 (define-runtime-path session-hook-path "session-hook.rkt")
@@ -52,11 +52,11 @@
 (define (path->module-spec p)
   `(file ,(path->string (simplify-path p))))
 
-(define api-module-spec (path->module-spec api-path))
+(define api-module-spec (path->module-spec user-api-path))
 
 (define attached-module-specs
   (map path->module-spec
-       (list api-path forms-path run-path session-hook-path
+       (list user-api-path forms-path run-path session-hook-path
              computation-path context-path
              io-path host-path effect-path config-path command-spec-path
              runtime-path racket-context-path process-path)))

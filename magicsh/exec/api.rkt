@@ -2,10 +2,10 @@
 
 ;;; magicsh/exec/api.rkt
 ;;;
-;;; Public aggregate API available to s-expression shell code and to the
-;;; sh-def compiler.  Racket control flow (if/let/lambda/apply/...) comes from
-;;; racket/base; this module supplies shell computation constructors and the
-;;; pure configuration operations.
+;;; Internal aggregate API for host tests/embedders.  The REPL session installs
+;;; the curated surface from exec/user-api.rkt instead of re-exporting every
+;;; raw config-env/snapshot/runtime accessor here.  Racket control flow
+;;; (if/let/lambda/apply/...) comes from racket/base.
 
 (require "../env/config.rkt"
          "../env/command-spec.rkt"

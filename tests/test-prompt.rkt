@@ -309,6 +309,34 @@
                     "G[main] "))
     (λ () (delete-directory/files dir))))
 
+(test-case "prompt-run/string routes stderr to the session error port"
+  (define dir (make-temp-dir))
+  (dynamic-wind
+    void
+    (λ ()
+      (write-file
+       (boot-r-path dir)
+       (string-append
+        "(set-shell-prompt!\n"
+        "  (lambda (ctx)\n"
+        "    (prompt-run/string ctx (sh-cmd \"cd\" \"/no-such-prompt-dir\"))))\n"))
+      (define out (open-output-string))
+      (define err (open-output-string))
+      (define sess0
+        (make-session
+         #:config-env default-config-env
+         #:runtime-env (initial-runtime-env
+                        #:cwd "/work/sub"
+                        #:env (hash "HOME" "/work" "USER" "me" "HOSTNAME" "box"))
+         #:racket-context (make-racket-context)
+         #:host (make-host (λ (_argv _env _cwd _io) 0))
+         #:io (io-ports (open-input-string "") out err)))
+      (define-values (sess1 _result)
+        (load-startup-config sess0 #:config-dir dir))
+      (make-ui-from-session sess1 default-display-profile)
+      (check-true (regexp-match? #rx"No such directory" (get-output-string err))))
+    (λ () (delete-directory/files dir))))
+
 (test-case "broken prompt generator falls back to the default prompt"
   (define dir (make-temp-dir))
   (dynamic-wind

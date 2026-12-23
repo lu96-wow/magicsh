@@ -98,6 +98,9 @@
       (define-values (sess1 msg1) (save-session-snapshot! sess0 snap-path))
       (check-true (file-exists? snap-path))
       (check-true (regexp-match? #rx"saved config snapshot" msg1))
+      ;; Saving again overwrites an existing snapshot file.
+      (define-values (_sess1b msg1b) (save-session-snapshot! sess0 snap-path))
+      (check-true (regexp-match? #rx"saved config snapshot" msg1b))
       (check-equal? (runtime-env-cwd (session-runtime-env sess1)) tmp)
       (define sess-default (make-test-session #:cwd tmp))
       (define-values (sess2 msg2)
@@ -107,3 +110,30 @@
       (check-true (config-env-has-binding? (session-config-env sess2) "greet-who"))
       (check-equal? (runtime-env-cwd (session-runtime-env sess2)) tmp))
     (λ () (delete-directory/files tmp))))
+
+
+(test-case "ui-save-snapshot / ui-load-snapshot domain actions use capabilities"
+  (define calls (box '()))
+  (define (record! x) (set-box! calls (cons x (unbox calls))))
+  (define-values (st0 ctx _log)
+    (make-test-ui default-display-profile
+                  #:rows 8 #:cols 60
+                  #:save-snapshot
+                  (lambda (sess path)
+                    (record! (list 'save path))
+                    (values sess (format "saved ~a" path)))
+                  #:load-snapshot
+                  (lambda (sess path)
+                    (record! (list 'load path))
+                    (values sess (format "loaded ~a" path)))))
+  (define-values (st1 ctx1 exit1) (ui-save-snapshot st0 ctx "/tmp/a.snap"))
+  (check-equal? exit1 #f)
+  (check-equal? (reverse (unbox calls)) (list (list 'save "/tmp/a.snap")))
+  (check-true (ormap (lambda (l) (regexp-match? #rx"saved /tmp/a[.]snap" l))
+                     (ui-state-notices st1)))
+  (define-values (st2 _ctx2 exit2) (ui-load-snapshot st1 ctx1 "/tmp/a.snap"))
+  (check-equal? exit2 #f)
+  (check-equal? (reverse (unbox calls))
+                (list (list 'save "/tmp/a.snap") (list 'load "/tmp/a.snap")))
+  (check-true (ormap (lambda (l) (regexp-match? #rx"loaded /tmp/a[.]snap" l))
+                     (ui-state-notices st2))))

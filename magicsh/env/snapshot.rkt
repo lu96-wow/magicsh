@@ -45,13 +45,20 @@
         string<?
         #:key (λ (p) (key-sort-key (car p)))))
 
+;; Lists are explicitly tagged with a private tag so that ordinary list values
+;; such as '(hash 1 2), '(pair 1 2), '(vector 1) or '(tombstone) cannot be
+;; mistaken for composite-type encodings when a snapshot is read back.  The
+;; decoder still accepts legacy untagged lists for snapshots written before
+;; this tag was introduced.
+(define list-tag 'magicsh-list)
+
 (define (value->sexpr v)
   (cond
     [(config-tombstone? v) '(tombstone)]
     [(hash? v)
      `(hash ,@(for/list ([e (in-list (sorted-hash-entries v))])
                 (list (value->sexpr (car e)) (value->sexpr (cdr e)))))]
-    [(list? v) (map value->sexpr v)]
+    [(list? v) `(,list-tag ,@(map value->sexpr v))]
     [(pair? v) `(pair ,(value->sexpr (car v)) ,(value->sexpr (cdr v)))]
     [(vector? v) `(vector ,@(map value->sexpr (vector->list v)))]
     [else v]))
@@ -59,6 +66,8 @@
 (define (sexpr->value v)
   (cond
     [(equal? v '(tombstone)) tombstone]
+    [(and (pair? v) (eq? (car v) list-tag))
+     (map sexpr->value (cdr v))]
     [(and (pair? v) (eq? (car v) 'hash))
      (for/hash ([entry (in-list (cdr v))])
        (values (sexpr->value (car entry))

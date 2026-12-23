@@ -31,7 +31,7 @@
    scroll-up!        ; (lines) -> void
    save-snapshot!    ; (session path) -> (values session' notice-string)
    load-snapshot!    ; (session path) -> (values session' notice-string)
-   docs-submit       ; (request-hash) -> void
+   docs-submit       ; (docs-request) -> void
    docs-drain        ; () -> (listof docs-result)
    docs-ready        ; () -> evt (sync returns 'docs)
    docs-stop)        ; () -> void

@@ -73,7 +73,7 @@ s-expression mode is not an afterthought; it is the same execution engine with e
 - `sh-pipe`, `sh-bind`
 - `make-comp`, `racket-command-comp`
 - `sh-parse`, `sh-parse-ast`, `sh-quote`
-- `sh-run`, `sh-run/string`
+- `sh-run`, `sh-run/string`, `sh-run/capture`
 
 Key properties:
 
@@ -81,7 +81,7 @@ Key properties:
 - `sh-seq` / `sh-and` / `sh-or` / `sh-pipe` / `sh-bind` compose computations without inventing a second DSL.
 - `sh-parse` is a bridge from shell surface syntax to the same `sh-comp` executor; parsing is pure and reads no environment.
 - `sh-quote` safely quotes arbitrary values before inserting them into `sh-parse` placeholders.
-- `sh-run/string` captures stdout; `sh-run` returns status and threads session state through the normal execution boundary.
+- `sh-run/string` captures stdout and routes stderr to the active error port; `sh-run/capture` returns `(values status stdout stderr)`; `sh-run` returns status and threads session state through the normal execution boundary.
 
 ### 5. Prompt is a function over magicsh session context
 
@@ -266,7 +266,9 @@ current session:
          [e5 (env-bind-shell-command e4 "release" 'release)])
     e5))
 
-;; Compose profiles as values (right side wins on conflicts)
+;; Compose profiles as values (right side wins on conflicts).
+;; env-empty is intentional for a reusable pack; merge packs with env-default
+;; (or current-env) before env-use if you want to keep builtin commands.
 (define base-env
   (env-add (env-empty)
            (env-set-exported-var (env-empty) "PROJECT" "magicsh")
@@ -275,7 +277,7 @@ current session:
 (define debug-env
   (env-add base-env
            (env-set-exported-var (env-empty) "DEBUG" "1")
-           (env-set-option (env-empty) 'xtrace #t)))
+           (env-set-option (env-empty) 'debug-mode #t)))
 
 ;; Save/load profiles without changing the session
 (save-env base-env  "/home/me/.config/magic/base.env")

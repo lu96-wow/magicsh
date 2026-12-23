@@ -277,11 +277,11 @@
 
 ;; ── variables / exports ───────────────────────────────────────────────
 
-(define (config-env-var cfg name)
+(define (config-env-var cfg name [default #f])
   (assert-config-env 'config-env-var cfg)
   (assert-name-string 'config-env-var name)
-  (define v (hash-ref (config-env-var-table cfg) name #f))
-  (and (active? v) v))
+  (define v (hash-ref (config-env-var-table cfg) name default))
+  (if (active? v) v default))
 
 (define (config-env-var-entry cfg name)
   (assert-config-env 'config-env-var-entry cfg)

@@ -343,9 +343,10 @@
 
    "bind-shell-command"
    (api-doc
-    "bind-shell-command" "(bind-shell-command \"shell-name\" def-value)"
-    "Bind a shell command name string to the sh-def-value returned by define-sh."
-    #:examples '("(bind-shell-command \"greet\" greet)")
+    "bind-shell-command" "(bind-shell-command \"shell-name\" target)"
+    (list "Bind a shell command name string to a target: the sh-def-value returned by define-sh (follows redefinitions), a definition symbol (follows redefinitions), a command-ref, or a command-spec (captured by value)."
+          "Use a sh-def-value or symbol for a live name reference; use a command-spec for a frozen/captured implementation.")
+    #:examples '("(bind-shell-command \"greet\" greet)" "(bind-shell-command \"greet-by-key\" 'greet)" "(bind-shell-command \"ls-fixed\" (make-external-spec \"ls\"))")
     #:see-also '("define-sh" "unbind-shell-command" "env-bind-shell-command"))
 
    "unbind-shell-command"
@@ -495,14 +496,21 @@
     #:examples
     (list "(sh-run (sh-cmd \"echo\" \"hi\"))"
           "(sh-run \"export FOO=bar\")")
-    #:see-also '("sh-run/string" "sh-cmd" "sh-parse" "define-sh"))
+    #:see-also '("sh-run/string" "sh-run/capture" "sh-cmd" "sh-parse" "define-sh"))
 
    "sh-run/string"
    (api-doc
     "sh-run/string" "(sh-run/string comp-or-source)"
-    "Like sh-run, but capture command stdout into a string and return that string."
+    "Like sh-run, but capture command stdout into a string and return that string; stderr is routed to the active error port."
     #:examples '("(sh-run/string (sh-cmd \"echo\" \"captured\"))" ";; => \"captured\\n\"")
-    #:see-also '("sh-run" "sh-cmd"))
+    #:see-also '("sh-run" "sh-run/capture" "sh-cmd"))
+
+   "sh-run/capture"
+   (api-doc
+    "sh-run/capture" "(sh-run/capture comp-or-source)"
+    "Like sh-run, but capture stdout and stderr separately and return (values status stdout stderr)."
+    #:examples '("(sh-run/capture (sh-cmd \"echo\" \"ok\"))" ";; => (values 0 \"ok\\n\" \"\")")
+    #:see-also '("sh-run" "sh-run/string" "sh-cmd"))
 
    "sh-parse"
    (api-doc
@@ -543,10 +551,11 @@
    ;; environment snapshot API
    "env"
    (api-doc
-    "env" "(env config-env snapshot)"
+    "env" "env? / env-config / env-snapshot"
     "Immutable environment snapshot value holding a pure config-env and its canonical config snapshot."
     #:notes
-    (list "Most env-* operations accept either env or raw config-env and return env values."
+    (list "Construct env values with current-env, env-empty, env-default, env-add/env-sub, env-set-*, or load-env; env-use installs one into the session."
+          "Most env-* operations accept either env or raw config-env and return env values."
           "env snapshots cover config-env only; runtime-env and racket-context are never part of an env snapshot.")
     #:examples
     (list "(define e0 (current-env))"
@@ -717,10 +726,10 @@
    (api-doc "env-unbind-shell-command" "(env-unbind-shell-command env \"name\")" "Return a new env with shell command name unbound.")
 
    "env-set-option"
-   (api-doc "env-set-option" "(env-set-option env key value)" "Return a new env with shell option KEY set to VALUE.")
+   (api-doc "env-set-option" "(env-set-option env key value)" "Return a new env with config-scoped option KEY set to VALUE. Runtime shell options (set -o, pipefail/errexit/xtrace/...) live in runtime-env.shell-state and are not snapshotted or changed by env-use.")
 
    "env-unset-option"
-   (api-doc "env-unset-option" "(env-unset-option env key)" "Return a new env with shell option KEY removed.")
+   (api-doc "env-unset-option" "(env-unset-option env key)" "Return a new env with config-scoped option KEY removed via tombstone.")
 
    "env-set-meta"
    (api-doc "env-set-meta" "(env-set-meta env hash)" "Return a new env with metadata replaced by HASH.")
@@ -802,7 +811,7 @@
    (api-doc "config-env-unexport" "(config-env-unexport cfg name)" "Return a new config-env with NAME unexported.")
 
    "config-env-set-option"
-   (api-doc "config-env-set-option" "(config-env-set-option cfg key value)" "Return a new config-env with option KEY set to VALUE.")
+   (api-doc "config-env-set-option" "(config-env-set-option cfg key value)" "Return a new config-env with config-scoped option KEY set to VALUE. Runtime shell options are separate in runtime-env.shell-state.")
 
    "config-env-snapshot"
    (api-doc "config-env-snapshot" "(config-env-snapshot cfg)" "Return the canonical config-snapshot (version/data/digest) for cfg."
@@ -1012,7 +1021,7 @@
     (list (cons section-keybindings
                 (list "Enter             submit input"
                       "M-Enter           insert newline"
-                      "Tab               insert two spaces (or open shell completion when closed)"
+                      "Tab               open shell completion (shell mode); indent/accept completion otherwise"
                       "Up / Down         cursor motion; history recall on first/last line"
                       "C-a / C-e         home / end"
                       "C-b / C-f         left / right"

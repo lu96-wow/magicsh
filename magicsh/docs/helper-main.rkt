@@ -23,18 +23,22 @@
 ;; Keep stdout clean for the protocol: Racket/library prints go to stderr.
 (current-output-port (current-error-port))
 
-(define (handle-request req cache)
-  (with-handlers
-      ([exn? (λ (e)
-               (docs-result (hash-ref req 'id #f)
-                            'error
-                            (let ([n (hash-ref req 'name "docs")])
-                              (if (string? n) n "docs"))
-                            (hash-ref req 'target-kind 'docs)
-                            (hash-ref req 'source 'shell)
-                            (docs-helper-error-lines "docs" (exn-message e))
-                            (hash)))])
-    (docs-lookup req cache)))
+(define (error-result-for-request req-or-#f e)
+  (if req-or-#f
+      (make-docs-result (docs-request-id req-or-#f)
+                        'error
+                        (docs-request-name req-or-#f)
+                        (docs-request-target-kind req-or-#f)
+                        (docs-request-source req-or-#f)
+                        (docs-helper-error-lines "docs" (exn-message e))
+                        (hash 'service 'helper))
+      (make-docs-result #f
+                        'error
+                        "docs"
+                        'docs
+                        'helper
+                        (docs-helper-error-lines "docs" (exn-message e))
+                        (hash 'service 'helper))))
 
 (define (helper-loop cache)
   (define msg (read proto-in))
@@ -42,8 +46,15 @@
     [(eof-object? msg) (void)]
     [(equal? msg '(docs-shutdown)) (void)]
     [(and (pair? msg) (eq? (car msg) 'docs-request))
-     (define req (cadr msg))
-     (define result (handle-request req cache))
+     (define result
+       (with-handlers
+           ([exn? (λ (e)
+                    (define req
+                      (with-handlers ([exn? (λ (_) #f)])
+                        (wire->docs-request msg)))
+                    (error-result-for-request req e))])
+         (define req (wire->docs-request msg))
+         (docs-lookup req cache)))
      (write (docs-result->list result) proto-out)
      (newline proto-out)
      (flush-output proto-out)

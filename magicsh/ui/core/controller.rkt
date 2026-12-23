@@ -62,6 +62,8 @@
  ui-notice
  ui-resize
  ui-clear-notices
+ ui-save-snapshot
+ ui-load-snapshot
  ui-set-settings
  ui-set-theme
  ui-focus-window
@@ -142,6 +144,31 @@
 
 (define (ui-clear-notices st)
   (ui-state-sync-notices (ui-state-clear-notices st)))
+
+;; Snapshot file capabilities are exposed as domain actions so callers/tests
+;; can save/load without going through the keymap.  Failures are reported in
+;; the notices window and the session is unchanged on error.
+(define (snapshot-capability-notice suggestion)
+  (cond
+    [(and suggestion (string? suggestion) (positive? (string-length suggestion)))
+     (list suggestion)]
+    [else '()]))
+
+(define (ui-save-snapshot st ctx path)
+  (define caps (ui-context-capabilities ctx))
+  (define-values (sess* notice)
+    ((ui-capabilities-save-snapshot! caps) (ui-context-session ctx) path))
+  (define ctx* (ui-context-with-session ctx sess*))
+  (define lines (snapshot-capability-notice notice))
+  (values (if (null? lines) st (ui-notice st lines ctx*)) ctx* #f))
+
+(define (ui-load-snapshot st ctx path)
+  (define caps (ui-context-capabilities ctx))
+  (define-values (sess* notice)
+    ((ui-capabilities-load-snapshot! caps) (ui-context-session ctx) path))
+  (define ctx* (ui-context-with-session ctx sess*))
+  (define lines (snapshot-capability-notice notice))
+  (values (if (null? lines) st (ui-notice st lines ctx*)) ctx* #f))
 
 (define (ui-cancel st ctx)
   (values (reset-input-for-prompt st ctx) ctx #f))

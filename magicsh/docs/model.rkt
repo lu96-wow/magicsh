@@ -10,6 +10,9 @@
 ;;;   * request-*       : the single in-flight async docs job
 ;;;   * pending-*       : preview shown while the job runs and failure fallback
 ;;;
+;;; Result construction is validated by `make-docs-result`; helper/UI boundaries
+;;; use the codec in docs/protocol.rkt for plain-data wire encoding.
+;;;
 ;;; Nothing here performs IO, consults config-env, or touches the terminal.
 
 (require racket/list
@@ -19,6 +22,7 @@
 (provide
  (struct-out docs-entry)
  (struct-out docs-result)
+ make-docs-result
  (struct-out docs-state)
  empty-docs-state
  docs-faces
@@ -61,6 +65,23 @@
    lines
    meta)
   #:transparent)
+
+(define (make-docs-result id status name kind source lines [meta (hash)])
+  (unless (or (not id) (exact-integer? id))
+    (error 'make-docs-result "id must be #f or an exact integer, got: ~s" id))
+  (unless (memq status '(ok missing error))
+    (error 'make-docs-result "status must be ok/missing/error, got: ~s" status))
+  (unless (string? name)
+    (error 'make-docs-result "name must be a string, got: ~s" name))
+  (unless (symbol? kind)
+    (error 'make-docs-result "kind must be a symbol, got: ~s" kind))
+  (unless (symbol? source)
+    (error 'make-docs-result "source must be a symbol, got: ~s" source))
+  (unless (and (list? lines) (andmap string? lines))
+    (error 'make-docs-result "lines must be a list of strings, got: ~s" lines))
+  (unless (hash? meta)
+    (error 'make-docs-result "meta must be a hash, got: ~s" meta))
+  (docs-result id status name kind source lines meta))
 
 (struct docs-state
   (open?

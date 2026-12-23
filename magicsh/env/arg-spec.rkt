@@ -160,6 +160,47 @@
     (error who "~a expects a boolean, got: ~s" kw v))
   u)
 
+(define (scalar-default-matches? type v)
+  (cond
+    [(eq? type 'string) (string? v)]
+    [(eq? type 'path) (or (string? v) (path? v))]
+    [(eq? type 'integer) (exact-integer? v)]
+    [(eq? type 'number) (number? v)]
+    [(eq? type 'boolean) (boolean? v)]
+    [(eq? type 'flag) (boolean? v)]
+    [(and (pair? type) (eq? (car type) 'enum))
+     (and (symbol? v) (memq v (cdr type)) #t)]
+    [(and (pair? type) (eq? (car type) 'maybe))
+     (or (not v) (scalar-default-matches? (cadr type) v))]
+    [else #f]))
+
+(define (validate-default-value who name type v repeat?)
+  (define (element-type-of t)
+    (if (and (pair? t) (eq? (car t) 'list)) (cadr t) t))
+  (define ok?
+    (cond
+      [(and (or repeat?
+                (and (pair? type) (eq? (car type) 'list)))
+            (list? v))
+       (andmap (lambda (x) (scalar-default-matches? (element-type-of type) x)) v)]
+      [(and (pair? type) (eq? (car type) 'list)) #f]
+      [else (scalar-default-matches? type v)]))
+  (unless ok?
+    (error who "default for ~a does not match declared type ~s: ~s"
+           name type v))
+  v)
+
+(define (normalize-default-value type v)
+  (cond
+    [(eq? type 'path) (if (path? v) v (string->path v))]
+    [(and (pair? type) (eq? (car type) 'enum))
+     (if (string? v) (string->symbol v) v)]
+    [(and (pair? type) (eq? (car type) 'list))
+     (map (lambda (x) (normalize-default-value (cadr type) x)) v)]
+    [(and (pair? type) (eq? (car type) 'maybe))
+     (if v (normalize-default-value (cadr type) v) #f)]
+    [else v]))
+
 (define (parse-param-decl decl)
   (cond
     [(symbol? decl)
@@ -205,12 +246,6 @@
               name))
      ;; required? / repeat? / default
      (define-values (req-raw req-kw?) (kw-ref kvs '#:required? #f))
-     ;; Options are optional by default; positional args are required by
-     ;; default unless #:required? #f is given.
-     (define required?
-       (if req-kw?
-           (bool-value 'parse-param-specs '#:required? req-raw)
-           positional?))
      (define list-type? (and (pair? type) (eq? (car type) 'list)))
      (define-values (rep-raw rep-kw?) (kw-ref kvs '#:repeat? #f))
      (define repeat?
@@ -218,9 +253,19 @@
            (bool-value 'parse-param-specs '#:repeat? rep-raw)
            (and list-type? #t)))
      (define-values (def-val def-kw?) (kw-ref kvs '#:default #f))
+     ;; Options are optional by default.  Positional args are required by
+     ;; default, but an explicit #:default makes them optional unless the
+     ;; caller also says #:required? #t.
+     (define required?
+       (if req-kw?
+           (bool-value 'parse-param-specs '#:required? req-raw)
+           (and positional? (not def-kw?))))
      (define default
        (cond
-         [def-kw? (unwrap-quote def-val)]
+         [def-kw?
+          (define raw (unwrap-quote def-val))
+          (validate-default-value 'parse-param-specs name type raw repeat?)
+          (normalize-default-value type raw)]
          [(eq? type 'flag) #f]
          [(or list-type? repeat?) '()]
          [else #f]))

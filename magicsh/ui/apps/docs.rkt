@@ -22,6 +22,7 @@
          "../../settings.rkt"
          "../../editor/model.rkt"
          "../../docs/model.rkt"
+         "../../docs/protocol.rkt"
          "../../docs/text.rkt"
          "../../docs/target.rkt"
          "../core/state.rkt"
@@ -156,16 +157,21 @@
 (define (docs-request-for-target id target)
   (define kind (doc-target-kind target))
   (define meta (doc-target-meta target))
-  (hash 'id id
-        'service (case kind
-                   [(external) 'man]
-                   [(racket-library) 'racket]
-                   [else 'local])
-        'name (doc-target-name target)
-        'query-name (docs-target-query-name target)
-        'target-kind kind
-        'source (doc-target-source target)
-        'modules (hash-ref meta 'modules '())))
+  (define service
+    (case kind
+      [(external) 'man]
+      [(racket-library) 'racket]
+      [else
+       (error 'docs-request-for-target
+              "local docs target cannot be submitted to async helper: ~s"
+              kind)]))
+  (make-docs-request #:id id
+                     #:service service
+                     #:name (doc-target-name target)
+                     #:query-name (docs-target-query-name target)
+                     #:target-kind kind
+                     #:source (doc-target-source target)
+                     #:modules (hash-ref meta 'modules '())))
 
 (define (docs-preview-lines target)
   (define name (doc-target-name target))

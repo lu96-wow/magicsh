@@ -18,6 +18,7 @@
          "../magicsh/os/linux/child-manager.rkt"
          "../magicsh/os/linux/signal.rkt"
          "../magicsh/docs/model.rkt"
+         "../magicsh/docs/protocol.rkt"
          "../magicsh/docs/target.rkt"
          "../magicsh/env/command-spec.rkt"
          "../magicsh/docs/command-docs.rkt"
@@ -208,6 +209,54 @@
   (check-equal? (doc-target-kind t-racket) 'racket-library)
   (check-false (doc-target-local-lines t-racket)))
 
+(test-case "docs protocol constructs/validates typed requests and results"
+  (define req
+    (make-docs-request #:id 7
+                       #:service 'man
+                       #:name "ls"
+                       #:query-name "ls"
+                       #:target-kind 'external
+                       #:source 'shell
+                       #:modules '()))
+  (check-true (docs-request? req))
+  (check-equal? (docs-request-id req) 7)
+  (check-equal? (hash->docs-request (docs-request->hash req)) req)
+  (check-equal? (wire->docs-request (docs-request-wire req)) req)
+  (check-equal? (coerce-docs-request 'test (docs-request->hash req)) req)
+  (check-exn exn:fail?
+             (lambda ()
+               (make-docs-request #:id "bad" #:service 'man #:name "ls"
+                                  #:target-kind 'external #:source 'shell)))
+  (check-exn exn:fail?
+             (lambda ()
+               (make-docs-request #:id 1 #:service 'local #:name "ls"
+                                  #:target-kind 'external #:source 'shell)))
+  (check-exn exn:fail?
+             (lambda ()
+               (make-docs-request #:id 1 #:service 'man #:name ""
+                                  #:target-kind 'external #:source 'shell)))
+  (check-exn exn:fail?
+             (lambda () (hash->docs-request (hash 'id 1))))
+  (check-exn exn:fail?
+             (lambda () (wire->docs-request '(docs-request))))
+
+  (define res
+    (make-docs-result 7 'ok "ls" 'external 'shell
+                      '("ls" "NAME") (hash 'service 'man)))
+  (check-true (docs-result? res))
+  (check-equal? (list->docs-result (docs-result->list res)) res)
+  (check-exn exn:fail?
+             (lambda ()
+               (make-docs-result 7 'bad "ls" 'external 'shell '() (hash))))
+  (check-exn exn:fail?
+             (lambda ()
+               (make-docs-result 7 'ok "ls" 'external 'shell '("ok" 1)
+                                 (hash))))
+  (check-exn exn:fail?
+             (lambda ()
+               (list->docs-result '(docs-result 1 ok "ls" external shell
+                                              (not-a-list) (hash))))))
+
 ;; ── pure docs model ───────────────────────────────────────────────────
 
 (test-case "docs model history, lock and pending fallback"
@@ -270,9 +319,9 @@
       (cadr x)))
   (check-equal? (length reqs) 1)
   (define req (car reqs))
-  (check-equal? (hash-ref req 'service) 'man)
-  (check-equal? (hash-ref req 'query-name) "ls")
-  (define id (hash-ref req 'id))
+  (check-equal? (docs-request-service req) 'man)
+  (check-equal? (docs-request-query-name req) "ls")
+  (define id (docs-request-id req))
   (check-equal? (docs-state-request-id (ui-state-docs st2)) id)
 
   ;; stale result with wrong id is ignored
@@ -381,8 +430,8 @@
                #:when (and (pair? x) (eq? (car x) 'docs-submit)))
       (cadr x)))
   (check-equal? (length reqs) 1)
-  (check-equal? (hash-ref (car reqs) 'service) 'man)
-  (check-equal? (hash-ref (car reqs) 'query-name) "e")
+  (check-equal? (docs-request-service (car reqs)) 'man)
+  (check-equal? (docs-request-query-name (car reqs)) "e")
   ;; Unknown second key cancels C-x without inserting into the input.
   (define-values (st3 _c3 _e3) (press st1 ctx #\x ctrl-mods))
   (define-values (st4 _c4 _e4) (press st3 ctx #\a no-mods))
@@ -444,9 +493,9 @@
       (cadr x)))
   (check-equal? (length reqs) 1)
   (define req (car reqs))
-  (check-equal? (hash-ref req 'service) 'racket)
-  (check-equal? (hash-ref req 'query-name) "string-a")
-  (check-not-false (member 'racket/base (hash-ref req 'modules))))
+  (check-equal? (docs-request-service req) 'racket)
+  (check-equal? (docs-request-query-name req) "string-a")
+  (check-not-false (member 'racket/base (docs-request-modules req))))
 
 (test-case "local builtin docs complete synchronously without async submit"
   (define-values (st0 ctx log)
@@ -484,9 +533,9 @@
       (cadr x)))
   (check-equal? (length reqs) 1)
   (define req (car reqs))
-  (check-equal? (hash-ref req 'service) 'racket)
-  (check-equal? (hash-ref req 'query-name) "string-append")
-  (check-not-false (member 'racket/base (hash-ref req 'modules))))
+  (check-equal? (docs-request-service req) 'racket)
+  (check-equal? (docs-request-query-name req) "string-append")
+  (check-not-false (member 'racket/base (docs-request-modules req))))
 
 (test-case "docs history navigation and locks through focused window keys"
   (define-values (st0 ctx _log)
@@ -709,8 +758,10 @@
    (λ ()
      (install-signal-policy!)
      (define rt (make-docs-runtime))
-     (define req (hash 'id 1 'service 'man 'name "ls" 'query-name "ls"
-                       'target-kind 'external 'source 'shell 'modules '()))
+     (define req
+       (make-docs-request #:id 1 #:service 'man #:name "ls"
+                          #:query-name "ls" #:target-kind 'external
+                          #:source 'shell #:modules '()))
      (docs-runtime-submit! rt req)
      (check-not-false (sync/timeout 15 (docs-runtime-ready-evt rt)))
      (define results (docs-runtime-drain! rt))

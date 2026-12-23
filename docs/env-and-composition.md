@@ -84,11 +84,15 @@ In REPL mode, `config-env` is wrapped in an immutable `env` snapshot object. All
 (env-ref env 'vars)            ; query category: defs/bindings/vars/exports/options/meta
 (env-ref env 'vars "FOO")      ; query one entry
 
-(env-ref-vars env)             ; keep only vars + exports
-(env-ref-repl-func env)        ; keep only sh-def definitions
+(env-ref-vars env)             ; keep only vars + exports (and var metadata)
+(env-ref-repl-func env)        ; keep only active sh-def definitions
 (env-ref-shell-func env)       ; shell bindings + non-sh-def definitions
 (env-ref-shell env)            ; shell-related slice
 ```
+
+Slices are projections of active entries; for `sh-def` definitions they do not
+preserve removal tombstones. Use `env-sub` to express removals and overlay the
+result onto the target env instead of using a slice for subtraction.
 
 ### 3.3 Single-entry modifications
 
@@ -102,10 +106,15 @@ In REPL mode, `config-env` is wrapped in an immutable `env` snapshot object. All
 (env-remove-def env 'greet)
 (env-bind-shell-command env "greet" 'greet)
 (env-unbind-shell-command env "greet")
-(env-set-option env 'pipefail #t)
-(env-unset-option env 'pipefail)
+(env-set-option env 'debug-mode #t)      ; config-scoped option metadata
+(env-unset-option env 'debug-mode)
 (env-set-meta env (hash 'source "my-config"))
 ```
+
+Config-scoped options (`env-set-option`) are pure snapshot data; they are not
+runtime shell options. Runtime shell options (`set -o pipefail`, `errexit`,
+`xtrace`, ...) live in `runtime-env.shell-state` and are intentionally not
+snapshotted or changed by `env-use`.
 
 ### 3.4 Save, load, apply
 
@@ -345,11 +354,13 @@ Composing shell syntax inside `define-sh`:
 (sh-run (sh-cmd "echo" "hi"))                 ; returns status; threads session state
 (sh-run "export FOO=bar")                     ; also accepts shell source strings
 (sh-run/string (sh-cmd "echo" "captured"))    ; => "captured\n"
+(sh-run/capture (sh-cmd "echo" "ok"))         ; => (values 0 "ok\n" "")
 ```
 
-- Both run through the active session hook and the normal `run-source` / `run-command` boundary.
-- They synchronize config-env/runtime-env and return status or captured stdout.
-- `sh-run/string` captures stdout; stderr follows normal io rules.
+- All run through the active session hook and the normal `run-source` / `run-command` boundary.
+- They synchronize config-env/runtime-env and return status or captured output.
+- `sh-run/string` captures stdout; stderr is routed to the active error port (normal IO rules).
+- `sh-run/capture` returns `(values status stdout stderr)` for scripts that need all three.
 
 ### 5.4 Higher-order composition: retry any computation
 
@@ -601,12 +612,12 @@ Complete `boot-r` example:
 (define trimmed (env-sub saved 'binding "repeat"))
 ```
 
-You can also build a complete env purely without touching the current session, then apply it once:
+You can also build a complete env purely without touching the current session, then apply it once. Start from `env-default` when the result should keep builtin commands:
 
 ```racket
 (define fresh
   (env-add
-   (env-empty)
+   (env-default)
    (env-set-exported-var (env-empty) "FOO" "bar")
    (env-define-sh (env-empty) '(hi who) '(sh-cmd "echo" who))))
 
@@ -654,7 +665,7 @@ tombstones.
 (define debug-env
   (env-add base-env
            (env-set-exported-var (env-empty) "DEBUG" "1")
-           (env-set-option (env-empty) 'xtrace #t)))
+           (env-set-option (env-empty) 'debug-mode #t)))
 
 ;; Save and load profiles without touching the current session
 (save-env base-env  "/home/me/.config/magic/base.env")

@@ -96,7 +96,37 @@
   (define snap2 (sexpr->config-snapshot (config-snapshot->sexpr snap)))
   (check-true (config-env=? cfg2 (config-env-from-snapshot snap2)))
   (check-equal? (config-env-var restored "FOO") "bar")
-  (check-true (config-env-exported? restored "FOO")))
+  (check-true (config-env-exported? restored "FOO"))
+  (check-equal? (config-env-var restored "MISSING" "fallback") "fallback"))
+
+(test-case "snapshot roundtrips arbitrary list/hash/pair/vector values without tag collisions"
+  (define values
+    (list "plain"
+          '(hash 1 2)
+          '(pair 1 2)
+          '(vector 1 2)
+          '(tombstone)
+          '(list 1 2)
+          '(magicsh-list nested)
+          (hash 'a 1 'b '(hash 2 3))
+          (cons 1 2)
+          (vector 1 '(tombstone))))
+  (define cfg
+    (for/fold ([c empty-config-env]) ([v (in-list values)] [i (in-naturals)])
+      (config-env-set-var c (format "V~a" i) v)))
+  (define restored
+    (config-env-from-snapshot (config-env-snapshot cfg)))
+  (check-equal? (config-env-var restored "V0") "plain")
+  (check-equal? (config-env-var restored "V1") '(hash 1 2))
+  (check-equal? (config-env-var restored "V2") '(pair 1 2))
+  (check-equal? (config-env-var restored "V3") '(vector 1 2))
+  (check-equal? (config-env-var restored "V4") '(tombstone))
+  (check-equal? (config-env-var restored "V5") '(list 1 2))
+  (check-equal? (config-env-var restored "V6") '(magicsh-list nested))
+  (check-equal? (config-env-var restored "V7") (hash 'a 1 'b '(hash 2 3)))
+  (check-equal? (config-env-var restored "V8") (cons 1 2))
+  (check-equal? (config-env-var restored "V9") (vector 1 '(tombstone)))
+  (check-true (config-env=? cfg restored)))
 
 (test-case "composition command-spec survives snapshot roundtrip"
   (define spec

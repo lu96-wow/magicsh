@@ -83,6 +83,25 @@
   (check-bound specs '("p1" "-m" "move")
                '(move #f () "p1" 0)))
 
+(test-case "positional #:default implies optional unless #:required? #t"
+  (define specs
+    '((phrase string #:positional? #t)
+      (dir path #:positional? #t #:default ".")))
+  (define-values (v-only err-only) (bound specs '("hello")))
+  (check-false err-only)
+  (check-equal? (car v-only) "hello")
+  (check-true (path? (cadr v-only)))
+  (check-equal? (path->string (cadr v-only)) ".")
+  (define-values (v-both err-both) (bound specs '("hello" "/tmp")))
+  (check-false err-both)
+  (check-true (path? (cadr v-both)))
+  (check-equal? (path->string (cadr v-both)) "/tmp")
+  (check-exn exn:fail?
+             (λ () (parse-param-specs '((n integer #:default "not-an-int")))))
+  (check-exn exn:fail?
+             (λ () (parse-param-specs
+                    '((n integer #:positional? #t #:default "bad"))))) )
+
 (test-case "option errors are reported with clear messages"
   (define specs
     '((a integer #:aliases ("-a" "a") #:required? #t)
