@@ -850,8 +850,8 @@
    (api-doc "prompt-color?" "(prompt-color? v)" "Return #t when v is a valid prompt color (#f, prompt-rgb, color symbol, or 0..255 index).")
 
    "prompt-segment"
-   (api-doc "prompt-segment" "(prompt-segment text #:fg color #:bg color #:attrs attrs)" "Construct one styled prompt segment with optional foreground/background color (including custom RGB) and face attributes."
-            #:examples '("(prompt-segment \"magicsh\" #:fg (prompt-rgb 255 128 0))")
+   (api-doc "prompt-segment" "(prompt-segment text #:fg color #:bg color #:attrs attrs)" "Construct one styled prompt segment with optional foreground/background color (custom RGB, ANSI color symbol, 0..255 index, or theme role symbol such as 'accent/'muted/'prompt) and face attributes."
+            #:examples '("(prompt-segment \"magicsh\" #:fg (prompt-rgb 255 128 0))" "(prompt-segment \"cwd\" #:fg 'muted)")
             #:see-also '("prompt-rgb" "prompt-color" "prompt-style"))
 
    "prompt-segment?"
@@ -899,7 +899,7 @@
             #:examples '("(prompt-format \"~a@~a \" prompt-user prompt-host)"))
 
    "prompt-color"
-   (api-doc "prompt-color" "(prompt-color fg part)" "Return a prompt function applying foreground color FG to all pieces produced by PART, preserving segmentation."
+   (api-doc "prompt-color" "(prompt-color fg part)" "Return a prompt function applying foreground color FG (RGB, color symbol, or theme role) to all pieces produced by PART, preserving segmentation."
             #:examples '("(prompt-color (prompt-rgb 0 200 255) prompt-cwd-short)")
             #:see-also '("prompt-style" "prompt-segment" "prompt-rgb"))
 

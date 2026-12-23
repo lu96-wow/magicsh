@@ -251,6 +251,17 @@
 
     (λ () (delete-directory/files dir))))
 
+(test-case "default prompt keeps brand/cwd/shell theme colors"
+  (define sess (make-test-session))
+  (define-values (st _ctx) (make-ui-from-session sess default-display-profile))
+  (define line (input-view-prompt-line (ui-state-input st)))
+  (check-equal? (styled-line-text line) "magicsh:/work/sub $ ")
+  (check-equal? (face-fg (styled-line-face line 0)) (rgb 120 180 240))
+  (check-equal? (face-fg (styled-line-face line 8)) (rgb 120 120 130))
+  (check-equal? (face-fg (styled-line-face line 18)) (rgb 150 196 236))
+  (check-not-false (memq 'bold (face-attrs (styled-line-face line 0))))
+  (check-not-false (memq 'bold (face-attrs (styled-line-face line 18)))))
+
 (test-case "boot-r prompt segments render custom RGB faces"
   (define dir (make-temp-dir))
   (dynamic-wind

@@ -154,6 +154,30 @@
                (prompt-output->styled-line (fallback-gen ctx)))])
     (prompt-output->styled-line (gen ctx))))
 
+(define (theme-role-color? theme sym)
+  (and (symbol? sym)
+       (or (hash-has-key? default-theme sym)
+           (and (hash? theme) (hash-has-key? theme sym)))))
+
+;; Resolve a face whose fg/bg is a theme role symbol (e.g. 'accent, 'muted,
+;; 'prompt) to the active theme's concrete face color; ordinary ANSI color
+;; symbols such as 'red remain untouched.
+(define (resolve-prompt-face theme f)
+  (define fg0 (face-fg f))
+  (define bg0 (face-bg f))
+  (define fg-role (and (theme-role-color? theme fg0)
+                       (theme-role-face theme fg0)))
+  (define bg-role (and (theme-role-color? theme bg0)
+                       (theme-role-face theme bg0)))
+  (define fg (if fg-role (face-fg fg-role) fg0))
+  (define bg (if bg-role (face-bg bg-role) bg0))
+  (define attrs
+    (remove-duplicates
+     (append (if fg-role (face-attrs fg-role) '())
+             (if bg-role (face-attrs bg-role) '())
+             (face-attrs f))))
+  (make-face #:fg fg #:bg bg #:attrs attrs))
+
 (define (profile-prompt-line profile ctx theme)
   (define mode (prompt-context-mode ctx))
   (define gen (resolve-prompt-generator profile ctx))
@@ -161,5 +185,10 @@
     (evaluate-prompt-generator gen ctx (default-prompt-generator mode)))
   (define face (prompt-role-face theme mode))
   ;; Unstyled positions inherit the active prompt role face; explicitly
-  ;; colored segments keep their own faces.
-  (styled-line-map-faces line (λ (f _i _ch) (or f face))))
+  ;; colored segments keep their own faces (including theme-role colors).
+  (styled-line-map-faces
+   line
+   (λ (f _i _ch)
+     (cond
+       [(not f) face]
+       [else (resolve-prompt-face theme f)]))))

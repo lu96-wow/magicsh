@@ -229,10 +229,16 @@
 ;; ── defaults ──────────────────────────────────────────────────────────
 
 (define (default-shell-prompt ctx)
-  (string-append "magicsh:" (prompt-cwd ctx) " $ "))
+  (list
+   (prompt-segment "magicsh" #:fg 'accent)
+   (prompt-segment (string-append ":" (prompt-cwd ctx)) #:fg 'muted)
+   (prompt-segment " $ " #:fg 'prompt)))
 
 (define (default-repl-prompt _ctx)
-  "magicsh(repl)> ")
+  (list
+   (prompt-segment "magicsh" #:fg 'accent)
+   (prompt-segment "(repl)" #:fg 'accent)
+   (prompt-segment "> " #:fg 'prompt)))
 
 (define (default-prompt-generator mode)
   (if (eq? mode 'repl) default-repl-prompt default-shell-prompt))
