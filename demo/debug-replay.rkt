@@ -16,12 +16,15 @@
 
 (require racket/list
          racket/port
+         racket/pretty
          racket/string
          (prefix-in tui: tui)
          "script-input.rkt"
          "showcase-script.rkt"
          "../magicsh/editor/model.rkt"
          "../magicsh/session.rkt"
+         "../magicsh/jobs/notices.rkt"
+         "../magicsh/jobs/table.rkt"
          "../magicsh/env/default.rkt"
          "../magicsh/env/runtime.rkt"
          "../magicsh/env/config.rkt"
@@ -179,7 +182,10 @@
     (make-ui-capabilities
      #:run-source run-source*
      #:run-repl run-repl*
-     #:print-values! (λ (vs) (for ([v (in-list vs)] #:unless (void? v)) (displayln v)))
+     #:print-values! (λ (vs)
+                       (parameterize ([current-output-port out])
+                         (for ([v (in-list vs)] #:unless (void? v))
+                           (pretty-print v))))
      #:query-cursor (λ () (values #t 0 0))
      #:commit-line! void
      #:scroll-up! void
@@ -208,6 +214,31 @@
   (define now 0)
   (define pending-token #f)
   (define completion-deadline #f)
+  (define tracker (make-job-notice-tracker))
+
+  (define (session-jr ctx)
+    (runtime-env-job-runtime
+     (session-runtime-env (ui-context-session ctx))))
+
+  (define (sync-jobs!)
+    (define jr (session-jr ctx))
+    (when jr
+      (set! tracker (job-notice-tracker-sync tracker jr))))
+
+  (define (poll-notices!)
+    (define jr (session-jr ctx))
+    (when jr
+      (define-values (tracker* lines)
+        (job-notice-tracker-poll tracker jr))
+      (set! tracker tracker*)
+      (unless (null? lines)
+        (set! st (ui-notice st lines ctx)))))
+
+  (define (running-job?)
+    (define jr (session-jr ctx))
+    (and jr
+         (for/or ([j (in-list (runtime-jobs-list jr))])
+           (eq? (job-state j) 'running))))
 
   (define (in-range? idx)
     (and (>= idx (debug-opts-from opts))
@@ -261,6 +292,7 @@
     (set! st s)
     (set! ctx c)
     (when e (set! exit e))
+    (sync-jobs!)
     (update-completion-timer!))
 
   (define (print-step! idx step)
@@ -290,7 +322,14 @@
        (define step (car remaining))
        (case (car step)
          [(wait)
-          (advance-time! (cadr step))]
+          (define ms (cadr step))
+          ;; A scripted wait is virtual time, except while a background job
+          ;; is live: sleep for real then reap it so async notices behave like
+          ;; the live TUI loop instead of never firing in the fast replay.
+          (when (running-job?)
+            (sleep (/ ms 1000.0)))
+          (advance-time! ms)
+          (poll-notices!)]
          [(type)
           (define text (cadr step))
           (define char-delay

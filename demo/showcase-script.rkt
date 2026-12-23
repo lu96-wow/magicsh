@@ -105,7 +105,7 @@
    ;; ── 4. define-sh-lambda: plain Racket body, lifted return value ──────
    ;; A string return becomes stdout; an integer return becomes exit status.
    (build-line "(define-sh-lambda (up (who string #:positional? #t))")
-   (build-line "  (string-upcase who))")
+   (build-line "  (string-append (string-upcase who) \"\\n\"))")
    (build-enter)
    (build-wait 950)
    (build-line "(bind-shell-command \"shout\" up)")
