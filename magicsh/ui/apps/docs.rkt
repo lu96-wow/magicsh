@@ -19,6 +19,7 @@
          "../../env/runtime.rkt"
          "../../racket/context.rkt"
          "../../session.rkt"
+         "../../settings.rkt"
          "../../editor/model.rkt"
          "../../docs/model.rkt"
          "../../docs/text.rkt"
@@ -45,11 +46,13 @@
 
 (define docs-window-id 'docs)
 (define docs-layer-id 'docs-layer)
-(define docs-preferred-height 10)
+
+(define (docs-settings-for st)
+  (app-settings-docs (ui-state-settings st)))
 
 ;; ── window projection ─────────────────────────────────────────────────
 
-(define (docs-window-for w ds)
+(define (docs-window-for w ds [settings default-settings])
   (define lines (docs-state-lines ds))
   (define faces (docs-state-faces ds))
   (define text (string-join (if (null? lines) '("") lines) "\n"))
@@ -64,22 +67,27 @@
                   (window-set-left-column (window-set-top-line w1 0) 0)
                   0 0)))
   (define w3 (window-set-visible w2 (and open? #t)))
-  (define w4 (window-set-preferred-height w3 docs-preferred-height))
+  (define preferred-height
+    (docs-settings-preferred-height (app-settings-docs settings)))
+  (define w4 (window-set-preferred-height w3 preferred-height))
   (window-set-meta w4
                    (hash-set (hash-set (window-meta w4) 'docs ds)
                              'line-faces faces)))
 
-(define (docs-default-window)
+(define (docs-default-window [settings default-settings])
   (docs-window-for
    (make-window docs-window-id 'docs
                 #:text docs-empty-title
                 #:top-line 0 #:left-column 0
                 #:visible? #f #:focusable? #t #:show-cursor? #f
-                #:preferred-height docs-preferred-height
+                #:preferred-height
+                (docs-settings-preferred-height
+                 (app-settings-docs settings))
                 #:borders '(up right down left)
                 #:face 'window-border
                 #:meta (hash))
-   empty-docs-state))
+   empty-docs-state
+   settings))
 
 (define (stack-docs stack)
   (define w (bottom-stack-ref stack docs-window-id))
@@ -98,21 +106,26 @@
        st
        (bottom-stack-add-layer
         stack
-        (make-bottom-layer docs-layer-id (list (docs-default-window)))
+        (make-bottom-layer
+         docs-layer-id
+         (list (docs-default-window (ui-state-settings st))))
         #:position 'top))))
 
 (define (ui-state-set-docs st ds)
   (unless (docs-state? ds)
     (error 'ui-state-set-docs "expected docs-state, got: ~s" ds))
+  (define settings (ui-state-settings st))
   (define stack (ui-state-stack st))
   (define stack*
     (if (bottom-stack-ref stack docs-window-id)
-        (bottom-stack-update-window stack docs-window-id
-                                    (λ (w) (docs-window-for w ds)))
+        (bottom-stack-update-window
+         stack docs-window-id
+         (λ (w) (docs-window-for w ds settings)))
         (bottom-stack-add-layer
          stack
-         (make-bottom-layer docs-layer-id
-                            (list (docs-window-for (docs-default-window) ds)))
+         (make-bottom-layer
+          docs-layer-id
+          (list (docs-window-for (docs-default-window settings) ds settings)))
          #:position 'top)))
   (ui-state-set-stack st stack*))
 
@@ -197,7 +210,9 @@
   (ui-docs-query-target st ctx (docs-cursor-target st ctx) query-mode))
 
 (define (ui-docs-query-target st ctx target query-mode)
+  (define dset (docs-settings-for st))
   (cond
+    [(not (docs-settings-enabled? dset)) st]
     [(not target)
      (ui-state-set-docs st (docs-no-target-state (ui-state-docs st)))]
     [else
@@ -231,7 +246,8 @@
         (define ds1 (docs-history-add (docs-state-set-open ds0 #t)
                                       entry
                                       (or (eq? query-mode 'manual)
-                                          (not current-locked?))))
+                                          (not current-locked?))
+                                      (docs-settings-history-limit dset)))
         (ui-state-set-docs st ds1)]
        [same-in-flight?
         ;; Upgrade an in-flight auto query to follow when completion selection
@@ -262,8 +278,10 @@
 
 ;; Receive one async result (called by tui-loop after docs-ready).
 (define (ui-docs-receive st result)
+  (define dset (docs-settings-for st))
   (define ds (ui-state-docs st))
   (cond
+    [(not (docs-settings-enabled? dset)) st]
     [(not (docs-result? result)) st]
     [(not (equal? (docs-result-id result) (docs-state-request-id ds))) st]
     [else
@@ -282,7 +300,8 @@
         (define display?
           (or (eq? mode 'manual)
               (not locked-now?)))
-        (define ds1 (docs-history-add ds entry display?))
+        (define ds1 (docs-history-add ds entry display?
+                                      (docs-settings-history-limit dset)))
         (ui-state-set-docs st (docs-state-set-open ds1 #t))]
        [else
         (define failure-lines (docs-result-lines result))
@@ -297,10 +316,14 @@
         (ui-state-set-docs st (docs-state-set-open ds1 #t))])]))
 
 (define (ui-docs-toggle st)
-  (if (ui-docs-open? st)
-      (ui-docs-close st)
-      (ui-state-set-docs
-       st (docs-state-set-open (ui-state-docs st) #t))))
+  (cond
+    [(not (docs-settings-enabled? (docs-settings-for st)))
+     (ui-docs-close st)]
+    [(ui-docs-open? st)
+     (ui-docs-close st)]
+    [else
+     (ui-state-set-docs
+      st (docs-state-set-open (ui-state-docs st) #t))]))
 
 (define (ui-docs-close st)
   (define ds (ui-state-docs st))

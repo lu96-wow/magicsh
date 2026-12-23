@@ -126,10 +126,11 @@
       [(eq? (car xs) entry) i]
       [else (loop (cdr xs) (add1 i))])))
 
-(define (trim-history entries keep-entry)
+(define (trim-history entries keep-entry [limit docs-queue-limit])
+  (define max-entries (max 1 limit))
   (let loop ([es entries])
     (cond
-      [(<= (length es) docs-queue-limit) es]
+      [(<= (length es) max-entries) es]
       [else
        (define drop-i
          (for/first ([e (in-list es)]
@@ -189,10 +190,10 @@
 (define (docs-state-pending-silent ps)
   (docs-state-clear-pending ps))
 
-(define (docs-history-add ps entry [display? #t])
+(define (docs-history-add ps entry [display? #t] [limit docs-queue-limit])
   (define old-current (docs-current-entry ps))
   (define es0 (append (docs-state-entries ps) (list entry)))
-  (define es (trim-history es0 old-current))
+  (define es (trim-history es0 old-current limit))
   (define new-index
     (if display?
         (entry-index es entry)

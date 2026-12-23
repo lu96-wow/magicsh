@@ -10,6 +10,7 @@
          "../magicsh/exec/host.rkt"
          "../magicsh/exec/io.rkt"
          "../magicsh/session.rkt"
+         "../magicsh/settings.rkt"
          "../magicsh/ui/profile/display-profile.rkt"
          "../magicsh/ui/core/context.rkt"
          "../magicsh/ui/core/controller.rkt"
@@ -67,6 +68,7 @@
                       #:anchor-row [anchor-row 0]
                       #:anchor-col [anchor-col 0]
                       #:cursor-results [cursor-results (list (list #t 0 0))]
+                      #:settings [settings default-settings]
                       #:run-source [run-source #f]
                       #:run-repl [run-repl #f]
                       #:save-snapshot [save-snapshot #f]
@@ -125,7 +127,8 @@
               profile
               #:rows rows #:cols cols
               #:cwd cwd
-              #:anchor-row anchor-row #:anchor-col anchor-col))
+              #:anchor-row anchor-row #:anchor-col anchor-col
+              #:settings settings))
   (values st ctx log))
 
 (define (log-items log)

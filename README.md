@@ -37,6 +37,11 @@ racket build.rkt debug-tui-demo # 无头回放并打印每步缓冲区/UI 状态
                      │   notices/error 窗口：有问题时才显示         │
                      └─────────────────────────────────────────────┘
                                   │
+settings.rkt（集中管理的纯设置，外部 config 文件加载暂缓）
+  completion-settings  shell/repl 补全开关、repl auto、debounce delay、显示行数
+  docs-settings        docs 开关、completion follow 开关、窗口高度、历史上限
+  app-settings         默认值 + make-app-settings；随 ui-state 传递，不进 config-env/快照
+
 ast/（最底层纯数据）               │
   model.rkt         shell AST 结构 + parse error / incomplete 条件
   io.rkt            AST <-> sexpr 编解码（快照保存 shell-function 用）
@@ -328,6 +333,7 @@ magicsh 里“env”不是单一对象，而是按快照/运行态/宿主角逐�
 | `sh-parse` / `sh-parse-ast` / `sh-quote` | 不变 | 不变 | 不变 | 纯构造/解析；不读取 env |
 | `sh-run` / `sh-run/string` | 取决于内部命令，回写 session | 取决于内部命令，回写 session | 取决于内部命令 | 通过 session hook 走正常执行边界 |
 | 启动脚本 `boot` / `boot-r` | 取决于脚本内容 | 取决于脚本内容 | boot-r 可改 | 只改当前 session；不修改宿主进程 cwd/env；`config` 配置功能暂留空占位 |
+| 集中设置 `settings.rkt` | 否 | 否 | 否（经 `ui-state` / `ui-set-settings`） | 仅补全/文档开关与小量 tunables；未来外部 `config` 只暴露开关，不进 env 快照 |
 
 关键边界：
 

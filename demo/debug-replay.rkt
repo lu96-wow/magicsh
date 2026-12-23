@@ -179,7 +179,7 @@
     (make-ui-capabilities
      #:run-source run-source*
      #:run-repl run-repl*
-     #:print-values! void
+     #:print-values! (λ (vs) (for ([v (in-list vs)] #:unless (void? v)) (displayln v)))
      #:query-cursor (λ () (values #t 0 0))
      #:commit-line! void
      #:scroll-up! void

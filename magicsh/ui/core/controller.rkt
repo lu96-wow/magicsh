@@ -18,6 +18,7 @@
 (require racket/list
          racket/string
          (prefix-in tui: tui)
+         "../../settings.rkt"
          "../../env/config.rkt"
          "../../env/snapshot.rkt"
          "../../exec/computation.rkt"
@@ -61,6 +62,7 @@
  ui-notice
  ui-resize
  ui-clear-notices
+ ui-set-settings
  ui-set-theme
  ui-focus-window
  ui-focus-cycle
@@ -75,7 +77,8 @@
                                #:anchor-row [anchor-row 0]
                                #:anchor-col [anchor-col 0]
                                #:cwd [cwd (current-directory)]
-                               #:theme [theme #f])
+                               #:theme [theme #f]
+                               #:settings [settings default-settings])
   (define active-theme (or theme (resolve-theme profile)))
   (define editor
     (editor-set-keymap (default-editor) (profile->keymap profile)))
@@ -90,7 +93,9 @@
               #:face-override (theme-face-override active-theme)))
   (ui-state-install-notices
    (ui-state-install-docs
-    (ui-state-install-completion (make-ui-state iv '() #f active-theme)))))
+    (ui-state-install-completion
+     (make-ui-state iv '() #f active-theme #f (ui-history-empty)
+                    #:settings settings)))))
 
 (define (reset-input-for-prompt st ctx)
   (define iv (ui-state-input st))
@@ -137,6 +142,22 @@
 (define (ui-set-theme st ctx theme)
   (values (ui-state-with-theme st ctx theme) ctx #f))
 
+;; Apply centralized app settings at runtime.  Disabled features are closed
+;; immediately; enabling only allows future interactions (no surprise popups).
+(define (ui-set-settings st ctx settings)
+  (unless (app-settings? settings)
+    (error 'ui-set-settings "expected app-settings, got: ~s" settings))
+  (define st0 (ui-state-with-settings st settings))
+  (define cs (app-settings-completion settings))
+  (define ds (app-settings-docs settings))
+  (define st1 (if (completion-settings-enabled? cs)
+                  st0
+                  (ui-completion-close st0)))
+  (define st2 (if (docs-settings-enabled? ds)
+                  st1
+                  (ui-docs-close st1)))
+  (values st2 ctx #f))
+
 ;; ── focus actions ─────────────────────────────────────────────────────
 
 (define (completion-selected-candidate st)
@@ -152,7 +173,10 @@
 ;; selected candidate follows it in 'follow mode (locked docs stay put, failed
 ;; lookups show that candidate's own diagnostic).  Never auto-opens docs.
 (define (sync-docs-with-completion st ctx)
+  (define dset (app-settings-docs (ui-state-settings st)))
   (cond
+    [(not (docs-settings-enabled? dset)) st]
+    [(not (docs-settings-follow-completion? dset)) st]
     [(not (ui-docs-open? st)) st]
     [else
      (define cand (completion-selected-candidate st))
@@ -247,23 +271,34 @@
        (values st2 ctx #f))]
     [(toggle-docs)
      (λ (st ctx _arg)
-       ;; C-d toggles the docs window.  Opening it closes transient completion
-       ;; so completion cannot keep owning Enter after docs appears.
-       (define opening? (not (ui-docs-open? st)))
-       (define st0 (if opening? (ui-completion-close st) st))
-       (define st* (ui-docs-toggle st0))
-       (define st** (maybe-scroll-up! (ui-context-capabilities ctx) st st*))
-       (values st** ctx #f))]
+       (define dset (app-settings-docs (ui-state-settings st)))
+       (cond
+         [(not (docs-settings-enabled? dset)) (values st ctx #f)]
+         [else
+          ;; C-d toggles the docs window.  Opening it closes transient
+          ;; completion so completion cannot keep owning Enter after docs
+          ;; appears.
+          (define opening? (not (ui-docs-open? st)))
+          (define st0 (if opening? (ui-completion-close st) st))
+          (define st* (ui-docs-toggle st0))
+          (define st** (maybe-scroll-up! (ui-context-capabilities ctx)
+                                         st st*))
+          (values st** ctx #f)]))]
     [(query-docs)
      (λ (st ctx _arg)
-       ;; C-x d queries the word/prefix under the input cursor, even when
-       ;; completion is open: the prefix being looked up may not be one of
-       ;; the completion candidates.  Docs replaces completion's transient
-       ;; key ownership afterwards.
-       (define st0 (ui-completion-close st))
-       (define st* (ui-docs-query st0 ctx 'manual))
-       (define st** (maybe-scroll-up! (ui-context-capabilities ctx) st st*))
-       (values st** ctx #f))]
+       (define dset (app-settings-docs (ui-state-settings st)))
+       (cond
+         [(not (docs-settings-enabled? dset)) (values st ctx #f)]
+         [else
+          ;; C-x d queries the word/prefix under the input cursor, even when
+          ;; completion is open: the prefix being looked up may not be one of
+          ;; the completion candidates.  Docs replaces completion's transient
+          ;; key ownership afterwards.
+          (define st0 (ui-completion-close st))
+          (define st* (ui-docs-query st0 ctx 'manual))
+          (define st** (maybe-scroll-up! (ui-context-capabilities ctx)
+                                         st st*))
+          (values st** ctx #f)]))]
     [(docs-close)
      (λ (st ctx _arg) (values (ui-docs-close st) ctx #f))]
     [(docs-history-prev)

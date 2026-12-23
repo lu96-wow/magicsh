@@ -558,7 +558,22 @@ output/sink.rkt : ops->bytes / write-ops!  （唯一 op IR -> ANSI 字节点）
 - 默认 `shell` / `repl` 输入模式、prompt、keymap、主题（default/bright/mono/solarized）
   都是默认 profile 的一部分，而不是硬编码分支。
 
-### 8.5 应用窗口模式（`ui/apps/`）
+### 8.5 集中设置（`settings.rkt`）
+
+用户可配置面保持很小：`magicsh/settings.rkt` 用纯数据集中管理补全/文档设置，
+随 `ui-state` 线程传递（`ui-state-settings` / `ui-set-settings`），不进
+`config-env`/快照。外部 `~/.config/magic/config` 文件加载暂缓；未来 config 文件
+只暴露布尔开关，尺寸/delay 等保留程序内默认值。
+
+| 组 | 开关/字段 |
+|---|---|
+| completion | `enabled?`、`shell-enabled?`、`repl-auto?`、`delay-ms`（600）、`max-rows`（6） |
+| docs | `enabled?`、`follow-completion?`、`preferred-height`（10）、`history-limit`（20） |
+
+`make-default-ui-state` 接受 `#:settings`；`ui-set-settings` 更新设置并立即关闭被禁用的
+补全/文档窗口。`env/config-env` 仍是 shell 配置快照，`ui/profile` 仍是显示 profile。
+
+### 8.6 应用窗口模式（`ui/apps/`）
 
 三个内置应用都遵循同一模式：业务状态放 `window.meta[key]`，投影成统一
 `window.editor` 文档 + `meta['line-faces]` 行 face；核心 state/stack/render 不认识具体应用。
@@ -571,7 +586,7 @@ output/sink.rkt : ops->bytes / write-ops!  （唯一 op IR -> ANSI 字节点）
 
 通用关窗 `C-w d`；焦点切换 `C-Up`/`C-Down` 按 input → 底部 stack 顺序循环。
 
-### 8.6 宿主循环（`app/`）
+### 8.7 宿主循环（`app/`）
 
 ```text
 repl.rkt → app/boot.rkt → app/repl-runner.rkt → app/tui-loop.rkt

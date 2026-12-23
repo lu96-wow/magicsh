@@ -23,6 +23,7 @@
          "../../completion/shell.rkt"
          "../../completion/repl.rkt"
          "../../session.rkt"
+         "../../settings.rkt"
          "../../editor/model.rkt"
          "../../editor/state.rkt"
          "../../editor/edit.rkt"
@@ -78,13 +79,17 @@
    target-line target-col scroll-start meta)
   #:transparent)
 
-(define completion-max-rows 6)
+;; Centralized defaults live in settings.rkt; keep these exports as aliases
+;; for callers/tests that reference the default tunables directly.
+(define completion-max-rows
+  (completion-settings-max-rows default-completion-settings))
 
 ;; Pending debounced auto-completion (repl mode).  `token` identifies the
 ;; input snapshot that scheduled it; stale timer events are ignored.
 (struct completion-pending (token delay-ms) #:transparent)
 
-(define repl-completion-delay-ms 600)
+(define repl-completion-delay-ms
+  (completion-settings-delay-ms default-completion-settings))
 
 (define empty-completion-state
   (completion-state #f '() 0 "" 0 0 0 0 (hash)))
@@ -160,10 +165,12 @@
      (struct-copy completion-state cs [index idx] [scroll-start start])]))
 
 ;; App projection hints for the generic window renderer.
-(define (completion-preferred-height cs)
+(define (completion-preferred-height cs [settings default-settings])
   (define count (length (completion-state-candidates cs)))
+  (define max-rows
+    (completion-settings-max-rows (app-settings-completion settings)))
   (if (and (completion-state-open? cs) (positive? count))
-      (+ 2 (max 1 (min count completion-max-rows)))
+      (+ 2 (max 1 (min count max-rows)))
       3))
 
 (define (completion-line-faces cs)
@@ -174,7 +181,7 @@
 
 ;; ── projection onto unified bottom window / state ─────────────────────
 
-(define (completion-window-for w cs)
+(define (completion-window-for w cs [settings default-settings])
   (define open? (and (completion-state-open? cs)
                      (pair? (completion-state-candidates cs))))
   (define cands (completion-state-candidates cs))
@@ -191,13 +198,14 @@
               w2 (if open? (completion-state-scroll-start cs) 0)))
   (define w4 (window-set-left-column w3 0))
   (define w5 (window-set-visible w4 (and open? #t)))
-  (define w6 (window-set-preferred-height w5 (completion-preferred-height cs)))
+  (define w6 (window-set-preferred-height
+              w5 (completion-preferred-height cs settings)))
   (define line-faces (if open? (completion-line-faces cs) '()))
   (window-set-meta w6
                    (hash-set (hash-set (window-meta w6) 'completion cs)
                              'line-faces line-faces)))
 
-(define (completion-default-window)
+(define (completion-default-window [settings default-settings])
   (completion-window-for
    (make-window 'completion 'completion
                 #:text "" #:top-line 0 #:left-column 0
@@ -206,7 +214,8 @@
                 #:borders '(up right down left)
                 #:face 'window-border
                 #:meta (hash))
-   empty-completion-state))
+   empty-completion-state
+   settings))
 
 (define (stack-completion stack)
   (define w (bottom-stack-ref stack 'completion))
@@ -226,22 +235,27 @@
        st
        (bottom-stack-add-layer
         stack
-        (make-bottom-layer 'completion-layer (list (completion-default-window)))
+        (make-bottom-layer
+         'completion-layer
+         (list (completion-default-window (ui-state-settings st))))
         #:position 'bottom))))
 
 (define (ui-state-set-completion st cs)
   (unless (completion-state? cs)
     (error 'ui-state-set-completion "expected completion-state, got: ~s" cs))
+  (define settings (ui-state-settings st))
   (define stack (ui-state-stack st))
   (define stack*
     (if (bottom-stack-ref stack 'completion)
-        (bottom-stack-update-window stack 'completion
-                                    (λ (w) (completion-window-for w cs)))
+        (bottom-stack-update-window
+         stack 'completion
+         (λ (w) (completion-window-for w cs settings)))
         (bottom-stack-add-layer
          stack
-         (make-bottom-layer 'completion-layer
-                            (list (completion-window-for
-                                   (completion-default-window) cs)))
+         (make-bottom-layer
+          'completion-layer
+          (list (completion-window-for
+                 (completion-default-window settings) cs settings)))
          #:position 'bottom)))
   (ui-state-set-stack st stack*))
 
@@ -278,28 +292,40 @@
     [(repl) repl-completion-provider]
     [else empty-provider]))
 
+(define (ui-completion-allowed? st mode)
+  (define cs (app-settings-completion (ui-state-settings st)))
+  (and (completion-settings-enabled? cs)
+       (case mode
+         [(shell) (completion-settings-shell-enabled? cs)]
+         [(repl) #t]
+         [else #f])))
+
 (define (ui-completion-refresh st ctx)
   (define iv (ui-state-input st))
   (define mode (input-view-mode iv))
-  (define p (input-view-cursor-point iv))
-  (define line (point-line p))
-  (define col (point-column p))
-  (define line-text (input-view-line-text iv line))
-  (define req
-    (input-completion-request mode (input-view-text iv) line col line-text
-                              (ui-context-session ctx)))
-  (define prefix (completion-request-prefix req))
   (cond
-    ;; Empty prefix can never open completion; skip provider work on newline /
-    ;; space / bare paren edits.
-    [(string=? prefix "")
+    [(not (ui-completion-allowed? st mode))
      (ui-state-set-completion st (completion-closed-state))]
     [else
-     (define result
-       (run-completion req (mode-completion-provider mode)))
-     (define cs
-       (completion-state-from-result (ui-state-completion st) result line col))
-     (ui-state-set-completion st cs)]))
+     (define p (input-view-cursor-point iv))
+     (define line (point-line p))
+     (define col (point-column p))
+     (define line-text (input-view-line-text iv line))
+     (define req
+       (input-completion-request mode (input-view-text iv) line col line-text
+                                 (ui-context-session ctx)))
+     (define prefix (completion-request-prefix req))
+     (cond
+       ;; Empty prefix can never open completion; skip provider work on newline /
+       ;; space / bare paren edits.
+       [(string=? prefix "")
+        (ui-state-set-completion st (completion-closed-state))]
+       [else
+        (define result
+          (run-completion req (mode-completion-provider mode)))
+        (define cs
+          (completion-state-from-result (ui-state-completion st) result line col))
+        (ui-state-set-completion st cs)])]))
 
 (define (completion-pending-of cs)
   (and (completion-state? cs)
@@ -315,24 +341,32 @@
 (define (ui-completion-schedule-auto st ctx)
   (define iv (ui-state-input st))
   (define mode (input-view-mode iv))
-  (define p (input-view-cursor-point iv))
-  (define line (point-line p))
-  (define col (point-column p))
-  (define line-text (input-view-line-text iv line))
-  (define req
-    (input-completion-request mode (input-view-text iv) line col line-text
-                              (ui-context-session ctx)))
-  (define prefix (completion-request-prefix req))
+  (define cset (app-settings-completion (ui-state-settings st)))
   (cond
-    [(or (not (eq? mode 'repl)) (string=? prefix ""))
+    [(or (not (completion-settings-enabled? cset))
+         (not (eq? mode 'repl))
+         (not (completion-settings-repl-auto? cset)))
      (ui-state-set-completion st (completion-closed-state))]
     [else
-     (define token (list (input-view-text iv) line col prefix))
-     (define pending (completion-pending token repl-completion-delay-ms))
-     (define cs
-       (completion-state #f '() 0 "" 0 0 0 0
-                         (hash 'auto-pending pending)))
-     (ui-state-set-completion st cs)]))
+     (define p (input-view-cursor-point iv))
+     (define line (point-line p))
+     (define col (point-column p))
+     (define line-text (input-view-line-text iv line))
+     (define req
+       (input-completion-request mode (input-view-text iv) line col line-text
+                                 (ui-context-session ctx)))
+     (define prefix (completion-request-prefix req))
+     (cond
+       [(string=? prefix "")
+        (ui-state-set-completion st (completion-closed-state))]
+       [else
+        (define token (list (input-view-text iv) line col prefix))
+        (define pending
+          (completion-pending token (completion-settings-delay-ms cset)))
+        (define cs
+          (completion-state #f '() 0 "" 0 0 0 0
+                            (hash 'auto-pending pending)))
+        (ui-state-set-completion st cs)])]))
 
 ;; Fire a delayed auto-completion only if `token` still matches the pending
 ;; input snapshot.  Returns the state unchanged on a stale timer event.
@@ -353,8 +387,11 @@
 
 (define (ui-completion-move st step)
   (define cs (ui-state-completion st))
+  (define max-rows
+    (completion-settings-max-rows
+     (app-settings-completion (ui-state-settings st))))
   (define height
-    (max 1 (min (length (completion-state-candidates cs)) completion-max-rows)))
+    (max 1 (min (length (completion-state-candidates cs)) max-rows)))
   (if (not (completion-state-open? cs))
       st
       (ui-state-set-completion st (completion-move-state cs step height))))

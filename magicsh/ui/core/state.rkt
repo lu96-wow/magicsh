@@ -18,6 +18,7 @@
 ;;; input-view-set-bottom-dock, so input and bottom stack tile without overlap.
 
 (require racket/list
+         "../../settings.rkt"
          "../render/geometry.rkt"
          "input-view.rkt"
          "window.rkt"
@@ -36,6 +37,7 @@
  ui-state-set-key-prefix
  ui-state-history
  ui-state-set-history
+ ui-state-with-settings
  ui-state-layout
  ui-state-focus-id
  ui-state-focus-window
@@ -66,7 +68,7 @@
 ;; key-prefix : #f | 'c-x | 'c-w
 ;; history    : ui-history (session-only, never persisted)
 (struct ui-state
-  (input notices running? theme stack key-prefix history)
+  (input notices running? theme stack key-prefix history settings)
   #:transparent)
 
 ;; ── construction / layout sync ────────────────────────────────────────
@@ -84,7 +86,8 @@
                        [running? #f]
                        [theme (hash)]
                        [stack #f]
-                       [history (ui-history-empty)])
+                       [history (ui-history-empty)]
+                       #:settings [settings default-settings])
   (unless (input-view? input)
     (error 'make-ui-state "expected input-view, got: ~s" input))
   (define stack*
@@ -92,7 +95,8 @@
       [(not stack) empty-bottom-stack]
       [(bottom-stack? stack) stack]
       [else (error 'make-ui-state "expected bottom-stack or #f, got: ~s" stack)]))
-  (layout-state (ui-state input notices (and running? #t) theme stack* #f history)))
+  (layout-state (ui-state input notices (and running? #t) theme stack* #f history
+                          settings)))
 
 (define (ui-state-layout st)
   (define iv (ui-state-input st))
@@ -131,6 +135,10 @@
   (struct-copy ui-state st [key-prefix prefix]))
 (define (ui-state-set-history st v)
   (struct-copy ui-state st [history v]))
+(define (ui-state-with-settings st settings)
+  (unless (app-settings? settings)
+    (error 'ui-state-with-settings "expected app-settings, got: ~s" settings))
+  (layout-state (struct-copy ui-state st [settings settings])))
 
 (define (ui-state-sync-layout st)
   (layout-state st))
