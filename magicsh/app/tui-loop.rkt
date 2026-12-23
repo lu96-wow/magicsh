@@ -67,6 +67,19 @@
         (job-notice-tracker-poll tracker jr)
         (values tracker '())))
 
+  ;; Blank rows between the live input content and the top of the bottom dock
+  ;; are part of the input window, not command history.  On enlargement the
+  ;; terminal can expose stale rows there, so clear that whole band explicitly.
+  (define (input-gap-blank-rows state rows)
+    (define layout (ui-state-layout state))
+    (define il (layout-input (ui-state-input state)))
+    (define start (+ (input-layout-top-row il)
+                     (input-layout-visible-height il)))
+    (define dock-top (rect-y (bottom-layout-stack-rect layout)))
+    (define end (min rows (max 0 dock-top)))
+    (for/list ([r (in-range (max 0 start) (max 0 end))])
+      r))
+
   (define (render-and-present! state ctx rows cols last-screen force-redraw?)
     (define screen (ui-render state ctx))
     (define redraw-all? (or force-redraw? (unbox redraw?)))
@@ -74,12 +87,20 @@
     (cond
       ;; A size change invalidates the old screen geometry but not the fact
       ;; that old non-empty rows were drawn by us: clear/repaint the union of
-      ;; old and new UI rows so stale docs/completion/content cannot remain
-      ;; between the input line and newly freed rows.
+      ;; old and new UI rows, and on enlargement explicitly clear the blank
+      ;; band from below the input content to the bottom-dock top.
       [(and last-screen
             (or (not (= (screen-width last-screen) cols))
                 (not (= (screen-height last-screen) rows))))
-       (present-resize! display-host last-screen screen 0 0)]
+       (define enlarged?
+         (or (> (screen-width screen) (screen-width last-screen))
+             (> (screen-height screen) (screen-height last-screen))))
+       (define extra-rows
+         (if enlarged?
+             (input-gap-blank-rows state (screen-height screen))
+             '()))
+       (present-resize! display-host last-screen screen 0 0
+                        #:extra-clear-rows extra-rows)]
       [else
        (define old
          (if (or redraw-all? (not last-screen))
@@ -128,13 +149,15 @@
     (values (terminal-rows term) (terminal-cols term)))
 
   ;; Normalize state geometry if a foreground command or SIGWINCH resized tty.
+  ;; Keep last-screen so render-and-present! can clear/repaint the old UI
+  ;; geometry as a resize instead of repainting only non-empty new rows.
   (define (sync-size! state rows cols last-screen)
     (define-values (nr nc) (current-size))
     (cond
       [(and (= nr rows) (= nc cols))
        (values state rows cols last-screen)]
       [else
-       (values (ui-resize state nr nc) nr nc #f)]))
+       (values (ui-resize state nr nc) nr nc last-screen)]))
 
   (define (finish-action state ctx tracker exit-code rows cols last-screen)
     (cond

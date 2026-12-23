@@ -54,17 +54,19 @@
        r)]))
 
 ;; Rows that belong to the UI before or after a resize.  Rows empty in both
-;; screens are deliberately untouched so main-screen command output/history is
-;; preserved; rows that held an old window (now empty) are rewritten as blanks
-;; and rows that gained a new window are painted.
+;; screens within the old viewport are deliberately untouched so main-screen
+;; command output/history is preserved; rows that held an old window (now
+;; empty) are rewritten as blanks, rows that gained a new window are painted,
+;; and rows newly exposed by growing the terminal are always cleared.
 (define (screen-resize-rows old new)
   (define h (screen-height new))
   (define oh (screen-height old))
   (for/list ([r (in-range h)]
              #:when
-             (let ([o (if (< r oh) (screen-row old r) '())])
-               (or (not (empty-row? o))
-                   (not (empty-row? (screen-row new r))))))
+             (or (>= r oh)
+                 (let ([o (screen-row old r)])
+                   (or (not (empty-row? o))
+                       (not (empty-row? (screen-row new r)))))))
     r))
 
 (define (pad-op n)
@@ -121,12 +123,31 @@
                  (row->ops r (screen-row new r) origin-row origin-col width)))
       (cursor-op old new origin-row origin-col))]))
 
-(define (render-resize-ops old new origin-row origin-col)
+(define (render-resize-ops old new origin-row origin-col
+                           #:extra-clear-rows [extra-clear-rows '()])
   (define width (screen-width new))
-  (define rows (screen-resize-rows old new))
+  (define old-width (screen-width old))
+  (define h (screen-height new))
+  (define old-h (screen-height old))
+  (define full-rows
+    (sort (filter (λ (r) (and (>= r 0) (< r h)))
+                  (remove-duplicates
+                   (append (screen-resize-rows old new) extra-clear-rows)))
+          <))
+  ;; When columns grow, untouched gap rows can still hold stale content in the
+  ;; newly exposed right strip; clear that strip without touching the old area.
+  (define strip-ops
+    (if (> width old-width)
+        (append*
+         (for/list ([r (in-range (min old-h h))]
+                    #:unless (memv r full-rows))
+           (append (list (op-move (+ origin-row r) (+ origin-col old-width)))
+                   (pad-op (- width old-width)))))
+        '()))
   (append
-   (append* (for/list ([r (in-list rows)])
+   (append* (for/list ([r (in-list full-rows)])
               (row->ops r (screen-row new r) origin-row origin-col width)))
+   strip-ops
    (cursor-op old new origin-row origin-col)))
 
 (define (render-screen-ops screen origin-row origin-col)

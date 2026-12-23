@@ -174,6 +174,57 @@
   (check-equal? (ops-on-row ops 1) '())
   (check-equal? (ops-on-row ops 5) '()))
 
+(test-case "enlarging terminal clears the input-to-dock gap explicitly"
+  (define old
+    (make-screen 10 4
+                 (list (list (make-run 0 "$ " #f))
+                       '() '() '())
+                 '() '()))
+  (define new
+    (make-screen 12 8
+                 (list (list (make-run 0 "$ " #f))
+                       '() '() '() '() '()
+                       (list (make-run 0 "doc" #f))
+                       '())
+                 '() '()))
+  ;; Rows 1..3 are empty in both screens but sit between the input line and
+  ;; the bottom dock; explicit gap clearing must rewrite them as full blanks.
+  (define ops (render-resize-ops old new 0 0 #:extra-clear-rows '(1 2 3)))
+  (define row1 (ops-on-row ops 1))
+  (check-true (ormap (λ (o) (and (eq? (op-kind o) 'text)
+                                 (equal? (car (op-args o)) (make-string 12 #\space))))
+                     row1))
+  ;; Newly exposed row 4 is also cleared even without explicit gap rows.
+  (define row4 (ops-on-row ops 4))
+  (check-true (ormap (λ (o) (and (eq? (op-kind o) 'text)
+                                 (equal? (car (op-args o)) (make-string 12 #\space))))
+                     row4))
+  ;; New doc row is painted after clearing.
+  (define row6 (ops-on-row ops 6))
+  (check-true (ormap (λ (o) (and (eq? (op-kind o) 'text)
+                                 (string-contains? (car (op-args o)) "doc")))
+                     row6)))
+
+(test-case "widening terminal clears newly exposed right strip of gap rows"
+  (define old
+    (make-screen 10 4
+                 (list (list (make-run 0 "$ " #f))
+                       '() '() '())
+                 '() '()))
+  (define new
+    (make-screen 14 4
+                 (list (list (make-run 0 "$ " #f))
+                       '() '() '())
+                 '() '()))
+  (define ops (render-resize-ops old new 0 0))
+  (define row1 (ops-on-row ops 1))
+  (check-true (ormap (λ (o) (and (eq? (op-kind o) 'move)
+                                 (equal? (op-args o) (list 1 10))))
+                     row1))
+  (check-true (ormap (λ (o) (and (eq? (op-kind o) 'text)
+                                 (equal? (car (op-args o)) (make-string 4 #\space))))
+                     row1)))
+
 (test-case "resize presentation host writes clears for vacated rows"
   (define port (open-output-string))
   (define host (default-display-host port))

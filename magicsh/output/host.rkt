@@ -57,9 +57,11 @@
 ;; the new screen (including old rows that became empty) while leaving rows
 ;; empty in both untouched so terminal history/output is preserved.
 (define (present-resize! host old-screen new-screen
-                         [origin-row 0] [origin-col 0])
+                         [origin-row 0] [origin-col 0]
+                         #:extra-clear-rows [extra-clear-rows '()])
   (write-and-flush-ops!
-   host (render-resize-ops old-screen new-screen origin-row origin-col)))
+   host (render-resize-ops old-screen new-screen origin-row origin-col
+                           #:extra-clear-rows extra-clear-rows)))
 
 ;; Clear specific rows and reposition the cursor (host exit cleanup).
 (define (clear-rows! host rows target-row target-col
