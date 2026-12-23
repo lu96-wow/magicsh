@@ -30,6 +30,7 @@
          "../../editor/sexp-scan.rkt"
          "../../syntax/parser.rkt"
          "state.rkt"
+         "history.rkt"
          "context.rkt"
          "../profile/profile-view.rkt"
          "../profile/display-profile.rkt"
@@ -89,11 +90,15 @@
 
 (define (reset-input-for-prompt st ctx)
   (define iv (ui-state-input st))
+  (define mode (input-view-mode iv))
   (define iv* (input-view-reset iv))
   (define iv** (if (input-view-locked? iv*)
                    iv*
                    (input-view-set-mode iv* 'shell #f)))
-  (define st1 (ui-completion-close st))
+  ;; Cancel/submit ends browsing; entries stay available for later recall.
+  (define st0
+    (ui-state-set-history st (ui-history-reset-browse (ui-state-history st) mode)))
+  (define st1 (ui-completion-close st0))
   (ui-sync-input-prompt (ui-state-set-input st1 iv**) ctx))
 
 (define (sexp-editor-ready? ed)
@@ -304,13 +309,24 @@
     [else
      (ui-completion-schedule-auto st ctx)]))
 
+(define (end-history-browse st mode)
+  (if (ui-history-browsing? (ui-state-history st) mode)
+      (ui-state-set-history
+       st (ui-history-reset-browse (ui-state-history st) mode))
+      st))
+
 (define (handle-editor-transition st ctx tr)
-  (define old-ed (input-view-editor (ui-state-input st)))
+  (define old-iv (ui-state-input st))
+  (define old-mode (input-view-mode old-iv))
+  (define old-ed (input-view-editor old-iv))
   (define old-doc (editor-document old-ed))
   (define ed* (transition-state tr))
   (define outcome (transition-outcome tr))
+  (define text-changed? (not (equal? old-doc (editor-document ed*))))
   (define state0
-    (ui-state-set-input st (input-view-set-editor (ui-state-input st) ed*)))
+    (end-history-browse
+     (ui-state-set-input st (input-view-set-editor (ui-state-input st) ed*))
+     old-mode))
   (define state1
     (derive-auto-mode state0 old-doc (editor-document ed*) outcome ctx))
   (cond
@@ -318,7 +334,6 @@
     [(eq? outcome 'cancel) (ui-cancel state1 ctx)]
     [(eq? outcome 'toggle-input-mode) (ui-toggle-mode state1 ctx)]
     [else
-     (define text-changed? (not (equal? old-doc (editor-document ed*))))
      ;; Update completion before comparing scroll-origin: opening/growing the
      ;; bottom dock shrinks the input window and can push the input upward.
      (define state2
@@ -327,6 +342,47 @@
      (define state3
        (maybe-scroll-up! (ui-context-capabilities ctx) st state2))
      (values state3 ctx #f)]))
+
+;; Session history navigation: Up on the first document line recalls older
+;; entries; Down on the last line steps forward while browsing.  Elsewhere up/
+;; down keep normal cursor motion inside multi-line input.
+(define (history-key-action st kind mode key mods)
+  (and (eq? kind 'input)
+       (memq key '(up down))
+       (not (tui:mods-ctrl? mods))
+       (not (tui:mods-alt? mods))
+       (not (tui:mods-shift? mods))
+       (let* ([iv (ui-state-input st)]
+              [ed (input-view-editor iv)]
+              [p (selection-point (editor-primary ed))]
+              [line (point-line p)]
+              [last-line (sub1 (input-view-document-count iv))])
+         (case key
+           [(up)
+            (and (= line 0)
+                 (pair? (ui-history-entries (ui-state-history st) mode))
+                 'prev)]
+           [(down)
+            (and (= line last-line)
+                 (ui-history-browsing? (ui-state-history st) mode)
+                 'next)]
+           [else #f]))))
+
+(define (recall-history st ctx mode action)
+  (define iv (ui-state-input st))
+  (define cur (input-view-text iv))
+  (define-values (h* text)
+    (case action
+      [(prev) (ui-history-prev (ui-state-history st) mode cur)]
+      [else (ui-history-next (ui-state-history st) mode cur)]))
+  (define st0 (ui-state-set-history st h*))
+  (define st1
+    (cond
+      [(not text) st0]
+      [else
+       (define iv* (input-view-set-text (ui-state-input st0) text))
+       (ui-state-set-input st0 iv*)]))
+  (maybe-scroll-up! (ui-context-capabilities ctx) st st1))
 
 (define (keymap-layers-for-focus kind mode)
   (case kind
@@ -396,6 +452,9 @@
           (eq? mode 'shell)
           (not (ui-completion-open? st)))
      (values (refresh-completion-now st ctx) ctx #f)]
+    [(history-key-action st kind mode key mods)
+     => (λ (action)
+          (values (recall-history st ctx mode action) ctx #f))]
     [else
      (define lkm (profile->keymap profile))
      (define layers (keymap-layers-for-focus kind mode))
@@ -547,8 +606,9 @@
   (define mode (input-view-mode iv))
   (define ed* (editor-insert-newline ed mode))
   (define iv0 (input-view-set-editor iv ed*))
-  (define state1 (derive-auto-mode (ui-state-set-input st0 iv0)
-                                   old-doc (editor-document ed*) 'handled ctx))
+  (define state1 (derive-auto-mode
+                  (end-history-browse (ui-state-set-input st0 iv0) mode)
+                  old-doc (editor-document ed*) 'handled ctx))
   (define state2
     (sync-docs-with-completion
      (completion-after-edit state1 ctx #t) ctx))
@@ -630,7 +690,10 @@
      (values (reclaim-and-reset (ui-completion-close st) ctx) ctx #f)]
     [(run-shell)
      ((ui-capabilities-commit-line! caps))
-     (define state1 (ui-completion-close (ui-state-set-running st #t)))
+     (define state1
+       (ui-state-set-history
+        (ui-completion-close (ui-state-set-running st #t))
+        (ui-history-add (ui-state-history st) 'shell (cadr plan))))
      (define cap-vals
        (capability-values
         (λ ()
@@ -648,7 +711,10 @@
         (values (reclaim-and-reset state1* ctx*) ctx* #f)])]
     [(run-sexp)
      ((ui-capabilities-commit-line! caps))
-     (define state1 (ui-completion-close (ui-state-set-running st #t)))
+     (define state1
+       (ui-state-set-history
+        (ui-completion-close (ui-state-set-running st #t))
+        (ui-history-add (ui-state-history st) 'sexp (cadr plan))))
      (define cap-vals
        (capability-values
         (λ ()

@@ -437,7 +437,7 @@ app/ 是唯一组合根：组装 session/profile/ui-context/capabilities
   和指向缺失定义的绑定仍然报 127，不会静默 fallback 到外部程序
 - 函数式 UI 核心（详见 [`DISPLAY.md`](DISPLAY.md)）：
   - `ui/core/state.rkt`：不可变 `ui-state`（input-view + notices/running/theme +
-    `bottom-stack` 底部窗口堆叠 + 焦点 id）；核心状态/API 应用无关，提供输入区/
+    `bottom-stack` 底部窗口堆叠 + 焦点 id + 会话内输入历史）；核心状态/API 应用无关，提供输入区/
     底部 stack：add window/layer、split left/right、weight、layer height、
     update/remove、`ui-state-layout`、focus 相关
   - `ui/core/window.rkt` / `ui/core/stack.rkt`：所有底部窗口统一为
@@ -506,8 +506,10 @@ app/ 是唯一组合根：组装 session/profile/ui-context/capabilities
     view 滚动，编辑/业务键由应用处理；补全窗口保留应用键；`C-o` 聚焦补全，
     `C-Up` / `C-Down` 按输入区 + 底部窗口堆叠顺序循环切换焦点；`C-w d` 是
     通用关窗口快捷键（关闭聚焦窗口，否则关闭最上层可见窗口；docs/补全/
-    notices 走各自关闭逻辑，其它窗口直接从 stack 移除）；`ui/core/prompt-sync.rkt`
-    承载 prompt/theme 同步
+    notices 走各自关闭逻辑，其它窗口直接从 stack 移除）；`ui/core/history.rkt`
+    提供仅会话内、不持久化的输入历史：提交的命令按 shell/sexp 模式分道记录，
+    输入区首行按 `Up` 回溯上一条、末行按 `Down` 前进并恢复草稿，手动编辑或
+    取消结束浏览；`ui/core/prompt-sync.rkt` 承载 prompt/theme 同步
   - `ui/render/default-view.rkt`：纯渲染 `ui-render state ctx -> screen`，输入区与
     底部 stack 平铺（细实线边框）；通用渲染读取 window.editor document 并按
     top-line/left-column 裁剪，支持 meta['line-faces] 与聚焦窗口光标
@@ -535,8 +537,8 @@ app/ 是唯一组合根：组装 session/profile/ui-context/capabilities
   - `app/session-capabilities.rkt`：真实 capability 实现（lease/terminal/snapshot）
   - `app/snapshot-ops.rkt`：会话快照文件 IO，加载只改 config-env
   - `app/repl-runner.rkt` / `app/boot.rkt` / `repl.rkt`：默认 TUI 入口
-- 195 个单元测试覆盖 env/语法/进程/作业控制、sh-pipe/composition/require
-  记录、函数式补全核心/provider/文件/变量/命令补全、UI 状态/底部堆叠/焦点/文档窗口/notices 窗口/shell 回显与内部异常
+- 203 个单元测试覆盖 env/语法/进程/作业控制、sh-pipe/composition/require
+  记录、函数式补全核心/provider/文件/变量/命令补全、会话内输入历史、UI 状态/底部堆叠/焦点/文档窗口/notices 窗口/shell 回显与内部异常
   分流/通用 `C-w d` 关窗/窗口光标/两键前缀与异步结果、渲染/snapshot 与
   headless session 执行
 

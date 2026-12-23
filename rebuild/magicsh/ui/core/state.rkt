@@ -21,7 +21,8 @@
          "../render/geometry.rkt"
          "input-view.rkt"
          "window.rkt"
-         "stack.rkt")
+         "stack.rkt"
+         "history.rkt")
 
 (provide
  (struct-out ui-state)
@@ -33,6 +34,8 @@
  ui-state-stack
  ui-state-key-prefix
  ui-state-set-key-prefix
+ ui-state-history
+ ui-state-set-history
  ui-state-layout
  ui-state-focus-id
  ui-state-focus-window
@@ -61,8 +64,9 @@
  ui-state-set-layer-height)
 
 ;; key-prefix : #f | 'c-x | 'c-w
+;; history    : ui-history (session-only, never persisted)
 (struct ui-state
-  (input notices running? theme stack key-prefix)
+  (input notices running? theme stack key-prefix history)
   #:transparent)
 
 ;; ── construction / layout sync ────────────────────────────────────────
@@ -79,7 +83,8 @@
                        [notices '()]
                        [running? #f]
                        [theme (hash)]
-                       [stack #f])
+                       [stack #f]
+                       [history (ui-history-empty)])
   (unless (input-view? input)
     (error 'make-ui-state "expected input-view, got: ~s" input))
   (define stack*
@@ -87,7 +92,7 @@
       [(not stack) empty-bottom-stack]
       [(bottom-stack? stack) stack]
       [else (error 'make-ui-state "expected bottom-stack or #f, got: ~s" stack)]))
-  (layout-state (ui-state input notices (and running? #t) theme stack* #f)))
+  (layout-state (ui-state input notices (and running? #t) theme stack* #f history)))
 
 (define (ui-state-layout st)
   (define iv (ui-state-input st))
@@ -124,6 +129,8 @@
 (define (ui-state-set-theme st v) (struct-copy ui-state st [theme v]))
 (define (ui-state-set-key-prefix st prefix)
   (struct-copy ui-state st [key-prefix prefix]))
+(define (ui-state-set-history st v)
+  (struct-copy ui-state st [history v]))
 
 (define (ui-state-sync-layout st)
   (layout-state st))

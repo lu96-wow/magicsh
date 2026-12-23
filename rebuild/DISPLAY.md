@@ -245,6 +245,9 @@ stack 移除。
 焦点切换统一用按键 `C-Up` / `C-Down`，按输入区 + 底部窗口堆叠顺序
 （input -> layers top-to-bottom / windows left-to-right）循环前进/后退。
 补全聚焦时输入普通字符会回到输入区继续输入。
+会话内输入历史（不持久化）按 `shell`/`sexp` 模式分道记录提交过的输入：
+输入区首行按 `Up` 回溯上一条、末行按 `Down` 前进并在越过最新项时恢复原草稿；
+多行输入内部 `Up/Down` 仍是光标行移动；手动编辑、取消或提交结束浏览。
 鼠标/滚轮暂不接入（开启 mouse tracking 会阻止终端原生 scrollback）。
 
 ### 3.4 渲染 `ui/render/default-view.rkt`
