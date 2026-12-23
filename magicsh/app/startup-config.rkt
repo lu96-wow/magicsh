@@ -17,7 +17,8 @@
 ;;; runtime-env, racket-context); process-wide Racket cwd/env are untouched.
 
 (require "../exec/io.rkt"
-         "../session.rkt")
+         "../session.rkt"
+         "startup-check.rkt")
 
 (provide
  default-config-dir
@@ -39,15 +40,8 @@
    repl)
   #:transparent)
 
-;; ~/.config/magic (XDG-style layout, fixed under the user's home directory).
-(define (default-config-dir)
-  (build-path (find-system-path 'home-dir) ".config" "magic"))
-
-(define (shell-config-path [config-dir (default-config-dir)])
-  (build-path config-dir "config"))
-
-(define (repl-config-path [config-dir (default-config-dir)])
-  (build-path config-dir "r-config"))
+;; Path helpers (default-config-dir / shell-config-path / repl-config-path)
+;; are provided by startup-check.rkt and re-exported above.
 
 (define (report-io-error sess path e)
   (io-write-err (session-io sess)

@@ -135,22 +135,6 @@
 
 ;; ── focus actions ─────────────────────────────────────────────────────
 
-;; Completion owns Enter/Up/Down while open even if focus stays in the input
-;; area.  When focus moves to another application window (e.g. docs), close the
-;; transient completion so it cannot keep stealing Enter after focus returns to
-;; the input line.
-(define (focus-target-kind st id)
-  (and id
-       (not (eq? id 'input))
-       (not (eq? id 'completion))
-       (let ([w (bottom-stack-ref (ui-state-stack st) id)])
-         (and w (window-kind w)))))
-
-(define (prepare-focus st id)
-  (if (eq? (focus-target-kind st id) 'docs)
-      (ui-completion-close st)
-      st))
-
 (define (completion-selected-candidate st)
   (define cs (ui-state-completion st))
   (and (completion-state-open? cs)
@@ -170,9 +154,11 @@
      (define cand (completion-selected-candidate st))
      (if cand (ui-docs-query-name st ctx cand 'follow) st)]))
 
+;; Moving focus between windows preserves visible bottom windows such as the
+;; completion menu.  Key ownership still follows focus: completion only owns
+;; navigation/accept keys while focus is on input or the completion window.
 (define (ui-focus-window st ctx id)
-  (define st1 (prepare-focus st id))
-  (values (ui-state-set-focus st1 id) ctx #f))
+  (values (ui-state-set-focus st id) ctx #f))
 
 (define (ui-focus-cycle st ctx [step 1])
   (define layout (ui-state-layout st))
@@ -180,8 +166,7 @@
   (cond
     [(not to) (values st ctx #f)]
     [else
-     (define st1 (prepare-focus st to))
-     (values (ui-state-set-focus st1 to) ctx #f)]))
+     (values (ui-state-set-focus st to) ctx #f)]))
 
 ;; ── generic window close ──────────────────────────────────────────────
 

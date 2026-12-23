@@ -30,33 +30,44 @@
     [(list? v) v]
     [else (list (format "~a" v))]))
 
-(define (doc-sections name kind sections)
+(define (section-block header body)
+  (cons header (as-lines body)))
+
+(define (builtin-doc name usage description [notes #f]
+                     #:examples [examples #f]
+                     #:see-also [see-also #f])
   (append
-   (list name section-type kind)
-   (append*
-    (for/list ([s (in-list sections)])
-      (cons (car s) (as-lines (cdr s)))))))
+   (list name section-usage)
+   (as-lines usage)
+   (list section-docs)
+   (as-lines description)
+   (if examples (section-block section-examples examples) '())
+   (if notes (section-block section-notes notes) '())
+   (if see-also (section-block section-see-also see-also) '())))
 
-(define (builtin-doc name usage description [notes #f])
-  (doc-sections
-   name "builtin"
-   (append
-    (list (cons section-usage usage)
-          (cons section-description description))
-    (if notes (list (cons section-notes notes)) '()))))
-
-(define (api-doc name signature description [notes #f] [kind "magicsh repl API"])
-  (doc-sections
-   name kind
-   (append
-    (list (cons section-signature signature)
-          (cons section-description description))
-    (if notes (list (cons section-notes notes)) '()))))
+;; Racket-style API doc: name, Signature / Contract, Documentation, plus
+;; optional Examples / Notes / See Also sections.
+(define (api-doc name signature description [notes-pos #f]
+                 #:notes [notes-kw #f]
+                 #:examples [examples #f]
+                 #:see-also [see-also #f])
+  (define notes (or notes-kw notes-pos))
+  (append
+   (list name section-contract)
+   (as-lines signature)
+   (list section-docs)
+   (as-lines description)
+   (if examples (section-block section-examples examples) '())
+   (if notes (section-block section-notes notes) '())
+   (if see-also (section-block section-see-also see-also) '())))
 
 (define (topic-doc name description sections)
-  (doc-sections
-   name "project topic"
-   (append (list (cons section-description description)) sections)))
+  (append
+   (list name section-docs)
+   (as-lines description)
+   (append*
+    (for/list ([s (in-list sections)])
+      (section-block (car s) (cdr s))))))
 
 ;; ── shell builtins ────────────────────────────────────────────────────
 
@@ -277,9 +288,7 @@
   (hash-ref
    builtin-docs id
    (list (if (symbol? id) (symbol->string id) (format "~a" id))
-         section-type
-         "builtin"
-         section-description
+         section-docs
          "(no detailed documentation for this builtin)")))
 
 ;; ── s-expression / repl project API ───────────────────────────────────
@@ -289,63 +298,89 @@
    ;; definitions and bindings
    "define-sh"
    (api-doc
-    "define-sh" "(define-sh (name param ...) body ...)"
+    "define-sh"
+    (list "(define-sh (name param ...) body ...)"
+          "(define-sh name body ...)"
+          "(define-sh name (lambda (params ...) body ...))")
     (list "Define a repl-side command in config-env.command-defs, return a callable sh-def-value and bind the repl name."
           "Parameters may be plain symbols (positional strings) or typed declarations (name type #:aliases (...) #:default ...)."
           "Typed parameters default to option-style parsing: '-opt value', 'opt value' and '--opt=value' are accepted in pairs; '--' ends option parsing."
           "Types include string, integer, number, boolean, flag, path, (enum ...), (list T) and (maybe T)."
           "Keywords include #:aliases, #:short, #:long, #:default, #:required?, #:positional? and #:repeat?.")
+    #:examples
     (list "(define greet"
-          "  (define-sh (greet who) (sh-cmd \"echo\" (format \"hello ~a\" who))))"
-          "(bind-shell-command \"greet\" greet)"))
+          "  (define-sh (greet (who string #:positional? #t))"
+          "    (sh-cmd \"echo\" (format \"hello ~a\" who))))"
+          "(bind-shell-command \"greet\" greet)"
+          ";; shell: greet world"
+          ";; => hello world")
+    #:see-also
+    '("bind-shell-command" "unbind-shell-command" "sh-parse" "sh-quote"
+      "sh-run" "magicsh-env" "magicsh-startup"))
 
    "bind-shell-command"
    (api-doc
     "bind-shell-command" "(bind-shell-command \"shell-name\" def-value)"
     "Bind a shell command name string to the sh-def-value returned by define-sh."
-    (list "(bind-shell-command \"greet\" greet)"))
+    #:examples '("(bind-shell-command \"greet\" greet)")
+    #:see-also '("define-sh" "unbind-shell-command" "env-bind-shell-command"))
 
    "unbind-shell-command"
    (api-doc
     "unbind-shell-command" "(unbind-shell-command \"shell-name\")"
-    "Unbind a shell command name with a tombstone so it no longer resolves in the shell.")
+    "Unbind a shell command name with a tombstone so it no longer resolves in the shell."
+    #:examples '("(unbind-shell-command \"greet\")")
+    #:see-also '("define-sh" "bind-shell-command"))
 
    ;; first-class shell computations
    "sh-cmd"
    (api-doc
     "sh-cmd" "(sh-cmd program arg ...)"
     "Build a lazy sh-comp that runs a shell command through the active session context; resolution happens at execution time."
-    (list "(sh-cmd \"echo\" \"hello\")"))
+    #:examples '("(sh-run (sh-cmd \"echo\" \"hello\"))")
+    #:see-also '("sh-cmd*" "sh-pipe" "sh-parse" "sh-run"))
 
    "sh-cmd*"
    (api-doc
     "sh-cmd*" "(sh-cmd* program arg ...)"
-    "Like sh-cmd, but zero-argument procedures in ARG are called to produce the argument value at construction time.")
+    "Like sh-cmd, but zero-argument procedures in ARG are called to produce the argument value at construction time."
+    #:examples '("(sh-cmd* \"echo\" (lambda () (number->string 42)))")
+    #:see-also '("sh-cmd"))
 
    "sh-seq"
    (api-doc
     "sh-seq" "(sh-seq comp ...)"
-    "Run computations in sequence; the resulting status is the last computation's status.")
+    "Run computations in sequence; the resulting status is the last computation's status."
+    #:examples '("(sh-run (sh-seq (sh-cmd \"echo\" \"a\") (sh-cmd \"echo\" \"b\")))")
+    #:see-also '("sh-and" "sh-or" "sh-pipe" "sh-bind"))
 
    "sh-and"
    (api-doc
     "sh-and" "(sh-and comp ...)"
-    "Run computations left to right while each returns status 0, stopping at the first failure.")
+    "Run computations left to right while each returns status 0, stopping at the first failure."
+    #:examples '("(sh-run (sh-and (sh-cmd \"true\") (sh-cmd \"echo\" \"ok\")))")
+    #:see-also '("sh-seq" "sh-or" "sh-not"))
 
    "sh-or"
    (api-doc
     "sh-or" "(sh-or comp ...)"
-    "Run computations left to right until one returns status 0, stopping at the first success.")
+    "Run computations left to right until one returns status 0, stopping at the first success."
+    #:examples '("(sh-run (sh-or (sh-cmd \"false\") (sh-cmd \"echo\" \"fallback\")))")
+    #:see-also '("sh-seq" "sh-and" "sh-not"))
 
    "sh-not"
    (api-doc
     "sh-not" "(sh-not comp)"
-    "Negate a computation's status: 0 becomes 1 and non-zero becomes 0.")
+    "Negate a computation's status: 0 becomes 1 and non-zero becomes 0."
+    #:examples '("(sh-run (sh-not (sh-cmd \"false\")))")
+    #:see-also '("sh-and" "sh-or"))
 
    "sh-subshell"
    (api-doc
     "sh-subshell" "(sh-subshell comp)"
-    "Run a computation in an isolated subshell-like context: config/runtime changes are discarded while status and effects are kept.")
+    "Run a computation in an isolated subshell-like context: config/runtime changes are discarded while status and effects are kept."
+    #:examples '("(sh-run (sh-subshell (sh-seq (sh-cmd \"export\" \"TMP=1\") (sh-cmd \"false\"))))")
+    #:see-also '("sh-group" "sh-seq"))
 
    "sh-group"
    (api-doc
@@ -355,12 +390,25 @@
    "sh-pipe"
    (api-doc
     "sh-pipe" "(sh-pipe comp ...)"
-    "Connect computations as a pipeline: each stage's captured stdout feeds the next stage's stdin; status is the last stage's status.")
+    "Connect computations as a pipeline: each stage's captured stdout feeds the next stage's stdin; status is the last stage's status."
+    #:examples
+    (list "(sh-run"
+          " (sh-pipe (sh-cmd \"echo\" \"hello\")"
+          "          (sh-cmd \"tr\" \"a-z\" \"A-Z\")))"
+          ";; => HELLO")
+    #:see-also '("sh-cmd" "sh-parse" "sh-seq"))
 
    "sh-bind"
    (api-doc
     "sh-bind" "(sh-bind comp fn)"
-    "Run COMP, then call (fn status) to obtain the next computation to run in the updated context.")
+    "Run COMP, then call (fn status) to obtain the next computation to run in the updated context."
+    #:examples
+    (list "(sh-run"
+          " (sh-bind (sh-cmd \"true\")"
+          "          (λ (status) (if (zero? status)"
+          "                          (sh-cmd \"echo\" \"ok\")"
+          "                          (sh-cmd \"echo\" \"failed\")))))")
+    #:see-also '("sh-run" "sh-seq"))
 
    "sh-comp"
    (api-doc
@@ -414,33 +462,67 @@
    (api-doc
     "sh-run" "(sh-run comp-or-source)"
     "Execute a computation or shell source string through the active session hook and synchronize config-env/runtime-env; returns the integer status."
-    (list "(sh-run (sh-cmd \"echo\" \"hi\"))"))
+    #:examples
+    (list "(sh-run (sh-cmd \"echo\" \"hi\"))"
+          "(sh-run \"export FOO=bar\")")
+    #:see-also '("sh-run/string" "sh-cmd" "sh-parse" "define-sh"))
 
    "sh-run/string"
    (api-doc
     "sh-run/string" "(sh-run/string comp-or-source)"
-    "Like sh-run, but capture command stdout into a string and return that string.")
+    "Like sh-run, but capture command stdout into a string and return that string."
+    #:examples '("(sh-run/string (sh-cmd \"echo\" \"captured\"))" ";; => \"captured\\n\"")
+    #:see-also '("sh-run" "sh-cmd"))
 
-   "shell-parse"
+   "sh-parse"
    (api-doc
-    "shell-parse" "(shell-parse source arg ...)"
-    "Parse shell source into a lazy sh-comp; extra args substitute Racket format placeholders (~a, ...) in order."
-    (list "Parsing is pure and never reads config-env/runtime-env; unsupported syntax fails at parse time."
-          "(shell-parse \"ls -a | grep -- ~a\" pattern)"))
+    "sh-parse" "(sh-parse source arg ...)"
+    (list "Parse shell source into a lazy sh-comp; extra args substitute Racket format placeholders (~a, ...) in order."
+          "Use sh-quote for parameter values containing spaces, quotes or shell operators such as ||."
+          "Fixed argv commands can use sh-cmd directly; execution resolves variables/commands/config-env at runtime.")
+    #:examples
+    (list "(sh-run (sh-parse \"ls -a | grep -- ~a\" (sh-quote pattern)))"
+          "(define-sh (search (pattern string #:positional? #t))"
+          "  (sh-parse \"grep -- ~a /var/log/syslog | head -n ~a\""
+          "            (sh-quote pattern) 20))")
+    #:notes '("Parsing is pure and never reads config-env/runtime-env; unsupported syntax fails at parse time."
+              "Legacy aliases shell-parse/shell-parse-ast remain for older snapshots/configs.")
+    #:see-also '("sh-parse-ast" "sh-quote" "sh-cmd" "sh-run" "define-sh"))
 
-   "shell-parse-ast"
+   "sh-parse-ast"
    (api-doc
-    "shell-parse-ast" "(shell-parse-ast source)"
+    "sh-parse-ast" "(sh-parse-ast source)"
     "Parse shell source into the surface AST without reading any environment."
-    (list "Useful for inspecting syntax; the result is plain serializable AST data."))
+    #:examples '("(sh-parse-ast \"echo hi | wc -l\")")
+    #:notes '("Useful for inspecting syntax; the result is plain serializable AST data.")
+    #:see-also '("sh-parse"))
+
+   "sh-quote"
+   (api-doc
+    "sh-quote" "(sh-quote string)"
+    "Quote a string as a single POSIX shell word for safe substitution into sh-parse source placeholders (~a)."
+    #:examples
+    (list "(sh-quote \"a||b\")        ;; => \"'a||b'\""
+          "(sh-quote \"plain\")       ;; => \"plain\""
+          "(sh-parse \"grep -- ~a file\" (sh-quote pattern))")
+    #:notes
+    (list "Operators such as ||, |, ; and &, globs, variables, spaces and quotes stay literal."
+          "Simple words are returned unchanged; empty strings become ''; embedded single quotes use '\\'' escaping.")
+    #:see-also '("sh-parse" "sh-cmd"))
 
    ;; environment snapshot API
    "env"
    (api-doc
     "env" "(env config-env snapshot)"
     "Immutable environment snapshot value holding a pure config-env and its canonical config snapshot."
+    #:notes
     (list "Most env-* operations accept either env or raw config-env and return env values."
-          "See env-empty/env-default/env-current for constructors."))
+          "env snapshots cover config-env only; runtime-env and racket-context are never part of an env snapshot.")
+    #:examples
+    (list "(define e0 (current-env))"
+          "(define e1 (env-set-exported-var e0 \"EDITOR\" \"vim\"))"
+          "(env-use e1)")
+    #:see-also '("current-env" "env-add" "env-use" "config-env-snapshot" "magicsh-env"))
 
    "env?"
    (api-doc "env?" "(env? v)" "Return #t when v is an env snapshot value.")
@@ -458,7 +540,9 @@
    (api-doc "env-default" "(env-default)" "Return the default env snapshot (core builtins, bindings and external defaults).")
 
    "env-current"
-   (api-doc "env-current" "(env-current)" "Return the current session config-env wrapped as an env snapshot.")
+   (api-doc "env-current" "(env-current)" "Return the current session config-env wrapped as an env snapshot."
+    #:examples '("(env-current)" "(current-env)")
+    #:see-also '("current-env" "env-use" "env-add"))
 
    "current-env"
    (api-doc "current-env" "(current-env)" "Alias for env-current.")
@@ -466,7 +550,12 @@
    "env-use"
    (api-doc
     "env-use" "(env-use env)"
-    "Replace the current session config-env with env (snapshot semantics) and return the installed env.")
+    "Replace the current session config-env with env (snapshot semantics) and return the installed env; runtime-env and racket-context are untouched."
+    #:examples
+    (list "(env-use (env-set-var (current-env) \"FOO\" \"bar\"))"
+          "(env-use (env-add (load-env \"~/.config/magic/env\")"
+          "                  (current-env)))")
+    #:see-also '("current-env" "env-add" "load-env" "save-env" "magicsh-env"))
 
    "env-ref"
    (api-doc
@@ -491,7 +580,10 @@
    (api-doc
     "env-add" "(env-add env1 env2 ...)"
     "Right-biased overlay of two or more env snapshots (later env wins); overrides are reported to stderr."
-    (list "(env-add env1 env2 env3)"))
+    #:examples
+    (list "(env-add (current-env) (load-env \"~/.config/magic/env\"))"
+          "(env-use (env-add env1 env2 env3))")
+    #:see-also '("env-sub" "env-merge" "env-use" "load-env"))
 
    "env-merge"
    (api-doc "env-merge" "(env-merge env ...)" "Overlay zero or more env snapshots; 0 -> env-empty, 1 -> that env.")
@@ -503,20 +595,34 @@
    (api-doc
     "env-sub" "(env-sub env category key ...)"
     "Remove category entries from env using tombstone/unbind/unset semantics and return a new env."
-    (list "For meta, env-sub with no keys clears all metadata."))
+    #:examples
+    (list "(env-sub (current-env) 'var \"FOO\")"
+          "(env-sub env 'binding \"ll\")"
+          "(env-sub env 'meta)")
+    #:notes '("For meta, env-sub with no keys clears all metadata.")
+    #:see-also '("env-add" "env-set-var" "env-unbind-shell-command"))
 
    "env-load"
    (api-doc
     "env-load" "(env-load path)"
-    "Load and validate a saved env snapshot from PATH (checks the snapshot digest) and return an env value.")
+    "Load and validate a saved env snapshot from PATH (checks the snapshot digest) and return an env value."
+    #:examples
+    (list "(define e (load-env \"~/.config/magic/env\"))"
+          "(env-use e)")
+    #:see-also '("load-env" "env-save" "env-use" "magicsh-startup"))
 
    "load-env"
    (api-doc "load-env" "(load-env path)" "Alias for env-load.")
 
    "env-save"
    (api-doc
-    "env-save" "(env-save env path) or (env-save path)"
-    "Write an env snapshot to PATH; with only PATH, save the current session env.")
+    "env-save" (list "(env-save env path)" "(env-save path)")
+    "Write an env snapshot to PATH; with only PATH, save the current session env."
+    #:examples
+    (list "(save-env (env-set-exported-var (current-env) \"FOO\" \"1\")"
+          "          \"~/.config/magic/env\")"
+          "(save-env \"~/.config/magic/env\")")
+    #:see-also '("save-env" "env-load" "magicsh-startup"))
 
    "save-env"
    (api-doc "save-env" "(save-env env path)" "Alias for env-save.")
@@ -539,7 +645,13 @@
    "env-define-sh"
    (api-doc
     "env-define-sh" "(env-define-sh env (name param ...) body ...)"
-    "Return a new env with a sh-def command definition added (pure env version of define-sh).")
+    "Return a new env with a sh-def command definition added (pure env version of define-sh)."
+    #:examples
+    (list "(define e1 (env-define-sh (env-empty) '(greet who)"
+          "                  '(sh-cmd \"echo\" who)))"
+          "(define e2 (env-bind-shell-command e1 \"greet\" 'greet))"
+          "(env-use e2)")
+    #:see-also '("env-bind-shell-command" "define-sh" "bind-shell-command"))
 
    "env-set-def"
    (api-doc "env-set-def" "(env-set-def env key spec)" "Return a new env with command definition KEY set to command-spec SPEC.")
@@ -550,7 +662,10 @@
    "env-bind-shell-command"
    (api-doc
     "env-bind-shell-command" "(env-bind-shell-command env \"name\" target)"
-    "Return a new env binding shell command name to a definition key or captured command-spec.")
+    "Return a new env binding shell command name to a definition key or captured command-spec."
+    #:examples
+    (list "(env-bind-shell-command (current-env) \"greet\" 'greet)")
+    #:see-also '("env-define-sh" "config-env-bind-shell-command" "env-bind"))
 
    "env-bind"
    (api-doc "env-bind" "(env-bind env \"name\" target)" "Alias for env-bind-shell-command.")
@@ -571,9 +686,14 @@
    (api-doc
     "env-print" "(env-print [target] [port] #:color? ... #:sections ... #:all? ...)"
     "Print an env snapshot or current session with readable, optionally colored sections."
+    #:examples
+    (list "(env-print)"
+          "(env-print (current-env) #:sections '(vars bind) #:color? #f)")
+    #:notes
     (list "Sections: vars, exp, opt, repl, shell, bind, meta, runtime, inherited, extra, racket."
           "Options include #:color? ('auto/#t/#f), #:sections, #:all?, #:max-width and #:max-entries."
-          "Without target, prints the current session (config-env + runtime-env + racket-context)."))
+          "Without target, prints the current session (config-env + runtime-env + racket-context).")
+    #:see-also '("env->lines" "print-env" "magicsh-env"))
 
    "print-env"
    (api-doc "print-env" "(print-env ...)" "Alias for env-print.")
@@ -642,10 +762,14 @@
    (api-doc "config-env-set-option" "(config-env-set-option cfg key value)" "Return a new config-env with option KEY set to VALUE.")
 
    "config-env-snapshot"
-   (api-doc "config-env-snapshot" "(config-env-snapshot cfg)" "Return the canonical config-snapshot (version/data/digest) for cfg.")
+   (api-doc "config-env-snapshot" "(config-env-snapshot cfg)" "Return the canonical config-snapshot (version/data/digest) for cfg."
+    #:examples '("(config-env-snapshot (env-config (current-env)))")
+    #:see-also '("config-env-from-snapshot" "config-env-digest" "env-digest"))
 
    "config-env-from-snapshot"
-   (api-doc "config-env-from-snapshot" "(config-env-from-snapshot snapshot)" "Restore a config-env from a validated config-snapshot value.")
+   (api-doc "config-env-from-snapshot" "(config-env-from-snapshot snapshot)" "Restore a config-env from a validated config-snapshot value."
+    #:examples '("(define restored (config-env-from-snapshot snap))" "(env-use restored)")
+    #:see-also '("config-env-snapshot" "env-use"))
 
    "config-env=?"
    (api-doc "config-env=?" "(config-env=? a b)" "Return #t when two config-env values are equivalent.")
@@ -664,10 +788,17 @@
    (api-doc
     "sh-def-value" "(sh-def-value name spec proc)"
     "Callable definition handle returned by define-sh; stores the definition key, command-spec and compiled repl procedure."
-    (list "Calling it with command arguments returns a lazy sh-comp, so (sh-run (greet \"world\")) works."))
+    #:examples
+    (list "(define greet (define-sh (greet who) (sh-cmd \"echo\" who)))"
+          "(sh-def-value? greet)          ;; => #t"
+          "(sh-run (greet \"world\"))    ;; => 0")
+    #:notes '("Calling it with command arguments returns a lazy sh-comp, so (sh-run (greet \"world\")) works.")
+    #:see-also '("define-sh" "sh-def-value?" "bind-shell-command"))
 
    "sh-def-value?"
-   (api-doc "sh-def-value?" "(sh-def-value? v)" "Return #t when v is a sh-def-value returned by define-sh.")))
+   (api-doc "sh-def-value?" "(sh-def-value? v)" "Return #t when v is a sh-def-value returned by define-sh."
+    #:examples '("(sh-def-value? (define-sh (hi x) (sh-cmd \"echo\" x)))")
+    #:see-also '("define-sh" "sh-def-value"))))
 
 (define (repl-builtin-doc-lines name)
   (hash-ref repl-api-docs name #f))
@@ -771,11 +902,22 @@
                 (list "~/.config/magic/config   shell source, executed first via run-source"
                       "~/.config/magic/r-config repl source, evaluated second via the full repl evaluator"))
           (cons section-notes
-                (list "Shell config: exports, aliases, cd, shell functions/bindings."
+                (list "Startup preflight checks Linux OS, interactive terminal, config files, and config syntax before TUI setup."
+                      "Shell config: exports, aliases, cd, shell functions/bindings."
                       "Repl config: define-sh, bind-shell-command, require, Racket defines,"
                       "  and env snapshot APIs such as (env-use (load-env PATH))."
-                      "Missing files are skipped; errors are reported to stderr and startup continues."
-                      "Both files only modify the session; process cwd/env remain untouched."))))
+                      "Missing files are skipped; syntax/runtime errors are reported clearly and startup continues."
+                      "Both files only modify the session; process cwd/env remain untouched."))
+          (cons section-examples
+                (list ";; ~/.config/magic/config"
+                      "export EDITOR=vim"
+                      "alias ll='ls -l'"
+                      ""
+                      ";; ~/.config/magic/r-config"
+                      "(env-use (env-add (load-env \"/home/me/.config/magic/env\")"
+                      "                  (current-env)))"
+                      "(define greet (define-sh (greet who) (sh-cmd \"echo\" who)))"
+                      "(bind-shell-command \"greet\" greet)"))))
 
    "magicsh-syntax"
    (topic-doc
@@ -795,7 +937,7 @@
                 (list "No runtime dialect/profile switch: parser accepts the implemented subset only."
                       "Explicit non-goals: arrays, [[ ]], process substitution, coproc, local,"
                       "  full alias expansion, signal trap dispatch, brace expansion, select/time."
-                      "Use shell-parse / shell-parse-ast to bridge shell syntax into repl code."))))
+                      "Use sh-parse / sh-parse-ast to bridge shell syntax into repl code."))))
 
    "magicsh-env"
    (topic-doc
@@ -809,10 +951,17 @@
                       "racket-context: Racket namespace, requires, local defines, session compile cache."))
           (cons section-notes
                 (list "Only configuration operations produce a new config-env."
-                      "cd changes runtime-env only; export/unset change config-env only."
+                      "cd changes runtime-env only; export/unset/read/readonly change config-env."
+                      "set/alias/trap/umask/hash change runtime-env shell-state only."
                       "define-sh writes command-defs; bind-shell-command writes shell-bindings."
                       "Tombstones express explicit deletion/unbind/unset across overlays and snapshots."
-                      "Use env-* helpers from repl expressions to inspect, compose, load or save envs."))))
+                      "env snapshots contain config-env only; runtime-env and racket-context are never snapshotted."
+                      "Use env-* helpers from repl expressions to inspect, compose, load or save envs."))
+          (cons section-examples
+                (list "(define e1 (env-set-exported-var (current-env) \"FOO\" \"bar\"))"
+                      "(env-use e1)"
+                      "(define e2 (env-add (current-env) (load-env \"~/.config/magic/env\")))"
+                      "(env-print e2 #:sections '(vars bind))"))))
 
    "magicsh-repl"
    (topic-doc
@@ -828,7 +977,12 @@
           (cons section-notes
                 (list "Docs for project API names resolve locally from project-docs."
                       "Other identifiers resolve local Racket definitions first, then Racket library docs"
-                      "  with setup/xref + blueboxes + local HTML fallback in the docs helper."))))))
+                      "  with setup/xref + blueboxes + local HTML fallback in the docs helper."))
+          (cons section-examples
+                (list ";; define + bind + invoke"
+                      "(define greet (define-sh (greet who) (sh-cmd \"echo\" who)))"
+                      "(bind-shell-command \"greet\" greet)"
+                      "(sh-run (sh-parse \"echo ~a\" (sh-quote \"a||b\")))"))))))
 
 (define (project-topic-doc-lines name)
   (hash-ref topic-docs name #f))

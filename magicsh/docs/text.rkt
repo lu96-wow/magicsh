@@ -15,7 +15,7 @@
  section-type section-signature section-contract section-usage
  section-description section-options section-examples section-notes
  section-definition section-target section-composition section-docs
- section-local-definition section-man-1 section-keybindings
+ section-see-also section-local-definition section-man-1 section-keybindings
 
  ;; shared status / message values
  docs-empty-title
@@ -39,18 +39,21 @@
 
 ;; ── section headers ───────────────────────────────────────────────────
 
+;; Racket-style public API docs use Signature / Contract + Documentation;
+;; Usage is used for shell builtins; Examples/Notes/See Also are optional.
 (define section-type "── Type ──")
-(define section-signature "── Signature ──")
 (define section-contract "── Signature / Contract ──")
+(define section-signature section-contract)
 (define section-usage "── Usage ──")
-(define section-description "── Description ──")
+(define section-docs "── Documentation ──")
+(define section-description section-docs)
 (define section-options "── Options ──")
 (define section-examples "── Examples ──")
 (define section-notes "── Notes ──")
+(define section-see-also "── See Also ──")
 (define section-definition "── Definition ──")
 (define section-target "── Target ──")
 (define section-composition "── Composition ──")
-(define section-docs "── Documentation ──")
 (define section-local-definition "── Local Definition ──")
 (define section-man-1 "── man 1 ──")
 (define section-keybindings "── Keybindings ──")

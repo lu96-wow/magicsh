@@ -33,7 +33,8 @@
 (provide
  define-sh
  bind-shell-command
- unbind-shell-command)
+ unbind-shell-command
+ (struct-out sh-def-value))
 
 (define (normalize-define-sh header body)
   (cond

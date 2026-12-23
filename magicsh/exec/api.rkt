@@ -9,6 +9,10 @@
 
 (require "../env/config.rkt"
          "../env/command-spec.rkt"
+         "../env/snapshot.rkt"
+         "../env/diff.rkt"
+         "../env/runtime.rkt"
+         "../syntax/quote.rkt"
          "computation.rkt"
          "env-ops.rkt"
          "forms.rkt"
@@ -19,6 +23,10 @@
 (provide
  (all-from-out "../env/config.rkt")
  (all-from-out "../env/command-spec.rkt")
+ (all-from-out "../env/snapshot.rkt")
+ (all-from-out "../env/diff.rkt")
+ (all-from-out "../env/runtime.rkt")
+ (all-from-out "../syntax/quote.rkt")
  (all-from-out "computation.rkt")
  (all-from-out "env-ops.rkt")
  (all-from-out "forms.rkt")

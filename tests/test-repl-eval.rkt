@@ -272,7 +272,7 @@
   (check-equal? (runtime-env-cwd (session-runtime-env sess1)) "/tmp")
   (check-equal? (get-output-string err) ""))
 
-(test-case "shell-parse builds lazy shell computations usable from define-sh"
+(test-case "sh-parse builds lazy shell computations usable from define-sh"
   (define cfg0 default-config-env)
   (define rt0 (initial-runtime-env #:cwd "/tmp"
                                    #:env (hash "PATH" "/bin")))
@@ -281,13 +281,13 @@
   ;; Direct repl value is a lazy computation; sh-run executes it.
   (define-values (_cfg-v _rt-v status-v values-v _fx-v out-v err-v)
     (capture-eval cfg0 rt0 rctx
-                  "(define a (shell-parse \"echo hello\"))\n(sh-run a)"))
+                  "(define a (sh-parse \"echo hello\"))\n(sh-run a)"))
   (check-equal? status-v 0)
   (check-equal? err-v "")
   (check-equal? out-v "hello\n")
   (check-equal? values-v (list (void) 0))
 
-  ;; Zero-param define-sh shorthand accepts shell-parse directly, and the
+  ;; Zero-param define-sh shorthand accepts sh-parse directly, and the
   ;; resulting definition is separately bindable to a shell command name.
   (define out (open-output-string))
   (define err (open-output-string))
@@ -295,7 +295,7 @@
   (define-values (cfg1 rt1 status1 _values1 _fx1)
     (eval-repl-source
      cfg0 rt0 rctx
-     "(define-sh lscat (shell-parse \"echo ok\"))\n(bind-shell-command \"lscat\" lscat)"
+     "(define-sh lscat (sh-parse \"echo ok\"))\n(bind-shell-command \"lscat\" lscat)"
      #:io io
      #:host (make-host (λ (_argv _env _cwd _io) 0))))
   (check-equal? status1 0)
@@ -337,14 +337,14 @@
   (check-equal? (get-output-string err4) "")
   (check-equal? (get-output-string out4) "ok\n"))
 
-(test-case "shell-parse formats ~a placeholders from extra arguments in order"
+(test-case "sh-parse formats ~a placeholders from extra arguments in order"
   (define cfg0 default-config-env)
   (define rt0 (initial-runtime-env #:cwd "/tmp"
                                    #:env (hash "PATH" "/bin")))
   (define rctx (make-racket-context))
   (define-values (cfg1 _rt1 status1 _values1 _fx1 _out1 err1)
     (capture-eval cfg0 rt0 rctx
-                  "(define-sh (say who) (shell-parse \"echo hello ~a\" who))\n(bind-shell-command \"say\" say)"))
+                  "(define-sh (say who) (sh-parse \"echo hello ~a\" who))\n(bind-shell-command \"say\" say)"))
   (check-equal? status1 0)
   (check-equal? err1 "")
   ;; repl call with a parameter
@@ -367,33 +367,99 @@
   ;; multiple ~a placeholders bind positionally like Racket format
   (define-values (_c4 _r4 st4 _vals4 _fx4 out4 err4)
     (capture-eval cfg1 rt0 rctx
-                  "(sh-run (shell-parse \"echo ~a-~a\" \"left\" 42))"))
+                  "(sh-run (sh-parse \"echo ~a-~a\" \"left\" 42))"))
   (check-equal? st4 0)
   (check-equal? err4 "")
   (check-equal? out4 "left-42\n"))
 
-(test-case "shell-parse is pure and uses the implemented syntax subset"
+(test-case "sh-parse is pure and uses the implemented syntax subset"
   (define rt0 (initial-runtime-env #:cwd "/tmp" #:env (hash "PATH" "/bin")))
   (define rctx (make-racket-context))
 
-  (check-true (list? (shell-parse-ast "echo $'x'")))
+  (check-true (list? (sh-parse-ast "echo $'x'")))
   (define-values (_c1 _r1 st1 _vals1 _fx1 out1 err1)
     (capture-eval default-config-env rt0 rctx
-                  "(sh-run (shell-parse \"echo $'x'\"))"))
+                  "(sh-run (sh-parse \"echo $'x'\"))"))
   (check-equal? st1 0)
   (check-equal? err1 "")
   (check-equal? out1 "x\n")
 
   ;; Unimplemented syntax fails at parse time, not at execution.
-  (check-exn exn:fail? (λ () (shell-parse-ast "echo ${x/a/b}")))
-  (check-exn exn:fail? (λ () (shell-parse "echo ${x/a/b}")))
+  (check-exn exn:fail? (λ () (sh-parse-ast "echo ${x/a/b}")))
+  (check-exn exn:fail? (λ () (sh-parse "echo ${x/a/b}")))
 
   (define-values (_c2 _r2 st2 _vals2 _fx2 out2 err2)
     (capture-eval default-config-env rt0 rctx
-                  "(sh-run (shell-parse \"echo ~a\" \"ok\"))"))
+                  "(sh-run (sh-parse \"echo ~a\" \"ok\"))"))
   (check-equal? st2 0)
   (check-equal? err2 "")
   (check-equal? out2 "ok\n"))
+
+(test-case "documented snapshot/diff/runtime/sh-def-value APIs are reachable in repl"
+  (define rt0 (initial-runtime-env #:cwd "/tmp" #:env (hash)))
+  (define rctx (make-racket-context))
+  (define-values (_cfg _rt status values _fx _out err)
+    (capture-eval
+     default-config-env rt0 rctx
+     (string-append
+      "(define v (define-sh (tmp x) (sh-cmd \"echo\" x)))\n"
+      "(define cfg (env-config (env-empty)))\n"
+      "(define snap (config-env-snapshot cfg))\n"
+      "(define restored (config-env-from-snapshot snap))\n"
+      "(list (sh-def-value? v)\n"
+      "      (string? (config-env-digest restored))\n"
+      "      (config-env=? cfg restored)\n"
+      "      (config-diff-empty? (config-env-diff cfg restored))\n"
+      "      (runtime-env? (initial-runtime-env))\n"
+      "      (runtime-env-cwd (initial-runtime-env #:cwd \"/tmp\"))\n"
+      "      (string? (sh-quote \"a||b\")))\n")))
+  (check-equal? status 0)
+  (check-equal? err "")
+  (check-equal? (last values)
+                (list #t #t #t #t #t "/tmp" #t)))
+
+(test-case "sh-quote keeps special characters and || as one shell word"
+  (check-equal? (sh-quote "") "''")
+  (check-equal? (sh-quote "plain-1") "plain-1")
+  (check-equal? (sh-quote "a||b") "'a||b'")
+  (check-equal? (sh-quote "a b;$HOME") "'a b;$HOME'")
+  (check-equal? (sh-quote "a'b") "'a'\\''b'")
+  (define cfg0 default-config-env)
+  (define rt0 (initial-runtime-env #:cwd "/tmp" #:env (hash "PATH" "/bin")))
+  (define rctx (make-racket-context))
+  (define-values (cfg1 _rt1 status1 _vals1 _fx1 _out1 err1)
+    (capture-eval
+     cfg0 rt0 rctx
+     "(define-sh (say v) (sh-parse \"echo ~a\" (sh-quote v)))\n(bind-shell-command \"say\" say)"))
+  (check-equal? status1 0)
+  (check-equal? err1 "")
+  ;; The quoted parameter containing || reaches echo as one literal argument
+  ;; instead of turning into a shell OR operator.
+  (define-values (_c2 _r2 st2 _vals2 _fx2 out2 err2)
+    (capture-eval cfg1 rt0 rctx "(sh-run (say \"a||b\"))"))
+  (check-equal? st2 0)
+  (check-equal? err2 "")
+  (check-equal? out2 "a||b\n")
+  ;; Quoting also protects spaces, semicolons and variable markers.
+  (define-values (_c3 _r3 st3 _vals3 _fx3 out3 err3)
+    (capture-eval cfg1 rt0 rctx "(sh-run (say \"x y;$HOME\"))"))
+  (check-equal? st3 0)
+  (check-equal? err3 "")
+  (check-equal? out3 "x y;$HOME\n"))
+
+(test-case "legacy shell-parse aliases remain compatible"
+  (define rt0 (initial-runtime-env #:cwd "/tmp" #:env (hash "PATH" "/bin")))
+  (define rctx (make-racket-context))
+  ;; Direct aliases still exist for existing snapshots/config bodies.
+  (check-true (list? (shell-parse-ast "echo legacy")))
+  (check-true (sh-comp? (shell-parse "echo legacy")))
+  ;; Old repl bodies containing shell-parse still evaluate.
+  (define-values (_c _r st _vals _fx out err)
+    (capture-eval default-config-env rt0 rctx
+                  "(sh-run (shell-parse \"echo legacy\"))"))
+  (check-equal? st 0)
+  (check-equal? err "")
+  (check-equal? out "legacy\n"))
 
 (test-case "sh-pipe is available in repl and pipes stage stdout"
   (define out (open-output-string))
@@ -405,7 +471,7 @@
   (define-values (_cfg _rt status _values _fx)
     (eval-repl-source
      default-config-env rt (make-racket-context)
-     "(sh-run (sh-pipe (sh-cmd \"echo\" \"hello\") (shell-parse \"tr a-z A-Z\")))"
+     "(sh-run (sh-pipe (sh-cmd \"echo\" \"hello\") (sh-parse \"tr a-z A-Z\")))"
      #:io io
      #:host default-host))
   (check-equal? status 0)

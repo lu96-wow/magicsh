@@ -79,4 +79,4 @@
   (raise (shell-incomplete msg (current-continuation-marks))))
 
 (define (parse-error msg)
-  (error 'shell-parse "~a" msg))
+  (error 'sh-parse "~a" msg))

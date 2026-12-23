@@ -152,6 +152,33 @@
                (string-join (builtin-doc-lines 'echo) "\n")
                "single spaces")))
 
+(test-case "API docs follow Racket-style sections and include worked examples"
+  (define (lines-of name) (string-join (repl-builtin-doc-lines name) "\n"))
+  ;; Public API entries use Signature / Contract + Documentation like Racket docs.
+  (for ([name '("define-sh" "bind-shell-command" "sh-cmd" "sh-parse"
+                "sh-quote" "sh-run" "env-add" "env-use" "config-env-snapshot"
+                "sh-def-value")])
+    (define text (lines-of name))
+    (check-true (string-contains? text section-contract))
+    (check-true (string-contains? text section-docs))
+    (check-false (string-contains? text "── Description ──")))
+  ;; Complex cooperating APIs carry built-in examples and see-also links.
+  (for ([name '("define-sh" "sh-parse" "sh-quote" "sh-run" "env-add"
+                "env-use" "env-define-sh" "sh-def-value")])
+    (define text (lines-of name))
+    (check-true (string-contains? text section-examples))
+    (check-true (string-contains? text section-see-also)))
+  ;; Builtins use Usage + Documentation in the same general doc layout.
+  (define echo-text (string-join (builtin-doc-lines 'echo) "\n"))
+  (check-true (string-contains? echo-text section-usage))
+  (check-true (string-contains? echo-text section-docs))
+  ;; Project topic pages also expose examples for working configurations.
+  (define env-topic (string-join (project-topic-doc-lines "magicsh-env") "\n"))
+  (check-true (string-contains? env-topic section-examples))
+  (define startup-topic
+    (string-join (project-topic-doc-lines "magicsh-startup") "\n"))
+  (check-true (string-contains? startup-topic section-examples)))
+
 (test-case "project docs are separate from Racket docs lookup"
   ;; Shell project entities resolve locally through project docs.
   (define t-type (docs-target-at 'shell "type ls" 2 default-config-env '()))
@@ -172,6 +199,11 @@
                "Right-biased overlay"))
   (define t-sh-and (docs-target-at 'repl "(sh-and a b)" 3 default-config-env '()))
   (check-equal? (doc-target-kind t-sh-and) 'repl-builtin)
+  (define t-parse (docs-target-at 'repl "(sh-parse \"echo hi\")" 3 default-config-env '()))
+  (check-equal? (doc-target-kind t-parse) 'repl-builtin)
+  (check-true (string-contains?
+               (string-join (doc-target-local-lines t-parse) "\n")
+               "(sh-parse source arg ...)"))
   (define t-racket (docs-target-at 'repl "(string-append a b)" 3 default-config-env '()))
   (check-equal? (doc-target-kind t-racket) 'racket-library)
   (check-false (doc-target-local-lines t-racket)))
@@ -554,7 +586,7 @@
   (check-equal? (input-view-text (ui-state-input st7)) "")
   (check-not-false (member (list 'run-source "echo hi") (log-items log))))
 
-(test-case "opening/focusing docs closes transient completion key owner"
+(test-case "opening docs closes transient completion; focus movement keeps it"
   ;; Case 1: completion is open when C-x d opens docs -> completion closes.
   (define-values (st0 ctx log)
     (make-test-ui default-display-profile #:rows 20 #:cols 60))
@@ -574,7 +606,8 @@
   (check-not-false (member (list 'run-source "ec") (log-items log)))
 
   ;; Case 2: docs already open, completion opens on input, then C-down focuses
-  ;; docs -> completion is closed before focus lands on docs.
+  ;; docs -> the completion window stays visible; focus movement never closes
+  ;; bottom windows.
   (define-values (st0b ctxb _logb)
     (make-test-ui default-display-profile #:rows 20 #:cols 60))
   (define st1b (type-text st0b ctxb "echo"))
@@ -585,11 +618,23 @@
   (check-true (ui-completion-open? st3b))
   (define-values (st4b ctx4b _e4b) (press st3b ctx2b 'down ctrl-mods))
   (check-equal? (ui-state-focus-id st4b) 'docs)
-  (check-false (ui-completion-open? st4b))
-  (define-values (st5b ctx5b _e5b) (press st4b ctx4b 'up ctrl-mods))
-  (check-equal? (ui-state-focus-id st5b) 'input)
-  (define-values (st6b _c6b _e6b) (press st5b ctx5b 'enter no-mods))
-  (check-equal? (input-view-text (ui-state-input st6b)) ""))
+  (check-true (ui-completion-open? st4b))
+  (check-true (window-visible?
+               (bottom-stack-ref (ui-state-stack st4b) 'completion)))
+  ;; While docs is focused completion does not steal its keys (Tab would move
+  ;; the completion selection if it still owned the key).
+  (define idx-before (completion-state-index (ui-state-completion st4b)))
+  (define-values (st4c _c4c _e4c) (press st4b ctx4b 'tab no-mods))
+  (check-equal? (ui-state-focus-id st4c) 'docs)
+  (check-equal? (completion-state-index (ui-state-completion st4c)) idx-before)
+  ;; C-down keeps cycling through visible windows with completion still open.
+  (define-values (st4d ctx4d _e4d) (press st4c ctx4b 'down ctrl-mods))
+  (check-equal? (ui-state-focus-id st4d) 'completion)
+  (check-true (ui-completion-open? st4d))
+  (define-values (st5b ctx5b _e5b) (press st3b ctx2b 'down ctrl-mods))
+  (define-values (st5c ctx5c _e5c) (press st5b ctx5b 'up ctrl-mods))
+  (check-equal? (ui-state-focus-id st5c) 'input)
+  (check-true (ui-completion-open? st5c)))
 
 
 (test-case "docs state transitions preserve session and input cursor state"

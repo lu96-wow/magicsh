@@ -357,12 +357,14 @@ repl 侧可用 API（`exec/api.rkt` 聚合导出）：
 
 - 计算构造器：`sh-cmd` / `sh-seq` / `sh-and` / `sh-or` / `sh-not` / `sh-subshell` /
   `sh-group` / `sh-pipe`；
-- 解析桥：`(shell-parse "...")` 把 shell 源码解析成 lazy `sh-comp`（支持 `~a` 参数替换）；
+- 解析桥：`(sh-parse "...")` 把 shell 源码解析成 lazy `sh-comp`（支持 `~a` 参数替换）；
+- 参数引用：`(sh-quote STRING)` 把任意字符串转成单个安全 shell word（`||`/空格/引号/`$` 等保持字面量），与 `sh-parse` 配合；
+- 快照/差异与运行态只读数据：`config-env-snapshot` / `config-env-from-snapshot` / `config-env-diff` / `config-env-digest` / `config-env=?`、`runtime-env` 纯类型/选择器、`sh-def-value?` 均随 `exec/api.rkt` + `repl/api.rkt` 暴露给 repl 表达式；
 - 环境对象：`(current-env)` / `env-empty` / `env-default` / `env-add` (右优先 overlay) /
   `load-env` / `save-env` / `env-use` / `env-ref*` / `env-set-*`；
 - 检查打印：`env-print` / `print-env` / `env->lines`（`exec/inspect.rkt`）。
 
-### 5.3 repl 形式边界：必要原生形式 vs shell-parse 桥接
+### 5.3 repl 形式边界：必要原生形式 vs sh-parse 桥接
 
 repl 侧不再追求“所有 POSIX 语法都有原生 repl 构造器”，而是分成三类：
 
@@ -373,10 +375,10 @@ repl 侧不再追求“所有 POSIX 语法都有原生 repl 构造器”，而�
 | 计算/组合原语 | `sh-cmd` / `sh-cmd*` / `sh-seq` / `sh-and` / `sh-or` / `sh-not` / `sh-subshell` / `sh-group` / `sh-pipe` / `sh-bind` | 它们是统一运行时形式 `sh-comp` 的构造器；需要一等值、Racket 互操作、status/ctx 线程化和可组合的 `composition` payload |
 | Racket 控制流与值层 | `if` / `cond` / `case` / `let` / `lambda` / `apply` / `match` / 普通 Racket 函数 | repl 的核心价值；shell 控制流语义通过 `sh-bind`/`sh-run` 组合，不再造 `sh-if`/`sh-for` |
 | 环境/配置/命令模型 | `define-sh` / `bind-shell-command` / `unbind-shell-command`、`env-*`（`current-env` / `env-empty` / `env-add` / `env-sub` / `env-ref*` / `env-set-*`）、`load-env` / `save-env` / `env-use`、`config-env-*`、`command-spec` 构造器、`env-print`/`print-env` | 快照/overlay/diff/查询/序列化；定义与 shell 绑定分离；没有 shell 语法等价物，且必须保持纯配置语义 |
-| 执行/语法边界 | `sh-run` / `sh-run/string`、`shell-parse` / `shell-parse-ast` | 显式执行边界；把完整 shell surface syntax 桥接成 `sh-comp`/AST |
+| 执行/语法边界 | `sh-run` / `sh-run/string`、`sh-parse` / `sh-parse-ast` | 显式执行边界；把完整 shell surface syntax 桥接成 `sh-comp`/AST |
 | Racket 侧环境 | `require` / 普通 `define` / namespace API | 属于 `racket-context`，不参与 shell 快照；shell 命令可运行时引用 |
 
-**B. 交给 shell surface / `shell-parse`，不新增 repl 构造器**
+**B. 交给 shell surface / `sh-parse`，不新增 repl 构造器**
 
 - 重定向：`>` `>>` `<` `<>` `>&` `<&` `&>` `&>>` `>|`、任意 fd 重定向、动态 fd 目标；
 - heredoc / here-string：`<<` `<<-` `<<<`；
@@ -384,17 +386,17 @@ repl 侧不再追求“所有 POSIX 语法都有原生 repl 构造器”，而�
 - 赋值（独立赋值、`FOO=bar cmd` 前缀赋值）、算术命令 `((...))` / `for ((...))`；
 - shell 控制流语法：`if/elif/else/fi`、`for`、`while/until`、`case/esac`、shell 函数定义语法；
 - shell word 语法：`${...}` 参数展开、`$()`/反引号、glob、tilde、IFS 字段切分、quote removal；
-- shell builtin 调用（`export`/`unset`/`set`/`trap`/`alias`/`read`/`printf`/`cd`…）：用 `sh-cmd` 或 `shell-parse`；配置状态修改优先用 `env-*`/builtin 语义；
+- shell builtin 调用（`export`/`unset`/`set`/`trap`/`alias`/`read`/`printf`/`cd`…）：用 `sh-cmd` 或 `sh-parse`；配置状态修改优先用 `env-*`/builtin 语义；
 - 非目标扩展：`[[...]]`、数组、brace expansion、进程替换、coproc、zsh 扩展。
 
-这些能力需要时写 `(shell-parse "...")`，或使用内部 AST / canonical sexpr IR（`shell-parse-ast` + `ast->sexpr`）供序列化、快照和显示使用；不把它们提升为公开的 `sh-redir`/`sh-if`/`sh-case`/`sh-heredoc` 等 DSL，避免维护第二套解释器和语义漂移。
+这些能力需要时写 `(sh-parse "...")`，或使用内部 AST / canonical sexpr IR（`sh-parse-ast` + `ast->sexpr`）供序列化、快照和显示使用；不把它们提升为公开的 `sh-redir`/`sh-if`/`sh-case`/`sh-heredoc` 等 DSL，避免维护第二套解释器和语义漂移。
 
 **解析边界与语法子集**
 
-- `shell-parse` / `shell-parse-ast` 是**纯语法边界**：不读取 `config-env` / `runtime-env` / aliases / cwd / shell options，也不做变量或命令解析；它不应该变成 `shell-parse-env`。
+- `sh-parse` / `sh-parse-ast` 是**纯语法边界**：不读取 `config-env` / `runtime-env` / aliases / cwd / shell options，也不做变量或命令解析；它不应该变成 `sh-parse-env`。
 - 没有运行期 dialect/profile 切换，也不在 parser 里维护“允许/拒绝列表”：parser 只识别当前已经实现的语法子集，未实现的语法自然解析失败；已支持范围与架构偏差见 §11。
 - 命令绑定、函数、alias、变量/IFS/glob/cwd/`set -u`/`set -f` 等都属于**执行期**语义，由 `sh-ctx` 的 invoker/source-runner/expand 在执行 `sh-comp` 时读取当前环境；解析期冻结它们会破坏动态重定义、快照可移植性和 compilation cache（cache key 不应包含 env）。
-- 若需要“带环境的解析/校验/展开”，应作为独立的诊断或展开 API（基于 `sh-ctx`），不要混进 parser；`shell-parse` 只负责 source -> AST -> `sh-comp`。
+- 若需要“带环境的解析/校验/展开”，应作为独立的诊断或展开 API（基于 `sh-ctx`），不要混进 parser；`sh-parse` 只负责 source -> AST -> `sh-comp`。
 
 **C. 判断规则**
 
@@ -405,9 +407,9 @@ repl 侧不再追求“所有 POSIX 语法都有原生 repl 构造器”，而�
 3. 必须作为可序列化、无需字符串转义的结构化 payload（`composition`、`command-spec`）；
 4. 需要显式区分定义/绑定/配置/执行边界。
 
-否则优先：**shell 语法用 `shell-parse`，已确定的 argv 用 `sh-cmd`，控制流用 Racket，配置用 `env-*`。**
+否则优先：**shell 语法用 `sh-parse`（参数值先 `sh-quote`），已确定的 argv 用 `sh-cmd`，控制流用 Racket，配置用 `env-*`。**
 
-> 注：`shell-parse` 是语法桥，不是“第二套执行器”；`ast->sexpr` 是序列化 IR，不是用户手写 DSL。
+> 注：`sh-parse` 是语法桥，不是“第二套执行器”；`ast->sexpr` 是序列化 IR，不是用户手写 DSL。
 
 ### 5.4 编译与分发
 
@@ -609,9 +611,9 @@ tui-loop (唯一 host loop):
 | `magicsh/completion/` | 函数式补全核心/provider：request/candidate/result + 组合代数、上下文、shell/repl providers |
 | `magicsh/ui/apps/` | completion / docs / notices 应用 |
 | `magicsh/docs/` | 文档领域：target/model/text/man/racket-docs/doc-html/service/protocol/async/helper-main（command-docs 仅兼容 re-export） |
-| `magicsh/project-docs/` | 项目文档（与 Racket 语法/文档查找分离）：catalog（内置 builtin/repl API/项目主题，全英文）+ source（command-spec/项目主题查找） |
+| `magicsh/project-docs/` | 项目文档（与 Racket 语法/文档查找分离）：catalog（内置 builtin/repl API/项目主题，Racket 风格 Signature/Contract + Documentation + Examples/See Also，全英文）+ source（command-spec/项目主题查找） |
 | `magicsh/output/` | display-host + 唯一 ANSI sink |
-| `magicsh/app/` | boot/repl-runner/startup-config/tui-loop/session-capabilities/lease-runtime/docs-runtime/snapshot-ops/input-pump/signal-support |
+| `magicsh/app/` | boot/repl-runner/startup-check/startup-config/tui-loop/session-capabilities/lease-runtime/docs-runtime/snapshot-ops/input-pump/signal-support |
 
 ---
 

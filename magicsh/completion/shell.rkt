@@ -21,6 +21,7 @@
          "../env/command-spec.rkt"
          "../exec/lookup.rkt"
          "../posix/alias.rkt"
+         "../syntax/quote.rkt"
          "../session.rkt"
          "core.rkt"
          "context.rkt")
@@ -173,11 +174,9 @@
 
 ;; ── file/dir provider ─────────────────────────────────────────────────
 
-(define (shell-quote-word s)
-  (cond
-    [(string=? s "") "''"]
-    [(regexp-match? #px"^[A-Za-z0-9_./:=+,@%-]+$" s) s]
-    [else (string-append "'" (string-replace s "'" "'\\''") "'")]))
+;; Compatibility name for completion's historical export; canonical helper is
+;; sh-quote in syntax/quote.rkt.
+(define shell-quote-word sh-quote)
 
 (define (last-slash-index s)
   (let loop ([i (sub1 (string-length s))])

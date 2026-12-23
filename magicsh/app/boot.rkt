@@ -9,11 +9,20 @@
 (require "../tty/terminal.rkt"
          "../os/linux/signal.rkt"
          "../os/signals.rkt"
+         "startup-check.rkt"
          "repl-runner.rkt")
 
 (provide run!)
 
+(define (ensure-supported-os!)
+  (define c (check-os))
+  (when (startup-check-error? c)
+    (displayln (format-startup-check-line c) (current-error-port))
+    (flush-output (current-error-port))
+    (exit 1)))
+
 (define (run!)
+  (ensure-supported-os!)
   (void (install-signal-policy!))
   (define term (terminal-open!))
   (define final-code

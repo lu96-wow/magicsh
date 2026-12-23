@@ -182,7 +182,7 @@
   (or (racket-context-cache-ref rctx cache-key #f)
       (let* ([ns (racket-context-namespace rctx)]
              [expr (cond
-                     [(string? payload) `(shell-parse ,payload)]
+                     [(string? payload) `(sh-parse ,payload)]
                      [else payload])]
              [value (with-handlers
                         ([exn:fail?
