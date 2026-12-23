@@ -1,16 +1,11 @@
 # magicsh 架构设计
 
-> 本文按**当前实际代码**整理，而不是最初讨论稿。
-> 文档分工：
-> - 根目录 [`DESIGN.md`](DESIGN.md)：最初的双环境/可快照配置/显示面设计讨论稿。
-> - [`rebuild/README.md`](rebuild/README.md)：实现进度与详细功能清单（最权威的现状说明）。
-> - [`rebuild/DISPLAY.md`](rebuild/DISPLAY.md)：UI 函数式核心与宿主边界设计。
-> - 本文：把这些串成一张完整的架构图，并标出模块职责、关键不变量和扩展点。
+> 本文是项目唯一的架构文档，按**当前实际代码**整理，而不是最初讨论稿。
+> 功能清单与用法见 [`README.md`](README.md)。
 >
-> 仓库目录：
-> - `rebuild/`：当前实现（168 个 Racket 模块 ≈ 3.5 万行，含 213 个单元测试）。
-> - `history/`：重构前的旧实现，仅作参考。
-> - `refs/zsh/`：zsh 源码/补全脚本参考，不参与构建。
+> 仓库布局：
+> - 根目录：当前实现（168 个 Racket 模块 ≈ 3.5 万行，含 213 个单元测试）。
+> - `magicsh/`：按层组织的模块；`tests/`：单元测试；`repl.rkt`：交互 TUI 入口。
 
 ---
 
@@ -18,7 +13,7 @@
 
 magicsh 是一个**交互式 shell + 可编程 s-expression 环境 + 自绘 TUI**：
 
-- 支持一个明确的 shell 语法子集（已实现的 POSIX 核心 + 已实现扩展；见 [`rebuild/SUBSET.md`](rebuild/SUBSET.md)）；
+- 支持一个明确的 shell 语法子集（已实现的 POSIX 核心 + 已实现扩展；见 §11）；
 - 支持在同一会话里用 s-expression 定义命令、绑定命令名、操作环境快照；
 - 把「哪些东西属于可快照配置、哪些属于运行时会话、哪些属于 Racket 代码环境」严格分开；
 - UI 是一个纯函数式主屏 TUI（输入区 + 可堆叠底部窗口：补全/文档/notices），
@@ -41,6 +36,37 @@ UI
   + ui-render         （纯函数：state, context -> screen）
   + output host/sink  （screen diff -> op IR -> ANSI bytes）
 ```
+
+---
+
+## 关键架构总览（必读）
+
+magicsh 的实现重点收敛在三条边界上，后续所有模块都围绕它们组织：
+
+1. **信号 / 进程边界（§6）**
+   - 主进程只通过 Linux `signalfd` 接收 SIGHUP/SIGINT/SIGQUIT/SIGTERM/SIGCHLD；
+     所有主进程线程保持这些信号 blocked。
+   - 禁止使用 Racket `subprocess` / signal handler；所有子进程经
+     `os/linux/child-manager.rkt` 统一登记，显式 per-pid `waitpid`，
+     status 只由唯一 owner 消费。
+   - 前台命令通过 `tty/lease.rkt` 的 lease 做 cooked/raw 交接；可能阻塞或
+     使用第三方进程/线程的能力（如 docs）放到独立 helper OS 进程。
+2. **UI 边界（§8）**
+   - 状态是不可变数据（`ui-state` / `input-view` / `editor-state`）；
+   - 领域操作是显式函数 API（`ui-handle-key` / `ui-submit` / ...）；
+   - 宿主能力通过 `ui-capabilities` 函数 bundle 注入，没有通用 event/effect
+     协议或解释器；
+   - `ui-render` 是纯函数 `(state, context) -> screen`，ANSI 字节只在
+     `output/sink.rkt` 产生。
+3. **repl / shell 分离设计（§4、§5）**
+   - shell 表面语法 → AST → `sh-comp` 执行；repl 负责 `define-sh` /
+     `bind-shell-command` / `require` / Racket eval / 环境快照 API；
+   - `define-sh` 写 `command-defs` 并返回 `sh-def-value` 句柄；
+     `bind-shell-command` 只接收该句柄写 `shell-bindings`；
+   - `config-env`（可快照配置）、`runtime-env`（会话运行态）、
+     `racket-context`（Racket namespace/缓存）、`host+io`（宿主边界）严格分离；
+   - 命令参数由 `env/arg-spec.rkt` 做声明式绑定（选项/位置参数 + 类型转换），
+     编译结果缓存进 `racket-context`，不进快照。
 
 ---
 
@@ -366,7 +392,7 @@ repl 侧不再追求“所有 POSIX 语法都有原生 repl 构造器”，而�
 **解析边界与语法子集**
 
 - `shell-parse` / `shell-parse-ast` 是**纯语法边界**：不读取 `config-env` / `runtime-env` / aliases / cwd / shell options，也不做变量或命令解析；它不应该变成 `shell-parse-env`。
-- 没有运行期 dialect/profile 切换，也不在 parser 里维护“允许/拒绝列表”：parser 只识别当前已经实现的语法子集，未实现的语法自然解析失败；已支持范围与架构偏差见 [`rebuild/SUBSET.md`](rebuild/SUBSET.md)。
+- 没有运行期 dialect/profile 切换，也不在 parser 里维护“允许/拒绝列表”：parser 只识别当前已经实现的语法子集，未实现的语法自然解析失败；已支持范围与架构偏差见 §11。
 - 命令绑定、函数、alias、变量/IFS/glob/cwd/`set -u`/`set -f` 等都属于**执行期**语义，由 `sh-ctx` 的 invoker/source-runner/expand 在执行 `sh-comp` 时读取当前环境；解析期冻结它们会破坏动态重定义、快照可移植性和 compilation cache（cache key 不应包含 env）。
 - 若需要“带环境的解析/校验/展开”，应作为独立的诊断或展开 API（基于 `sh-ctx`），不要混进 parser；`shell-parse` 只负责 source -> AST -> `sh-comp`。
 
@@ -444,7 +470,7 @@ default-config-env ──overlay──▶ project config ──overlay──▶ 
   继承 env、`$?`、args、jobs、Racket namespace。
 - snapshot 只含可序列化数据：`command-spec` 源码/AST、vars/exports/options/meta；
   旧版本 IR 兼容由 `ast/io.rkt` 的 `(ir (version N) ...)` 包装处理。
-- 语法没有运行期 profile：parser 只接受已实现的语法子集，未实现语法在解析阶段失败；能力清单与已知架构偏差见 [`rebuild/SUBSET.md`](rebuild/SUBSET.md)。
+- 语法没有运行期 profile：parser 只接受已实现的语法子集，未实现语法在解析阶段失败；能力清单与已知架构偏差见 §11。
 
 ---
 
@@ -531,7 +557,7 @@ output/sink.rkt : ops->bytes / write-ops!  （唯一 op IR -> ANSI 字节点）
 | 应用 | meta key | 默认可见性 | 特殊点 |
 |---|---|---|---|
 | completion | `'completion` | 输入补全时 | `completion/core` 的 provider 代数生成候选（shell：bindings/alias/keyword/PATH/变量/文件；repl：namespace/requires/当前输入/模块路径）；shell 仅 Tab 触发，repl 600ms debounce 自动触发（输入时旧 timer token 失效）；首项为当前 prefix 本身（接受即保留输入）、候选投影到 editor、`show-cursor?=#f`；窗口聚焦时抢 `Up/Down/Tab/Enter/Esc/C-g`，`C-o` 聚焦 |
-| docs | `'docs` | 显式打开 | `C-d` 唤出/关闭，`C-x d` 查询光标处词/前缀；本地文档 + 独立 helper 进程异步查 man/Racket 文档；`C-Up/C-Down` 聚焦，历史/锁定键 |
+| docs | `'docs` | 显式打开 | `C-d` 唤出/关闭，`C-x d` 查询光标处词/前缀；项目文档（`project-docs/`：builtin/sh-def/项目 repl API/主题页，全英文统一文本）与 Racket 文档（`racket/docs-source.rkt`）分开查找，外部 man 与 Racket 库文档由独立 helper 进程异步查；`C-Up/C-Down` 聚焦，历史/锁定键 |
 | notices | `'notices` | 有 notice/error 行才显示 | 高度上限 6 行保留最新行，error/warning 用 error face；清空即隐藏；`C-g`/`Esc` 关闭 |
 
 通用关窗 `C-w d`；焦点切换 `C-Up`/`C-Down` 按 input → 底部 stack 顺序循环。
@@ -572,7 +598,7 @@ tui-loop (唯一 host loop):
 | `magicsh/env/` | config-env / command-spec / arg-spec / runtime-env / shell-state / fd / effective / diff / snapshot / default |
 | `magicsh/exec/` | 执行边界：context/computation/transform/compile/expand/pipeline/process-pipeline/runner/builtins/api/inspect |
 | `magicsh/repl/` | repl 求值器（define-sh/bind/require 记录/Racket eval） |
-| `magicsh/racket/` | Racket 侧环境与工具：context/source 分析/完成/文档/模块索引 |
+| `magicsh/racket/` | Racket 侧环境与工具：context/source 分析/完成/文档（docs-source）/模块索引 |
 | `magicsh/jobs/` | job 表/回收/选择/操作/异步 notices |
 | `magicsh/os/` | process-ops 能力 bundle、signals、Linux FFI（process/signal/fd/termios/child-manager/helper-process） |
 | `magicsh/tty/` | main-screen 终端生命周期、foreground lease、DSR cursor query |
@@ -582,7 +608,8 @@ tui-loop (唯一 host loop):
 | `magicsh/ui/profile/` | display-profile 与解析 |
 | `magicsh/completion/` | 函数式补全核心/provider：request/candidate/result + 组合代数、上下文、shell/repl providers |
 | `magicsh/ui/apps/` | completion / docs / notices 应用 |
-| `magicsh/docs/` | 文档领域：target/model/command-docs/man/racket-docs/doc-html/service/protocol/async/helper-main |
+| `magicsh/docs/` | 文档领域：target/model/text/man/racket-docs/doc-html/service/protocol/async/helper-main（command-docs 仅兼容 re-export） |
+| `magicsh/project-docs/` | 项目文档（与 Racket 语法/文档查找分离）：catalog（内置 builtin/repl API/项目主题，全英文）+ source（command-spec/项目主题查找） |
 | `magicsh/output/` | display-host + 唯一 ANSI sink |
 | `magicsh/app/` | boot/repl-runner/startup-config/tui-loop/session-capabilities/lease-runtime/docs-runtime/snapshot-ops/input-pump/signal-support |
 
@@ -621,7 +648,7 @@ tui-loop (唯一 host loop):
 ## 11. shell 语法子集与 POSIX 能力边界
 
 > 当前没有运行期 posix/magicsh profile 切换：parser 只接受已实现的语法子集，
-> 未实现语法自然解析失败。完整、可维护的能力清单见 [`rebuild/SUBSET.md`](rebuild/SUBSET.md)。
+> 未实现语法自然解析失败。完整、可维护的能力清单见 §11.1 / §11.2。
 
 ### 11.1 当前已实现子集
 
@@ -671,7 +698,6 @@ tui-loop (唯一 host loop):
 ## 12. 构建与测试
 
 ```bash
-cd rebuild
 make compile   # raco make demo.rkt repl.rkt magicsh/docs/helper-main.rkt
 make test      # compile + raco test tests
 make run       # 架构演示

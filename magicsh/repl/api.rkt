@@ -1,0 +1,108 @@
+#lang racket
+
+;;; magicsh/repl/api.rkt - repl definition/binding forms
+;;;
+;;; Loaded into the session namespace alongside exec/api.rkt so these are real
+;;; Racket bindings that can be used in any expression position:
+;;;
+;;;   (define-sh (name param ...) body ...)   ; returns sh-def-value
+;;;   (define-sh name body ...)               ; zero-param shorthand
+;;;   (define-sh name (lambda (params ...) body ...))
+;;;
+;;;   (bind-shell-command "shell-name" def-value)
+;;;   (unbind-shell-command "shell-name")
+;;;
+;;; `define-sh` writes the definition into config-env.command-defs, binds the
+;;; repl name to a callable sh-def-value handle, and returns that handle.
+;;; `bind-shell-command` consumes the handle directly:
+;;;
+;;;   (define greet (define-sh (greet who) (sh-cmd "echo" who)))
+;;;   (bind-shell-command "greet-who" greet)
+;;;
+;;; It accepts only the sh-def-value returned by define-sh.
+
+(require racket/list
+         "../env/command-spec.rkt"
+         "../env/config.rkt"
+         "../env/arg-spec.rkt"
+         "../racket/context.rkt"
+         "../exec/compile.rkt"
+         "../exec/session-hook.rkt"
+         "value.rkt")
+
+(provide
+ define-sh
+ bind-shell-command
+ unbind-shell-command)
+
+(define (normalize-define-sh header body)
+  (cond
+    ;; (define-sh (name param ...) body ...)
+    [(and (pair? header)
+          (symbol? (car header))
+          (andmap param-decl? (cdr header)))
+     (values header body)]
+    ;; (define-sh name (lambda (param ...) body ...))
+    [(and (symbol? header)
+          (= (length body) 1)
+          (let ([lam (car body)])
+            (and (pair? lam)
+                 (eq? (car lam) 'lambda)
+                 (pair? (cdr lam))
+                 (list? (cadr lam))
+                 (andmap param-decl? (cadr lam)))))
+     (define lam (car body))
+     (values (cons header (cadr lam)) (cddr lam))]
+    ;; (define-sh name body ...) : zero-parameter shorthand
+    [(symbol? header)
+     (values (cons header '()) body)]
+    [else
+     (error 'define-sh
+            "expected (define-sh (name params ...) body ...), (define-sh name body ...), or (define-sh name (lambda (params ...) body ...)); got header: ~s"
+            header)]))
+
+;; Called by the define-sh syntax macro with quoted header/body datums.
+(define (%repl-define-sh-form header body)
+  (define-values (full-header body*) (normalize-define-sh header body))
+  (define name (if (symbol? full-header) full-header (car full-header)))
+  (define-values (cfg _rt rctx) (call-env-hook))
+  (define cfg1 (apply config-env-define-sh cfg full-header body*))
+  (define spec (config-env-def cfg1 name))
+  ;; Compile before committing so invalid parameter declarations do not
+  ;; partially update the session config.
+  (define proc (compile-sh-def-proc (command-spec-payload spec) rctx))
+  (call-config-set-hook cfg1)
+  (define value (sh-def-value name spec proc))
+  ;; Bind the repl name to the callable definition handle (like define).
+  (namespace-set-variable-value! name value #f (current-namespace))
+  (call-effect-hook 'config/define-sh name)
+  value)
+
+(define-syntax define-sh
+  (syntax-rules ()
+    [(_ header body ...)
+     (%repl-define-sh-form (quote header) (quote (body ...)))]))
+
+(define (bind-shell-command name target)
+  (unless (string? name)
+    (error 'bind-shell-command
+           "expected shell command name string, got: ~s" name))
+  (unless (sh-def-value? target)
+    (error 'bind-shell-command
+           "expected the value returned by define-sh, got: ~s" target))
+  (define cfg-target (def-ref (sh-def-value-name target)))
+  (define-values (cfg _rt _rctx) (call-env-hook))
+  (define cfg1 (config-env-bind-shell-command cfg name cfg-target))
+  (call-config-set-hook cfg1)
+  (call-effect-hook 'config/bind-shell-command name)
+  (void))
+
+(define (unbind-shell-command name)
+  (unless (string? name)
+    (error 'unbind-shell-command
+           "expected shell command name string, got: ~s" name))
+  (define-values (cfg _rt _rctx) (call-env-hook))
+  (define cfg1 (config-env-unbind-shell-command cfg name))
+  (call-config-set-hook cfg1)
+  (call-effect-hook 'config/unbind-shell-command name)
+  (void))
