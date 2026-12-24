@@ -75,19 +75,17 @@
 (define (char-before-point doc pt)
   (define line (point-line pt))
   (define col (point-column pt))
-  (cond
-    [(> col 0)
-     (and (>= line 0)
-          (< line (document-line-count doc))
-          (let ([s (doc-ref doc line)])
-            (and (<= col (string-length s))
-                 (string-ref s (sub1 col)))))]
-    [(> line 0)
-     (and (< (sub1 line) (document-line-count doc))
-          (let* ([s (doc-ref doc (sub1 line))])
-            (and (positive? (string-length s))
-                 (string-ref s (sub1 (string-length s))))))]
-    [else #f]))
+  ;; Do not cross a line boundary: at column 0 the preceding character is a
+  ;; newline, not the last character of the previous line.  Returning that
+  ;; character would make backspace at the start of a line detect a bogus
+  ;; auto-pair (e.g. previous line ending in '(' and this line starting with
+  ;; ')') and delete the newline together with this line's close char.
+  (and (> col 0)
+       (>= line 0)
+       (< line (document-line-count doc))
+       (let ([s (doc-ref doc line)])
+         (and (<= col (string-length s))
+              (string-ref s (sub1 col))))))
 
 ;; The next close char is "owned" when it already matches an opener located
 ;; before the caret.  Reusing it would close the enclosing opener, so a new

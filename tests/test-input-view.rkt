@@ -332,3 +332,14 @@
   (check-equal? (input-view-text (ui-state-input st13)) "\"\"")
   (define st14 (type-text st12 ctx "'"))
   (check-equal? (input-view-text (ui-state-input st14)) "'"))
+
+(test-case "backspace at line start deletes only the newline, not a close char"
+  ;; Previous line ends with '(' and the next line is '))'.  The ')' at
+  ;; column 0 must not be treated as the partner of the previous line's '('.
+  (define-values (st0 ctx _log) (make-test-ui default-display-profile))
+  (define-values (st1 _c1 _e1) (ui-handle-paste st0 ctx "(\n))"))
+  (define-values (st2 _c2 _e2) (ui-handle-key st1 ctx 'home no-mods))
+  (check-equal? (input-view-cursor-point (ui-state-input st2)) (make-point 1 0))
+  (define-values (st3 _c3 _e3) (ui-handle-key st2 ctx 'backspace no-mods))
+  (check-equal? (input-view-text (ui-state-input st3)) "())")
+  (check-equal? (input-view-cursor-point (ui-state-input st3)) (make-point 0 1)))
