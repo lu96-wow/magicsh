@@ -181,6 +181,11 @@
 
 ;; ── projection onto unified bottom window / state ─────────────────────
 
+;; Responsive dock policy: shrink with terminal height (max 40% of rows),
+;; never below one content row + borders, and never above preferred-height.
+(define completion-height-ratio 0.4)
+(define completion-min-height 3)
+
 (define (completion-window-for w cs [settings default-settings])
   (define open? (and (completion-state-open? cs)
                      (pair? (completion-state-candidates cs))))
@@ -237,7 +242,9 @@
         stack
         (make-bottom-layer
          'completion-layer
-         (list (completion-default-window (ui-state-settings st))))
+         (list (completion-default-window (ui-state-settings st)))
+         #:height-ratio completion-height-ratio
+         #:min-height completion-min-height)
         #:position 'bottom))))
 
 (define (ui-state-set-completion st cs)
@@ -255,7 +262,9 @@
          (make-bottom-layer
           'completion-layer
           (list (completion-window-for
-                 (completion-default-window settings) cs settings)))
+                 (completion-default-window settings) cs settings))
+          #:height-ratio completion-height-ratio
+          #:min-height completion-min-height)
          #:position 'bottom)))
   (ui-state-set-stack st stack*))
 

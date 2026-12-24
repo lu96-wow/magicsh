@@ -63,7 +63,8 @@
  ui-state-set-window-text
  ui-state-set-window-visible
  ui-state-set-window-weight
- ui-state-set-layer-height)
+ ui-state-set-layer-height
+ ui-state-set-layer-sizing)
 
 ;; key-prefix : #f | 'c-x | 'c-w
 ;; history    : ui-history (session-only, never persisted)
@@ -163,10 +164,17 @@
 (define (ui-state-add-bottom-window st w
                                     #:position [position 'top]
                                     #:height [height #f]
+                                    #:height-ratio [height-ratio #f]
+                                    #:min-height [min-height #f]
+                                    #:max-height [max-height #f]
                                     #:weight [weight 1])
   (define layer
     (make-bottom-layer (window-id w) (list w)
-                       #:height height #:weights (list weight)))
+                       #:height height
+                       #:height-ratio height-ratio
+                       #:min-height min-height
+                       #:max-height max-height
+                       #:weights (list weight)))
   (ui-state-add-bottom-layer st layer #:position position))
 
 (define (ui-state-split-window st target-id new-window
@@ -198,6 +206,19 @@
 (define (ui-state-set-layer-height st layer-id height)
   (ui-state-set-stack
    st (bottom-stack-set-layer-height (ui-state-stack st) layer-id height)))
+
+(define (ui-state-set-layer-sizing st layer-id
+                                   #:height [height #f]
+                                   #:height-ratio [height-ratio #f]
+                                   #:min-height [min-height #f]
+                                   #:max-height [max-height #f])
+  (ui-state-set-stack
+   st (bottom-stack-set-layer-sizing
+       (ui-state-stack st) layer-id
+       #:height height
+       #:height-ratio height-ratio
+       #:min-height min-height
+       #:max-height max-height)))
 
 ;; ── pure REPL UI registers ────────────────────────────────────────────
 

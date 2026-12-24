@@ -8,10 +8,12 @@
 ;;;       layer = horizontal band, one or more windows left-to-right
 ;;;
 ;;; Each layer has an optional fixed outer height; otherwise its height is the
-;;; max preferred-height of visible windows.  Windows in one layer share width
-;;; by normalized positive weights (ratios).  Layout is tiled: the stack takes
-;;; outer rows from the bottom of the usable rect, the live input area gets the
-;;; remaining top rows (always at least one row).
+;;; max preferred-height of visible windows, optionally scaled by the usable
+;;; terminal height (`height-ratio`) and clamped by `min-height`/`max-height`.
+;;; Windows in one layer share width by normalized positive weights (ratios).
+;;; Layout is tiled: the stack takes outer rows from the bottom of the usable
+;;; rect, the live input area gets the remaining top rows (always at least one
+;;; row).
 
 (require racket/list
          "../render/geometry.rkt"
@@ -35,6 +37,7 @@
  bottom-stack-remove-window bottom-stack-update-window
  bottom-stack-set-window-weight
  bottom-stack-remove-layer bottom-stack-set-layer-height
+ bottom-stack-set-layer-sizing
  (struct-out bottom-layout)
  layout-bottom-stack
  bottom-layout-input-rect bottom-layout-stack-rect
@@ -53,14 +56,38 @@
   (unless (window? w) (error 'make-bottom-slot "expected window: ~s" w))
   (bottom-slot w (check-weight 'make-bottom-slot weight)))
 
-;; layer height : #f auto | positive exact integer outer rows
+;; Layer sizing:
+;;   height       : #f auto | positive exact integer fixed outer rows
+;;   height-ratio : #f | positive ratio in (0,1] of usable rows (auto layers)
+;;   min-height   : #f | positive exact integer outer rows
+;;   max-height   : #f | positive exact integer outer rows
 (struct bottom-layer
-  (id slots height)
+  (id slots height height-ratio min-height max-height)
   #:transparent)
+
+(define (check-height-ratio who r)
+  (unless (or (not r)
+              (and (real? r) (> r 0) (<= r 1)
+                   (not (nan? r)) (not (infinite? r))))
+    (error who "height-ratio must be #f or a number in (0, 1]: ~s" r))
+  r)
+
+(define (check-optional-height who label h)
+  (unless (or (not h) (and (exact-positive-integer? h)))
+    (error who "~a must be #f or a positive integer: ~s" label h))
+  h)
+
+(define (check-height-bounds who min-height max-height)
+  (when (and min-height max-height (> min-height max-height))
+    (error who "min-height cannot exceed max-height: ~s > ~s"
+           min-height max-height)))
 
 (define (make-bottom-layer id windows
                            #:height [height #f]
-                           #:weights [weights #f])
+                           #:weights [weights #f]
+                           #:height-ratio [height-ratio #f]
+                           #:min-height [min-height #f]
+                           #:max-height [max-height #f])
   (unless (symbol? id)
     (error 'make-bottom-layer "layer id must be a symbol: ~s" id))
   (unless (list? windows)
@@ -74,9 +101,13 @@
        (unless (and (list? weights) (= (length weights) (length windows)))
          (error 'make-bottom-layer "weights length must match windows"))
        (map (λ (x) (check-weight 'make-bottom-layer x)) weights)]))
-  (unless (or (not height) (and (exact-positive-integer? height)))
-    (error 'make-bottom-layer "height must be #f or positive integer: ~s" height))
-  (bottom-layer id (map bottom-slot windows ws) height))
+  (check-optional-height 'make-bottom-layer "height" height)
+  (check-height-ratio 'make-bottom-layer height-ratio)
+  (check-optional-height 'make-bottom-layer "min-height" min-height)
+  (check-optional-height 'make-bottom-layer "max-height" max-height)
+  (check-height-bounds 'make-bottom-layer min-height max-height)
+  (bottom-layer id (map bottom-slot windows ws)
+                height height-ratio min-height max-height))
 
 (define (bottom-layer-windows layer)
   (map bottom-slot-window (bottom-layer-slots layer)))
@@ -313,12 +344,34 @@
      l)))
 
 (define (bottom-stack-set-layer-height st layer-id height)
-  (unless (or (not height) (and (exact-positive-integer? height)))
-    (error 'bottom-stack-set-layer-height "height must be #f or positive integer"))
+  (check-optional-height 'bottom-stack-set-layer-height "height" height)
   (define layers
     (for/list ([l (in-list (bottom-stack-layers st))])
       (if (equal? (bottom-layer-id l) layer-id)
           (struct-copy bottom-layer l [height height])
+          l)))
+  (wrap-stack st layers))
+
+;; Replace a layer's complete sizing policy.  Any omitted keyword resets that
+;; field to its automatic/default value.
+(define (bottom-stack-set-layer-sizing st layer-id
+                                       #:height [height #f]
+                                       #:height-ratio [height-ratio #f]
+                                       #:min-height [min-height #f]
+                                       #:max-height [max-height #f])
+  (check-optional-height 'bottom-stack-set-layer-sizing "height" height)
+  (check-height-ratio 'bottom-stack-set-layer-sizing height-ratio)
+  (check-optional-height 'bottom-stack-set-layer-sizing "min-height" min-height)
+  (check-optional-height 'bottom-stack-set-layer-sizing "max-height" max-height)
+  (check-height-bounds 'bottom-stack-set-layer-sizing min-height max-height)
+  (define layers
+    (for/list ([l (in-list (bottom-stack-layers st))])
+      (if (equal? (bottom-layer-id l) layer-id)
+          (struct-copy bottom-layer l
+                       [height height]
+                       [height-ratio height-ratio]
+                       [min-height min-height]
+                       [max-height max-height])
           l)))
   (wrap-stack st layers))
 
@@ -328,16 +381,35 @@
   (input-rect stack-rect layer-rects window-rects total-height)
   #:transparent)
 
-(define (layer-desired-height layer visible-slots)
-  (define h (bottom-layer-height layer))
-  (cond
-    [(and h (positive? h)) h]
-    [else
-     (define hs
-       (filter values
-               (for/list ([s (in-list visible-slots)])
-                 (window-preferred-height (bottom-slot-window s)))))
-     (if (pair? hs) (apply max hs) 3)]))
+(define (layer-preferred-height visible-slots)
+  (define hs
+    (filter values
+            (for/list ([s (in-list visible-slots)])
+              (window-preferred-height (bottom-slot-window s)))))
+  (if (pair? hs) (apply max hs) 3))
+
+;; Desired outer height for one layer.  Fixed heights win; auto layers use the
+;; largest window preferred-height.  When a height-ratio is present the layer
+;; shrinks proportionally with the usable terminal height but never grows
+;; beyond its preferred content height; explicit min/max bounds clamp it.
+(define (layer-desired-height layer visible-slots usable-height)
+  (define fixed (bottom-layer-height layer))
+  (define ratio (bottom-layer-height-ratio layer))
+  (define min-h (or (bottom-layer-min-height layer) 1))
+  (define max-h (bottom-layer-max-height layer))
+  (define natural
+    (cond
+      [(and fixed (positive? fixed)) fixed]
+      [else (layer-preferred-height visible-slots)]))
+  (define target
+    (cond
+      [(and (not fixed) ratio)
+       (define scaled
+         (max 1 (inexact->exact (round (* usable-height ratio)))))
+       (max min-h (min natural scaled))]
+      [else natural]))
+  (define with-min (max min-h target))
+  (if max-h (min max-h with-min) with-min))
 
 ;; Allocate horizontal widths inside a layer rect by normalized weights.
 (define (split-layer-widths layer-rect slots)
@@ -363,34 +435,45 @@
      (reverse rects)]))
 
 (define (layout-bottom-stack stack usable-rect)
-  (define max-stack-h (max 0 (sub1 (rect-h usable-rect))))
+  (define uh (rect-h usable-rect))
+  (define max-stack-h (max 0 (sub1 uh)))
   ;; Keep only layers with visible windows.
   (define entries
     (for/list ([l (in-list (bottom-stack-layers stack))]
                #:do [(define slots (bottom-layer-visible-slots l))]
                #:when (pair? slots))
-      (list l slots (layer-desired-height l slots))))
-  ;; Allocate height bottom-up so bottom layers keep priority; upper layers
-  ;; only receive remaining rows.  Input always keeps at least one row.
-  ;; Process layers bottom->top; consing each kept layer yields a top->bottom
-  ;; list in the end (last processed top layer is consed first).
-  (define allocated
-    (let loop ([es (reverse entries)] [remaining max-stack-h] [acc '()])
+      (list l slots (layer-desired-height l slots uh)
+            (or (bottom-layer-min-height l) 0))))
+  ;; Allocate bottom-up: first reserve explicit minimum heights, then give
+  ;; remaining rows to layers bottom-up up to their desired heights.  Bottom
+  ;; layers keep priority and the input always keeps at least one row.
+  (define bottom-up (reverse entries))
+  (define min-alloc
+    (let loop ([es bottom-up] [remaining max-stack-h] [acc '()])
       (cond
-        [(null? es) acc]
+        [(null? es) (reverse acc)]
         [else
          (define e (car es))
-         (define take (min (caddr e) remaining))
-         (loop (cdr es)
-               (- remaining take)
-               (if (> take 0)
-                   (cons (list (car e) (cadr e) take) acc)
-                   acc))])))
+         (define desired (caddr e))
+         (define min-h (min desired (cadddr e)))
+         (define take (min min-h remaining))
+         (loop (cdr es) (- remaining take) (cons take acc))])))
+  (define-values (final-alloc _remaining)
+    (for/fold ([acc '()] [remaining (- max-stack-h
+                                        (for/sum ([h (in-list min-alloc)]) h))])
+              ([e (in-list bottom-up)] [base (in-list min-alloc)])
+      (define desired (caddr e))
+      (define extra (min (max 0 (- desired base)) remaining))
+      (values (cons (+ base extra) acc) (- remaining extra))))
+  (define allocated
+    (for/list ([e (in-list (reverse bottom-up))] ; top -> bottom
+               [h (in-list final-alloc)]        ; top -> bottom
+               #:when (> h 0))
+      (list (car e) (cadr e) h)))
   (define total (for/sum ([e (in-list allocated)]) (caddr e)))
   (define ux (rect-x usable-rect))
   (define uy (rect-y usable-rect))
   (define uw (rect-w usable-rect))
-  (define uh (rect-h usable-rect))
   (define stack-top (+ uy (- uh total)))
   (define-values (layer-rects window-rects _y)
     (for/fold ([lr '()] [wr '()] [y stack-top])

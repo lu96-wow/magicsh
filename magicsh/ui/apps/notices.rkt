@@ -34,6 +34,10 @@
 (define notices-window-id 'notices)
 (define notices-layer-id 'notices-layer)
 (define notices-max-rows 6)
+;; Responsive dock policy: shrink with terminal height (max 40% of rows),
+;; never below one content row + borders, and never above preferred-height.
+(define notices-height-ratio 0.4)
+(define notices-min-height 3)
 
 ;; Classify a notice line for face selection.  Anything that smells like an
 ;; error/warning gets the 'error face; ordinary job notices use 'notice.
@@ -93,7 +97,9 @@
        st
        (bottom-stack-add-layer
         stack
-        (make-bottom-layer notices-layer-id (list (notices-default-window)))
+        (make-bottom-layer notices-layer-id (list (notices-default-window))
+                           #:height-ratio notices-height-ratio
+                           #:min-height notices-min-height)
         #:position 'top))))
 
 ;; Re-project ui-state.notices onto the notices window.  Empty/cleared notices
@@ -110,7 +116,9 @@
          stack
          (make-bottom-layer
           notices-layer-id
-          (list (notices-window-for (notices-default-window) lines)))
+          (list (notices-window-for (notices-default-window) lines))
+          #:height-ratio notices-height-ratio
+          #:min-height notices-min-height)
          #:position 'top)))
   (ui-state-set-stack st stack*))
 

@@ -150,6 +150,34 @@
   (check-equal? (bottom-layout-layer-rect sl 'mid) (rect 0 1 30 2))
   (check-equal? (bottom-layout-layer-rect sl 'bottom) (rect 0 3 30 5)))
 
+(test-case "responsive layer heights scale by ratio with min/max bounds"
+  (define w (win 'panel "x" 10))
+  (define stack*
+    (make-bottom-stack
+     (list (make-bottom-layer 'panel-layer (list w)
+                              #:height-ratio 0.4
+                              #:min-height 3
+                              #:max-height 8))
+     'input))
+  (define (layer-height rows)
+    (define sl (layout-bottom-stack stack* (rect 0 0 30 rows)))
+    (define r (bottom-layout-layer-rect sl 'panel-layer))
+    (and r (rect-h r)))
+  ;; 40% of rows, capped by preferred-height 10 and explicit max-height 8.
+  (check-equal? (layer-height 40) 8)
+  (check-equal? (layer-height 10) 4)
+  ;; Explicit min-height prevents excessive shrinking on tiny terminals.
+  (check-equal? (layer-height 4) 3)
+  ;; Input always keeps at least one row.
+  (define sl4 (layout-bottom-stack stack* (rect 0 0 30 4)))
+  (check-equal? (rect-h (bottom-layout-input-rect sl4)) 1)
+  ;; Invalid sizing policies are rejected early.
+  (check-exn exn:fail?
+             (λ () (make-bottom-layer 'bad (list w) #:height-ratio 0)))
+  (check-exn exn:fail?
+             (λ () (make-bottom-layer 'bad (list w)
+                                      #:min-height 5 #:max-height 2))))
+
 ;; ── pure focus logic ──────────────────────────────────────────────────
 
 (test-case "focus order and cycle follow input + bottom-stack order"
@@ -363,6 +391,28 @@
   (check-equal? (rect-w ir) 50)
   (check-equal? (rect-bottom ir) (rect-y cr))
   (check-true (completion-state-open? (ui-state-completion st2))))
+
+(test-case "bottom dock resizes responsively with terminal height"
+  (define-values (st0 ctx _log)
+    (make-test-ui default-display-profile #:rows 30 #:cols 60))
+  (define st-typed (type-text st0 ctx "e"))
+  (define-values (st1 _ct _et) (press st-typed ctx 'tab no-mods))
+  (define (completion-height st)
+    (define r (bottom-layout-window-rect (ui-state-layout st) 'completion))
+    (and r (rect-h r)))
+  (define tall-h (completion-height st1))
+  (define st2 (ui-resize st1 12 60))
+  (define short-h (completion-height st2))
+  (define st3 (ui-resize st1 4 60))
+  (define tiny-h (completion-height st3))
+  ;; Preferred-height (6 candidates + borders = 8) is the cap; shrinking the
+  ;; terminal proportionally shrinks the dock, bottoming out at min-height 3.
+  (check-equal? tall-h 8)
+  (check-equal? short-h 5)
+  (check-equal? tiny-h 3)
+  (check-true (< short-h tall-h))
+  (check-true (< tiny-h short-h))
+  (check-equal? (rect-h (bottom-layout-input-rect (ui-state-layout st3))) 1))
 
 ;; ── generic document window: core layout/focus/view scrolling only ────
 

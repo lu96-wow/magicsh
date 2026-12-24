@@ -51,6 +51,11 @@
 (define (docs-settings-for st)
   (app-settings-docs (ui-state-settings st)))
 
+;; Responsive dock policy: shrink with terminal height (max 40% of rows),
+;; never below one content row + borders, and never above preferred-height.
+(define docs-height-ratio 0.4)
+(define docs-min-height 3)
+
 ;; ── window projection ─────────────────────────────────────────────────
 
 (define (docs-window-for w ds [settings default-settings])
@@ -109,7 +114,9 @@
         stack
         (make-bottom-layer
          docs-layer-id
-         (list (docs-default-window (ui-state-settings st))))
+         (list (docs-default-window (ui-state-settings st)))
+         #:height-ratio docs-height-ratio
+         #:min-height docs-min-height)
         #:position 'top))))
 
 (define (ui-state-set-docs st ds)
@@ -126,7 +133,9 @@
          stack
          (make-bottom-layer
           docs-layer-id
-          (list (docs-window-for (docs-default-window settings) ds settings)))
+          (list (docs-window-for (docs-default-window settings) ds settings))
+          #:height-ratio docs-height-ratio
+          #:min-height docs-min-height)
          #:position 'top)))
   (ui-state-set-stack st stack*))
 

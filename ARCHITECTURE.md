@@ -500,8 +500,11 @@ ui-state
 - `bottom-stack = layers (top→bottom) + focus('input | window-id)`。
 - 每个 `window` 统一为：`view + 无限 edit 世界`（`editor-state` + `top-line`/`left-column`
   视口偏移 + `visible?`/`focusable?`/`show-cursor?`/边框/`meta`）。
-- 布局纯计算：层高取固定值或 `preferred-height`；同层按正 weight 归一化分宽；
-  空间不足从底部保留，input 至少 1 行；底部 stack 高度作为 input 的 bottom-dock 预留。
+- 布局纯计算：层高取固定值或 `preferred-height`；auto 层可带 `height-ratio`
+  （按可用终端行数等比缩放、不超过 `preferred-height`）及 `min-height`/`max-height`
+  钳制，内置 completion/docs/notices 使用 40% 比例、最小 3 行；同层按正 weight
+  归一化分宽；空间不足时先保留各层显式最小高度，再从底部向上分配，input 至少 1 行；
+  底部 stack 高度作为 input 的 bottom-dock 预留。
 
 ### 8.2 上下文与能力
 
