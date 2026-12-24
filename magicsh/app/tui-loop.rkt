@@ -35,6 +35,7 @@
          "../ui/apps/completion.rkt"
          "../ui/render/default-view.rkt"
          "../ui/render/geometry.rkt"
+         "../ui/render/frame.rkt"
          "../output/host.rkt"
          "../os/signals.rkt"
          "input-pump.rkt"
@@ -67,40 +68,32 @@
         (job-notice-tracker-poll tracker jr)
         (values tracker '())))
 
-  ;; Blank rows between the live input content and the top of the bottom dock
-  ;; are part of the input window, not command history.  On enlargement the
-  ;; terminal can expose stale rows there, so clear that whole band explicitly.
-  (define (input-gap-blank-rows state rows)
-    (define layout (ui-state-layout state))
-    (define il (layout-input (ui-state-input state)))
-    (define start (+ (input-layout-top-row il)
-                     (input-layout-visible-height il)))
-    (define dock-top (rect-y (bottom-layout-stack-rect layout)))
-    (define end (min rows (max 0 dock-top)))
-    (for/list ([r (in-range (max 0 start) (max 0 end))])
-      r))
+  ;; Keep the terminal scroll region bounded by the input window bottom (the
+  ;; top of any bottom dock).  Then newline/command output scrolls only the
+  ;; input/history area above the dock, while the dock itself stays fixed.
+  (define (sync-scroll-boundary! state ctx)
+    (define iv (ui-state-input state))
+    (define-values (rows _cols) (input-view-terminal-size iv))
+    (define bottom (rect-bottom (input-view-window-rect iv)))
+    ((ui-capabilities-set-scroll-boundary!
+      (ui-context-capabilities ctx))
+     (and (< bottom rows) bottom)))
 
   (define (render-and-present! state ctx rows cols last-screen force-redraw?)
+    (sync-scroll-boundary! state ctx)
     (define screen (ui-render state ctx))
     (define redraw-all? (or force-redraw? (unbox redraw?)))
     (set-box! redraw? #f)
     (cond
       ;; A size change invalidates the old screen geometry but not the fact
-      ;; that old non-empty rows were drawn by us: clear/repaint the union of
-      ;; old and new UI rows, and on enlargement explicitly clear the blank
-      ;; band from below the input content to the bottom-dock top.
+      ;; that old non-empty rows were drawn by us.  Resize handlers remap old
+      ;; screen rows through the terminal's actual cursor shift before calling
+      ;; this, so normal diffing preserves rows that were empty in both old and
+      ;; new models (real terminal history/scrollback).
       [(and last-screen
             (or (not (= (screen-width last-screen) cols))
                 (not (= (screen-height last-screen) rows))))
-       (define enlarged?
-         (or (> (screen-width screen) (screen-width last-screen))
-             (> (screen-height screen) (screen-height last-screen))))
-       (define extra-rows
-         (if enlarged?
-             (input-gap-blank-rows state (screen-height screen))
-             '()))
-       (present-resize! display-host last-screen screen 0 0
-                        #:extra-clear-rows extra-rows)]
+       (present-resize! display-host last-screen screen 0 0)]
       [else
        (define old
          (if (or redraw-all? (not last-screen))
@@ -148,16 +141,90 @@
   (define (current-size)
     (values (terminal-rows term) (terminal-cols term)))
 
-  ;; Normalize state geometry if a foreground command or SIGWINCH resized tty.
-  ;; Keep last-screen so render-and-present! can clear/repaint the old UI
-  ;; geometry as a resize instead of repainting only non-empty new rows.
+  ;; Normalize state geometry if a foreground command changed tty size.
+  ;; The old screen was committed to terminal history before/around the
+  ;; command, so drop it instead of clearing those physical rows; the fresh
+  ;; render paints only new non-empty UI rows and preserves scrollback.
   (define (sync-size! state rows cols last-screen)
     (define-values (nr nc) (current-size))
     (cond
       [(and (= nr rows) (= nc cols))
        (values state rows cols last-screen)]
       [else
-       (values (ui-resize state nr nc) nr nc last-screen)]))
+       (values (ui-resize state nr nc) nr nc #f)]))
+
+  (define (query-cursor-safe ctx)
+    (with-handlers ([exn? (λ (_) (values #f 0 0))])
+      ((ui-capabilities-query-cursor (ui-context-capabilities ctx)))))
+
+  (define (old-cursor-terminal-row state last-screen)
+    (define c (and last-screen (screen-primary-cursor last-screen)))
+    (if c
+        (cursor-row c)
+        (terminal-point-row
+         (input-layout-cursor-terminal
+          (layout-input (ui-state-input state))))))
+
+  ;; A terminal resize reflows existing main-screen content (often keeping the
+  ;; bottom anchored and pulling scrollback rows into view).  Query the real
+  ;; cursor so we know the vertical shift, remap only old UI rows to their new
+  ;; positions, and re-anchor the live input view to that real terminal row.
+  ;; This keeps history/scrollback intact instead of clearing newly exposed rows.
+  (define (resize-state state ctx old-rows old-cols new-rows new-cols last-screen)
+    (define old-anchor (input-view-anchor-row (ui-state-input state)))
+    (define old-cursor-row (old-cursor-terminal-row state last-screen))
+    (define-values (ok? cr _cc) (query-cursor-safe ctx))
+    (define delta
+      (if ok?
+          (- cr old-cursor-row)
+          (- new-rows old-rows)))
+    (define state1 (ui-resize state new-rows new-cols))
+    (define iv1 (ui-state-input state1))
+    (define anchor-row*
+      (cond
+        [(and ok? (eq? (ui-state-focus-id state1) 'input))
+         (define il (layout-input iv1))
+         (define local-row
+           (- (visual-point-row (input-layout-cursor-visual il))
+              (input-layout-drop il)))
+         (- cr local-row)]
+        [else (+ old-anchor delta)]))
+    (define state2
+      (ui-state-set-input
+       state1
+       (input-view-set-anchor iv1 anchor-row* (input-view-anchor-col iv1))))
+    ;; If a bottom dock (or the top boundary) forces the live cursor above the
+    ;; terminal's real cursor row, scroll the terminal up by that difference so
+    ;; the vacated rows enter scrollback instead of being overwritten.
+    (define il2 (layout-input (ui-state-input state2)))
+    (define placed-cursor-row
+      (terminal-point-row (input-layout-cursor-terminal il2)))
+    (define scroll-up-k
+      (if (and ok?
+               (eq? (ui-state-focus-id state2) 'input)
+               (< placed-cursor-row cr))
+          (- cr placed-cursor-row)
+          0))
+    (define state3
+      (if (> scroll-up-k 0)
+          (begin
+            ;; Resize scrolls the whole physical screen; re-bound the region to
+            ;; the new dock only when rendering the resized state.
+            ((ui-capabilities-set-scroll-boundary!
+              (ui-context-capabilities ctx)) #f)
+            ((ui-capabilities-scroll-up! (ui-context-capabilities ctx))
+             scroll-up-k)
+            ;; Anchor at the row where the live view now physically sits.
+            (let ([iv2 (ui-state-input state2)])
+              (ui-state-set-input
+               state2
+               (input-view-set-anchor iv2 (input-layout-top-row il2)
+                                      (input-view-anchor-col iv2)))))
+          state2))
+    (define remapped-old
+      (and last-screen
+           (screen-remap-resize last-screen new-cols new-rows delta)))
+    (values state3 remapped-old))
 
   (define (finish-action state ctx tracker exit-code rows cols last-screen)
     (cond
@@ -174,6 +241,7 @@
        (values state* ctx tracker* #f screen)]))
 
   (define-values (r0 c0) (current-size))
+  (sync-scroll-boundary! state0 ctx0)
   (define last0 (ui-render state0 ctx0))
   (present-screen! display-host #f last0 0 0)
   (define tracker0 (sync-jobs (make-job-notice-tracker) session0))
@@ -304,9 +372,10 @@
           (with-handlers ([exn? void]) (terminal-update-size! term))
           (define rows* (tui:resize-event-rows ev))
           (define cols* (tui:resize-event-cols ev))
-          (define state* (ui-resize state rows* cols*))
+          (define-values (state* remapped-old)
+            (resize-state state ctx rows cols rows* cols* last-screen))
           (define screen
-            (render-and-present! state* ctx rows* cols* last-screen #f))
+            (render-and-present! state* ctx rows* cols* remapped-old #f))
           (loop state* ctx rows* cols* tracker mask-warned? #t screen)]
          [else
           (loop state ctx rows cols tracker mask-warned? need-reap? last-screen)])]))

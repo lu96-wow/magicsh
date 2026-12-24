@@ -172,7 +172,7 @@
   (check-equal? (ops-on-row ops 1) '())
   (check-equal? (ops-on-row ops 5) '()))
 
-(test-case "enlarging terminal clears the input-to-dock gap explicitly"
+(test-case "enlarging terminal preserves empty history rows"
   (define old
     (make-screen 10 4
                  (list (list (make-run 0 "$ " #f))
@@ -185,21 +185,22 @@
                        (list (make-run 0 "doc" #f))
                        '())
                  '() '()))
-  ;; Rows 1..3 are empty in both screens but sit between the input line and
-  ;; the bottom dock; explicit gap clearing must rewrite them as full blanks.
-  (define ops (render-resize-ops old new 0 0 #:extra-clear-rows '(1 2 3)))
-  (define row1 (ops-on-row ops 1))
-  (check-true (ormap (λ (o) (eq? (op-kind o) 'clear-eol)) row1))
-  ;; Newly exposed row 4 is also cleared even without explicit gap rows.
-  (define row4 (ops-on-row ops 4))
-  (check-true (ormap (λ (o) (eq? (op-kind o) 'clear-eol)) row4))
-  ;; New doc row is painted after clearing.
+  ;; Rows empty in both models may hold real terminal scrollback/history after
+  ;; enlargement; they must be left untouched, including newly exposed rows.
+  (define ops (render-resize-ops old new 0 0))
+  (check-equal? (ops-on-row ops 1) '())
+  (check-equal? (ops-on-row ops 4) '())
+  ;; The new doc row is still painted.
   (define row6 (ops-on-row ops 6))
   (check-true (ormap (λ (o) (and (eq? (op-kind o) 'text)
                                  (string-contains? (car (op-args o)) "doc")))
-                     row6)))
+                     row6))
+  ;; Explicit extra-clear-rows remains available for rows known to be owned.
+  (define ops-clear (render-resize-ops old new 0 0 #:extra-clear-rows '(1 2)))
+  (check-true (ormap (λ (o) (eq? (op-kind o) 'clear-eol))
+                     (ops-on-row ops-clear 1))))
 
-(test-case "widening terminal clears newly exposed right strip of gap rows"
+(test-case "widening terminal does not clear untouched history rows"
   (define old
     (make-screen 10 4
                  (list (list (make-run 0 "$ " #f))
@@ -211,11 +212,40 @@
                        '() '() '())
                  '() '()))
   (define ops (render-resize-ops old new 0 0))
-  (define row1 (ops-on-row ops 1))
-  (check-true (ormap (λ (o) (and (eq? (op-kind o) 'move)
-                                 (equal? (op-args o) (list 1 10))))
-                     row1))
-  (check-true (ormap (λ (o) (eq? (op-kind o) 'clear-eol)) row1)))
+  ;; Row 1 was empty in both models: reflowed history in its newly exposed
+  ;; right strip must not be erased.
+  (check-equal? (ops-on-row ops 1) '()))
+
+(test-case "resize remap shifts old UI rows and preserves exposed history"
+  (define old
+    (make-screen 10 4
+                 (list '()
+                       (list (make-run 0 "$ " #f))
+                       '() '())
+                 (list (cursor 1 2 #t))
+                 '()))
+  ;; Terminal grows by 2 rows, keeping bottom anchored: old UI moves down 2.
+  (define new
+    (make-screen 10 6
+                 (list '() '() '()
+                       (list (make-run 0 "$ " #f))
+                       '()
+                       (list (make-run 0 "dock" #f)))
+                 (list (cursor 3 2 #t))
+                 '()))
+  (define remapped (screen-remap-resize old 10 6 2))
+  (define ops (render-frame-ops remapped new 0 0))
+  ;; Newly exposed history rows 0..2 are untouched; prompt moved with terminal
+  ;; needs no rewrite; only the new dock row is painted.
+  (check-equal? (ops-on-row ops 0) '())
+  (check-equal? (ops-on-row ops 1) '())
+  (check-equal? (ops-on-row ops 2) '())
+  ;; Row 3 only receives the final cursor move; its prompt text is unchanged.
+  (check-false (ormap (λ (o) (memq (op-kind o) '(text styled-text clear-eol)))
+                      (ops-on-row ops 3)))
+  (check-true (ormap (λ (o) (and (eq? (op-kind o) 'text)
+                                 (string-contains? (car (op-args o)) "dock")))
+                     (ops-on-row ops 5))))
 
 (test-case "resize presentation host writes clears for vacated rows"
   (define port (open-output-string))

@@ -15,6 +15,7 @@
 
 (provide
  screen-shift-up
+ screen-remap-resize
  screen-diff-rows
  screen-resize-rows
  row->ops
@@ -35,6 +36,33 @@
           '())))
   (make-screen (screen-width s) h nrows '() '()))
 
+;; Re-map an old screen model onto a resized terminal.  `row-delta` is how far
+;; the terminal moved existing content vertically during resize (e.g. +N when
+;; the terminal grows and pulls N scrollback rows into view).  Only rows that
+;; held UI content in the old screen are carried over; rows empty in both old
+;; and new screens stay untouched so real terminal output/history is preserved.
+(define (screen-remap-resize s new-width new-height row-delta)
+  (define old-rows (screen-rows s))
+  (define old-h (screen-height s))
+  (define nrows (make-vector new-height '()))
+  (for ([r (in-range old-h)])
+    (define r2 (+ r row-delta))
+    (when (and (>= r2 0) (< r2 new-height))
+      (vector-set! nrows r2 (vector-ref old-rows r))))
+  (define (map-row r) (+ r row-delta))
+  (define nscursors
+    (for/list ([c (in-list (screen-cursors s))]
+               #:do [(define r2 (map-row (cursor-row c)))]
+               #:when (and (>= r2 0) (< r2 new-height)))
+      (cursor r2 (cursor-column c) (cursor-primary? c))))
+  (define nsregions
+    (for/list ([rg (in-list (screen-regions s))]
+               #:do [(define r2 (map-row (region-row rg)))]
+               #:when (and (>= r2 0) (< r2 new-height)))
+      (region r2 (region-start-column rg) (region-end-column rg)
+              (region-primary? rg))))
+  (make-screen new-width new-height nrows nscursors nsregions))
+
 (define (screen-diff-rows old new)
   (define h (screen-height new))
   (cond
@@ -54,19 +82,18 @@
        r)]))
 
 ;; Rows that belong to the UI before or after a resize.  Rows empty in both
-;; screens within the old viewport are deliberately untouched so main-screen
-;; command output/history is preserved; rows that held an old window (now
-;; empty) are rewritten as blanks, rows that gained a new window are painted,
-;; and rows newly exposed by growing the terminal are always cleared.
+;; screens are deliberately untouched so main-screen command output/history
+;; (including rows newly exposed from scrollback when the terminal grows) is
+;; preserved.  Rows that held an old UI window or gained a new UI window are
+;; rewritten.
 (define (screen-resize-rows old new)
   (define h (screen-height new))
   (define oh (screen-height old))
   (for/list ([r (in-range h)]
              #:when
-             (or (>= r oh)
-                 (let ([o (screen-row old r)])
-                   (or (not (empty-row? o))
-                       (not (empty-row? (screen-row new r)))))))
+             (let ([o (if (< r oh) (screen-row old r) '())])
+               (or (not (empty-row? o))
+                   (not (empty-row? (screen-row new r))))))
     r))
 
 (define (pad-op n)
@@ -131,29 +158,19 @@
 (define (render-resize-ops old new origin-row origin-col
                            #:extra-clear-rows [extra-clear-rows '()])
   (define width (screen-width new))
-  (define old-width (screen-width old))
   (define h (screen-height new))
-  (define old-h (screen-height old))
   (define full-rows
     (sort (filter (λ (r) (and (>= r 0) (< r h)))
                   (remove-duplicates
                    (append (screen-resize-rows old new) extra-clear-rows)))
           <))
-  ;; When columns grow, untouched gap rows can still hold stale content in the
-  ;; newly exposed right strip; erase it to EOL without writing spacer cells
-  ;; that would later reflow as blank history lines when the window narrows.
-  (define strip-ops
-    (if (> width old-width)
-        (append*
-         (for/list ([r (in-range (min old-h h))]
-                    #:unless (memv r full-rows))
-           (list (op-move (+ origin-row r) (+ origin-col old-width))
-                 (op-clear-eol))))
-        '()))
+  ;; Do not touch rows that were empty in both old and new screens: on column
+  ;; growth their newly exposed right strip can contain reflowed terminal
+  ;; history.  UI rows in full-rows are rewritten through row->ops, which ends
+  ;; with clear-eol and removes any stale trailing cells there.
   (append
    (append* (for/list ([r (in-list full-rows)])
               (row->ops r (screen-row new r) origin-row origin-col width)))
-   strip-ops
    (cursor-op old new origin-row origin-col)))
 
 (define (render-screen-ops screen origin-row origin-col)

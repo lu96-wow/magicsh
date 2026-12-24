@@ -29,6 +29,7 @@
    query-cursor      ; () -> (values ok? row col)
    commit-line!      ; () -> void  (terminal newline / scrollback handoff)
    scroll-up!        ; (lines) -> void
+   set-scroll-boundary! ; (#f | bottom-row-exclusive) -> void
    save-snapshot!    ; (session path) -> (values session' notice-string)
    load-snapshot!    ; (session path) -> (values session' notice-string)
    docs-submit       ; (docs-request) -> void
@@ -44,6 +45,7 @@
          #:query-cursor query-cursor
          #:commit-line! commit-line!
          #:scroll-up! scroll-up!
+         #:set-scroll-boundary! [set-scroll-boundary! (λ (_boundary) (void))]
          #:save-snapshot! save-snapshot!
          #:load-snapshot! load-snapshot!
          #:docs-submit docs-submit
@@ -57,6 +59,7 @@
                      (cons 'query-cursor query-cursor)
                      (cons 'commit-line! commit-line!)
                      (cons 'scroll-up! scroll-up!)
+                     (cons 'set-scroll-boundary! set-scroll-boundary!)
                      (cons 'save-snapshot! save-snapshot!)
                      (cons 'load-snapshot! load-snapshot!)
                      (cons 'docs-submit docs-submit)
@@ -66,7 +69,7 @@
     (unless (procedure? (cdr pair))
       (error 'make-ui-capabilities "~a must be a procedure" (car pair))))
   (ui-capabilities run-source run-repl print-values!
-                   query-cursor commit-line! scroll-up!
+                   query-cursor commit-line! scroll-up! set-scroll-boundary!
                    save-snapshot! load-snapshot!
                    docs-submit docs-drain docs-ready docs-stop))
 
