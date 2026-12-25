@@ -21,6 +21,7 @@
 ;;; Single-entry modification operations are kept separate from env-add:
 ;;;   env-set-var / env-unset-var / env-set-exported / ...
 ;;;   env-define-sh / env-set-def / env-remove-def
+;;;   env-command-doc / env-set-command-doc / env-remove-command-doc
 ;;;   env-bind-shell-command / env-unbind-shell-command
 ;;;   env-set-option / env-unset-option / env-set-meta
 ;;;
@@ -410,7 +411,6 @@
 (define (env-remove-command-doc e target)
   (env-with-cfg 'env-remove-command-doc e
                 (λ (c) (config-env-remove-command-doc c target))))
-
 
 (define (env-bind-shell-command e name target)
   (env-with-cfg 'env-bind-shell-command e

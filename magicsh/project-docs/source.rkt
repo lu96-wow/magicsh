@@ -44,25 +44,22 @@
 (struct project-doc-source (name kind lines meta) #:transparent)
 
 ;; ── command-spec local docs ───────────────────────────────────────────
-
-;; ── user-authored command documentation (command-spec.meta['doc]) ─────
+;;
+;; User-authored docs live in command-spec.meta['doc] as one plain string.
 (define (doc-text-lines doc)
-  (cond
-    [(not (string? doc)) '()]
-    [else
-     (define text (string-replace doc "\r\n" "\n"))
-     (if (string=? text "")
-         '()
-         (string-split text "\n" #:trim? #f))]))
+  (if (or (not (string? doc)) (string=? doc ""))
+      '()
+      (string-split (string-replace doc "\r\n" "\n") "\n" #:trim? #f)))
 
 ;; Returns section lines (including the Documentation header) for a custom
 ;; string doc, or '() when no custom doc is attached.
 (define (command-spec-doc-lines spec)
-  (and (command-spec? spec)
-       (let ([lines (doc-text-lines (command-spec-doc spec))])
-         (if (null? lines)
-             '()
-             (cons section-docs lines)))))
+  (define lines
+    (and (command-spec? spec)
+         (doc-text-lines (command-spec-doc spec))))
+  (if (null? lines)
+      '()
+      (cons section-docs lines)))
 
 (define (with-command-doc spec lines)
   (define doc-lines (command-spec-doc-lines spec))
@@ -134,23 +131,21 @@
               (format "~a" (command-spec-payload spec)))
         doc-lines)))
 
+(define (generated-command-spec-lines spec)
+  (case (command-spec-kind spec)
+    [(builtin) (builtin-doc-lines (command-spec-payload spec))]
+    [(sh-def) (sh-def-doc-lines (command-spec-payload spec))]
+    [(shell-function) (shell-function-doc-lines spec)]
+    [(alias) (alias-doc-lines spec)]
+    [(composition) (composition-doc-lines spec)]
+    [else #f]))
+
 (define (command-spec-local-lines spec)
   (and (command-spec? spec)
        (case (command-spec-kind spec)
-         [(builtin)
-          (with-command-doc spec
-                            (builtin-doc-lines (command-spec-payload spec)))]
-         [(sh-def)
-          (with-command-doc spec
-                            (sh-def-doc-lines (command-spec-payload spec)))]
-         [(shell-function)
-          (with-command-doc spec (shell-function-doc-lines spec))]
-         [(alias)
-          (with-command-doc spec (alias-doc-lines spec))]
-         [(composition)
-          (with-command-doc spec (composition-doc-lines spec))]
          [(external) (external-doc-lines spec)]
-         [else #f])))
+         [else
+          (with-command-doc spec (generated-command-spec-lines spec))])))
 
 (define (project-doc-source-for-command-spec name spec)
   (define lines (command-spec-local-lines spec))
@@ -178,10 +173,10 @@
 
 ;; -> project-doc-source | #f
 ;;
-;; For a bound external command, returns kind 'external with #f lines and
-;; query-name/program meta so docs/target.rkt can submit a man lookup for the
-;; program basename.  Unbound names fall back to project topic lookup and then
-;; #f (caller treats them as external man candidates).
+;; For a bound external command, returns kind 'external with query-name/program
+;; meta.  Lines are #f (async man lookup) unless the command-spec carries a
+;; custom doc.  Unbound names fall back to project topic lookup and then #f
+;; (caller treats them as external man candidates).
 (define (project-doc-source-for-shell-name cfg name)
   (define spec (config-env-command-spec cfg name))
   (cond
@@ -197,10 +192,7 @@
                             (command-spec-local-lines spec)
                             meta)]
        [else
-        (project-doc-source name
-                            (command-spec-kind spec)
-                            (command-spec-local-lines spec)
-                            (hash 'spec-kind (command-spec-kind spec)))])]))
+        (project-doc-source-for-command-spec name spec)])]))
 
 ;; ── repl lookup ───────────────────────────────────────────────────────
 
@@ -219,14 +211,14 @@
   (define sym (with-handlers ([exn? (λ (_) #f)])
                 (string->symbol norm)))
   (define spec (and sym (config-env-def cfg sym)))
+  (define def-lines (and spec (command-spec-local-lines spec)))
   (cond
-    [(and spec (command-spec-local-lines spec))
-     => (λ (lines)
-          (project-doc-source norm
-                              (command-spec-kind spec)
-                              lines
-                              (hash 'def sym
-                                    'spec-kind (command-spec-kind spec))))]
+    [def-lines
+     (project-doc-source norm
+                         (command-spec-kind spec)
+                         def-lines
+                         (hash 'def sym
+                               'spec-kind (command-spec-kind spec)))]
     [(repl-builtin-doc-lines norm)
      => (λ (lines)
           (project-doc-source norm 'repl-builtin lines

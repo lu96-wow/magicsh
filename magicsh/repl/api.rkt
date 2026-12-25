@@ -137,28 +137,31 @@
             "expected a sh-def-value, definition symbol, command-ref, or command-spec; got: ~s"
             target)]))
 
+;; Symmetric session mutation boundary: run one pure config-env transition,
+;; install the result, record the effect, and return void.
+(define (mutate-config! update-config effect-kind detail)
+  (define-values (cfg _rt _rctx) (call-env-hook))
+  (define cfg* (update-config cfg))
+  (call-config-set-hook cfg*)
+  (call-effect-hook effect-kind detail)
+  (void))
+
 (define (bind-shell-command name target)
   (unless (string? name)
     (error 'bind-shell-command
            "expected shell command name string, got: ~s" name))
   (define ref (bind-target-ref 'bind-shell-command target))
-  (define-values (cfg _rt _rctx) (call-env-hook))
-  (define cfg1 (config-env-bind-shell-command cfg name ref))
-  (call-config-set-hook cfg1)
-  (call-effect-hook 'config/bind-shell-command name)
-  (void))
+  (mutate-config! (λ (cfg) (config-env-bind-shell-command cfg name ref))
+                  'config/bind-shell-command name))
 
 (define (unbind-shell-command name)
   (unless (string? name)
     (error 'unbind-shell-command
            "expected shell command name string, got: ~s" name))
-  (define-values (cfg _rt _rctx) (call-env-hook))
-  (define cfg1 (config-env-unbind-shell-command cfg name))
-  (call-config-set-hook cfg1)
-  (call-effect-hook 'config/unbind-shell-command name)
-  (void))
+  (mutate-config! (λ (cfg) (config-env-unbind-shell-command cfg name))
+                  'config/unbind-shell-command name))
 
-(define (doc-target* who target)
+(define (normalize-doc-target who target)
   (cond
     [(sh-def-value? target) (sh-def-value-name target)]
     [(or (symbol? target) (string? target)) target]
@@ -168,18 +171,12 @@
             target)]))
 
 (define (set-command-doc! target doc)
-  (define target* (doc-target* 'set-command-doc! target))
-  (define-values (cfg _rt _rctx) (call-env-hook))
-  (define cfg1 (config-env-set-command-doc cfg target* doc))
-  (call-config-set-hook cfg1)
-  (call-effect-hook 'config/set-command-doc target*)
-  (void))
+  (define target* (normalize-doc-target 'set-command-doc! target))
+  (mutate-config! (λ (cfg) (config-env-set-command-doc cfg target* doc))
+                  'config/set-command-doc target*))
 
 (define (remove-command-doc! target)
-  (define target* (doc-target* 'remove-command-doc! target))
-  (define-values (cfg _rt _rctx) (call-env-hook))
-  (define cfg1 (config-env-remove-command-doc cfg target*))
-  (call-config-set-hook cfg1)
-  (call-effect-hook 'config/remove-command-doc target*)
-  (void))
+  (define target* (normalize-doc-target 'remove-command-doc! target))
+  (mutate-config! (λ (cfg) (config-env-remove-command-doc cfg target*))
+                  'config/remove-command-doc target*))
 
