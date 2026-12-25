@@ -313,12 +313,10 @@
        (cond
          [(not (docs-settings-enabled? dset)) (values st ctx #f)]
          [else
-          ;; C-d toggles the docs window.  Opening it closes transient
-          ;; completion so completion cannot keep owning Enter after docs
-          ;; appears.
-          (define opening? (not (ui-docs-open? st)))
-          (define st0 (if opening? (ui-completion-close st) st))
-          (define st* (ui-docs-toggle st0))
+          ;; C-d toggles the docs window.  Other bottom windows (including
+          ;; transient completion) stay visible and keep their focus; the
+          ;; docs window stacks above completion.
+          (define st* (ui-docs-toggle st))
           (define st** (maybe-scroll-up! (ui-context-capabilities ctx)
                                          st st*))
           (values st** ctx #f)]))]

@@ -387,7 +387,7 @@
                 (bottom-stack-ref (ui-state-stack st3) 'docs)))
   (check-equal? (ui-state-focus-id st3) 'input)
   (check-equal? (input-view-text (ui-state-input st3)) "echo hi")
-  ;; Opening docs with C-d also closes transient completion.
+  ;; Opening docs with C-d preserves transient completion (stackable windows).
   (define-values (st4 ctx4 _log4)
     (make-test-ui default-display-profile #:rows 16 #:cols 60))
   (define st5-typed (type-text st4 ctx4 "ec"))
@@ -395,7 +395,13 @@
   (check-true (ui-completion-open? st5))
   (define-values (st6 _c6 _e6) (press st5 ctx4 #\d ctrl-mods))
   (check-true (ui-docs-open? st6))
-  (check-false (ui-completion-open? st6)))
+  (check-true (ui-completion-open? st6))
+  (check-true (window-visible?
+               (bottom-stack-ref (ui-state-stack st6) 'completion)))
+  ;; Moving completion selection still drives docs follow while both are open.
+  (define-values (st7 _c7 _e7) (press st6 ctx4 'down no-mods))
+  (check-equal? (completion-state-index (ui-state-completion st7)) 1)
+  (check-equal? (docs-state-name (ui-state-docs st7)) "echo"))
 
 (test-case "global C-g closes docs from input without cancelling input"
   (define-values (st0 ctx _log)
