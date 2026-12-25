@@ -349,7 +349,7 @@
           "(set-command-doc! shell-name doc)")
     (list "Attach a simple documentation string to a command in the current session config-env."
           "TARGET may be a shell command name string, a definition symbol, or a sh-def-value returned by define-sh."
-          "DOC is a string (#f removes the custom doc). Newlines are preserved as separate documentation lines."
+          "DOC is a string; newlines are preserved as separate documentation lines."
           "The string is stored in the command-spec meta inside config-env, so it follows env overlays, env-use, and save/load snapshots instead of living in a global docs registry."
           "For a capture-ref shell binding, only that captured command-spec is updated; a def-ref binding updates its definition and all bindings following it.")
     #:examples
@@ -357,8 +357,18 @@
           "(bind-shell-command \"greet\" greet)"
           "(set-command-doc! \"greet\" \"Print a greeting.\\nUsage: greet WHO\")"
           ";; C-x d on greet now shows the custom documentation")
-    #:see-also '("define-sh" "env-set-command-doc" "config-env-set-command-doc"
-                "command-spec-doc" "command-spec-with-doc"))
+    #:see-also '("remove-command-doc!" "define-sh" "env-set-command-doc"
+                "config-env-set-command-doc" "command-spec-doc"
+                "command-spec-with-doc"))
+
+   "remove-command-doc!"
+   (api-doc
+    "remove-command-doc!"
+    "(remove-command-doc! target)"
+    "Remove the custom documentation string from a command in the current session config-env."
+    (list "TARGET may be a shell command name string, a definition symbol, or a sh-def-value."
+          "After removal the docs window falls back to generated documentation from the definition.")
+    #:see-also '("set-command-doc!" "env-remove-command-doc"))
 
    "command-spec-doc"
    (api-doc
@@ -371,12 +381,19 @@
    (api-doc
     "command-spec-with-doc"
     "(command-spec-with-doc spec doc)"
-    "Return a copy of command-spec SPEC with documentation string DOC stored in its serializable meta (#f removes it)."
+    "Return a copy of command-spec SPEC with documentation string DOC stored in its serializable meta."
     #:examples
     (list "(define s (command-spec-with-doc (make-external-spec \"ls\")"
           "                              \"List directory contents.\"))"
           "(command-spec-doc s) ;; => \"List directory contents.\"")
-    #:see-also '("command-spec-doc" "config-env-set-command-doc"))
+    #:see-also '("command-spec-doc" "command-spec-without-doc" "config-env-set-command-doc"))
+
+   "command-spec-without-doc"
+   (api-doc
+    "command-spec-without-doc"
+    "(command-spec-without-doc spec)"
+    "Return a copy of command-spec SPEC with its custom documentation string removed."
+    #:see-also '("command-spec-doc" "command-spec-with-doc" "config-env-remove-command-doc"))
 
    "bind-shell-command"
    (api-doc
@@ -757,13 +774,21 @@
     "Return a new env with documentation string DOC attached to the resolved command in ENV."
     (list "Because docs live in command-spec meta inside env, updating docs on an external env value stays local to that env closure; use env-use to install it."
           "TARGET may be a definition symbol or shell binding name string; for capture-ref bindings only the captured spec in that env changes."
-          "DOC is a string; newlines are preserved when rendered. Pass #f to remove custom documentation.")
+          "DOC is a string; newlines are preserved when rendered.")
     #:examples
     (list "(define pack (env-bind-shell-command (env-define-sh (env-empty) '(greet who) '(sh-cmd \"echo\" who)) \"greet\" 'greet))"
           "(define documented (env-set-command-doc pack \"greet\" \"Greet WHO.\"))"
           "(env-command-doc documented \"greet\") ;; => \"Greet WHO.\""
           "(env-command-doc pack \"greet\")      ;; => #f (original env unchanged)")
-    #:see-also '("set-command-doc!" "env-command-doc" "env-use"))
+    #:see-also '("env-remove-command-doc" "set-command-doc!" "env-command-doc" "env-use"))
+
+   "env-remove-command-doc"
+   (api-doc
+    "env-remove-command-doc" "(env-remove-command-doc env target)"
+    "Return a new env with the custom documentation string removed from the resolved command."
+    (list "The original env is unchanged; use env-use to install the returned env."
+          "TARGET may be a definition symbol or shell binding name string.")
+    #:see-also '("env-set-command-doc" "remove-command-doc!" "set-command-doc!"))
 
    "env-remove-def"
    (api-doc "env-remove-def" "(env-remove-def env key)" "Return a new env with command definition KEY removed.")
@@ -843,8 +868,12 @@
     "Return a new config-env with documentation DOC attached to the resolved command."
     (list "A symbol target updates that command definition."
           "A string target follows its shell binding: def-ref updates the definition; capture-ref updates only that captured command-spec."
-          "For a string with no shell binding, an active definition with the same symbol name is updated."
-          "Pass #f as DOC to remove custom documentation."))
+          "For a string with no shell binding, an active definition with the same symbol name is updated."))
+
+   "config-env-remove-command-doc"
+   (api-doc
+    "config-env-remove-command-doc" "(config-env-remove-command-doc cfg target)"
+    "Return a new config-env with the custom documentation string removed from the resolved command.")
 
    "config-env-bind-shell-command"
    (api-doc

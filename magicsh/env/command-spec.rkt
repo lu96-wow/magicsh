@@ -17,7 +17,7 @@
  make-builtin-spec make-external-spec make-sh-def-spec
  make-shell-function-spec
  make-alias-spec make-composition-spec
- command-spec-doc command-spec-with-doc
+ command-spec-doc command-spec-with-doc command-spec-without-doc
  def-ref capture-ref)
 
 ;; name        : string or symbol (internal/display name)
@@ -67,19 +67,8 @@
 ;; A command's user-authored doc is simply a string stored in
 ;; command-spec.meta under 'doc, so it travels with the definition through
 ;; config-env values, overlays, diffs and snapshots.  The docs renderer splits
-;; it on newlines; #f removes the custom doc.
+;; it on newlines; use command-spec-without-doc to remove it.
 (define command-doc-meta-key 'doc)
-
-(define (check-doc who doc)
-  (unless (or (not doc) (string? doc))
-    (error who "doc must be a string or #f, got: ~s" doc))
-  doc)
-
-(define (meta-with-doc who meta doc)
-  (define m (check-meta who meta))
-  (if doc
-      (hash-set m command-doc-meta-key doc)
-      (hash-remove m command-doc-meta-key)))
 
 (define (command-spec-doc spec)
   (unless (command-spec? spec)
@@ -89,11 +78,21 @@
 (define (command-spec-with-doc spec doc)
   (unless (command-spec? spec)
     (error 'command-spec-with-doc "expected command-spec, got: ~s" spec))
-  (check-doc 'command-spec-with-doc doc)
+  (unless (string? doc)
+    (error 'command-spec-with-doc "doc must be a string, got: ~s" doc))
+  (check-meta 'command-spec-with-doc (command-spec-meta spec))
   (struct-copy command-spec spec
-               [meta (meta-with-doc 'command-spec-with-doc
-                                    (command-spec-meta spec)
-                                    doc)]))
+               [meta (hash-set (command-spec-meta spec)
+                               command-doc-meta-key
+                               doc)]))
+
+(define (command-spec-without-doc spec)
+  (unless (command-spec? spec)
+    (error 'command-spec-without-doc "expected command-spec, got: ~s" spec))
+  (check-meta 'command-spec-without-doc (command-spec-meta spec))
+  (struct-copy command-spec spec
+               [meta (hash-remove (command-spec-meta spec)
+                                  command-doc-meta-key)]))
 
 (define (make-builtin-spec id
                            [name (symbol->string id)]

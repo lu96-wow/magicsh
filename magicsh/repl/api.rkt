@@ -24,6 +24,8 @@
 ;;;     ; Newlines in doc are preserved as doc lines.  The string is stored in
 ;;;     ; command-spec meta inside config-env (so it travels with env
 ;;;     ; overlays/snapshots), not in a global docs registry.
+;;;   (remove-command-doc! target)
+;;;     ; remove the custom doc string from that command.
 ;;;
 ;;; `define-sh` writes the definition into config-env.command-defs, binds the
 ;;; repl name to a callable sh-def-value handle, and returns that handle.
@@ -50,6 +52,7 @@
  bind-shell-command
  unbind-shell-command
  set-command-doc!
+ remove-command-doc!
  (struct-out sh-def-value))
 
 (define (normalize-define-sh header body)
@@ -170,5 +173,13 @@
   (define cfg1 (config-env-set-command-doc cfg target* doc))
   (call-config-set-hook cfg1)
   (call-effect-hook 'config/set-command-doc target*)
+  (void))
+
+(define (remove-command-doc! target)
+  (define target* (doc-target* 'remove-command-doc! target))
+  (define-values (cfg _rt _rctx) (call-env-hook))
+  (define cfg1 (config-env-remove-command-doc cfg target*))
+  (call-config-set-hook cfg1)
+  (call-effect-hook 'config/remove-command-doc target*)
   (void))
 

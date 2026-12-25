@@ -986,9 +986,9 @@
   ;; Snapshot keeps the doc.
   (define restored (config-env-from-snapshot (config-env-snapshot cfg1)))
   (check-equal? (config-env-command-doc restored "greet") doc)
-  ;; Removing docs restores generated-only docs.
+  ;; Removing docs uses a dedicated function and restores generated-only docs.
   (define-values (cfg2 _rt2 status2 _vals2 _fx2 _out2 err2)
-    (capture-eval cfg1 rt0 rctx "(set-command-doc! 'greet #f)"))
+    (capture-eval cfg1 rt0 rctx "(remove-command-doc! 'greet)"))
   (check-equal? status2 0)
   (check-equal? err2 "")
   (check-false (command-spec-doc (config-env-def cfg2 'greet))))

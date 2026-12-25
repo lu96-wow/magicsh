@@ -260,7 +260,7 @@ magicsh 的实现重点收敛在三条边界上，后续所有模块都围绕它
 ;; env-effect: none | runtime | config-var | config-def | config-binding | both
 ;; meta: provenance / doc / POSIX special? 等
 ;;       用户文档是 meta['doc] 里的字符串（换行渲染为多行），随 config-env 快照/overlay 变化；
-;;       set-command-doc! 写当前会话，env-set-command-doc 在指定 env 闭包上纯更新
+;;       set-command-doc! / remove-command-doc! 写当前会话，env-set-command-doc / env-remove-command-doc 在指定 env 闭包上纯更新
 
 (struct command-ref (kind target) #:transparent)
 ;; kind 'def  : target 是 command-defs 的 symbol（跟随重定义）

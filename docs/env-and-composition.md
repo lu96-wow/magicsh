@@ -300,7 +300,7 @@ global documentation registry:
 (set-command-doc! "greet" "Print a greeting for WHO.\nUsage: greet WHO")
 
 ;; Remove custom docs and fall back to generated definition docs.
-(set-command-doc! "greet" #f)
+(remove-command-doc! "greet")
 ```
 
 The pure env operations make the same edit on any env value without touching
@@ -310,6 +310,8 @@ the current session:
 (define documented (env-set-command-doc (current-env) "greet"
                                         "Print a greeting for WHO."))
 (env-command-doc documented "greet")   ; => "Print a greeting for WHO."
+(define cleared (env-remove-command-doc documented "greet"))
+(env-command-doc cleared "greet")      ; => #f
 (env-command-doc (current-env) "greet") ; => #f (session unchanged)
 ```
 

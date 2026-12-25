@@ -265,13 +265,15 @@
   (define spec1 (command-spec-with-doc spec0 "List directory contents."))
   (check-equal? (command-spec-doc spec1) "List directory contents.")
   (check-false (command-spec-doc spec0))
-  ;; #f removes custom docs.
-  (define spec2 (command-spec-with-doc spec1 #f))
+  ;; Dedicated removal function clears docs; only strings are accepted by set.
+  (define spec2 (command-spec-without-doc spec1))
   (check-false (command-spec-doc spec2))
+  (check-equal? (command-spec-doc spec1) "List directory contents.")
   ;; Multi-line strings are kept verbatim; validation rejects non-strings.
   (define multi "Line one\nLine two")
   (check-equal? (command-spec-doc (command-spec-with-doc spec0 multi)) multi)
   (check-exn exn:fail? (lambda () (command-spec-with-doc spec0 '(a b))))
+  (check-exn exn:fail? (lambda () (command-spec-with-doc spec0 #f)))
   (check-equal? (command-spec-doc (make-external-spec "ls" #:meta (hash 'doc "d2"))) "d2")
   (define def-spec
     (command-spec-with-doc
@@ -325,4 +327,9 @@
   (check-equal? (config-env-command-doc
                  (config-env-set-command-doc defined-only "lonely" "Solo docs.")
                  'lonely)
-                "Solo docs."))
+                "Solo docs.")
+  (check-false (config-env-command-doc
+                (config-env-remove-command-doc
+                 (config-env-set-command-doc defined-only "lonely" "Solo docs.")
+                 "lonely")
+                'lonely)))

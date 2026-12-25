@@ -36,6 +36,7 @@
  config-env-set-def config-env-remove-def
  config-env-define-sh
  config-env-command-doc config-env-set-command-doc
+ config-env-remove-command-doc
 
  ;; shell name bindings (shell side)
  config-env-binding config-env-binding-entry config-env-has-binding?
@@ -296,41 +297,31 @@
         (define def-spec (config-env-def cfg sym))
         (and def-spec (command-spec-doc def-spec))])]))
 
-(define (set-def-doc cfg key doc)
-  (define spec (config-env-def cfg key))
-  (unless spec
-    (error 'config-env-set-command-doc
-           "no active command definition for key: ~s" key))
-  (config-env-set-def cfg key (command-spec-with-doc spec doc)))
-
-(define (config-env-set-command-doc cfg target doc)
+(define (config-env-update-command-spec cfg target update)
   (assert-config-env 'config-env-set-command-doc cfg)
   (define who 'config-env-set-command-doc)
   (check-doc-target who target)
+  (define (update-def key)
+    (define spec (config-env-def cfg key))
+    (unless spec
+      (error who "no active command definition for key: ~s" key))
+    (config-env-set-def cfg key (update spec)))
   (cond
     [(symbol? target)
-     (set-def-doc cfg target doc)]
+     (update-def target)]
     [else
      (define ref (config-env-binding cfg target))
      (cond
        [ref
         (case (command-ref-kind ref)
-          [(def)
-           (define key (command-ref-target ref))
-           (define spec (config-env-def cfg key))
-           (unless spec
-             (error who
-                    "shell binding ~s points to missing definition: ~s"
-                    target key))
-           (config-env-set-def cfg key (command-spec-with-doc spec doc))]
+          [(def) (update-def (command-ref-target ref))]
           [(spec)
            (define spec (command-ref-target ref))
-           (define spec* (command-spec-with-doc spec doc))
            (struct-copy config-env cfg
                         [shell-bindings
                          (hash-set (config-env-shell-bindings cfg)
                                    target
-                                   (capture-ref spec*))])]
+                                   (capture-ref (update spec)))])]
           [else
            (error who "unsupported command-ref kind for ~s: ~s"
                   target (command-ref-kind ref))])]
@@ -338,14 +329,19 @@
         ;; Also accept a definition key spelled as a string when no shell
         ;; binding exists yet (e.g. before bind-shell-command).
         (define sym (string->symbol target))
-        (define def-spec (config-env-def cfg sym))
         (cond
-          [def-spec
-           (config-env-set-def cfg sym (command-spec-with-doc def-spec doc))]
+          [(config-env-def cfg sym) (update-def sym)]
           [else
            (error who
                   "no shell binding or command definition named: ~s"
                   target)])])]))
+
+(define (config-env-set-command-doc cfg target doc)
+  (config-env-update-command-spec
+   cfg target (λ (spec) (command-spec-with-doc spec doc))))
+
+(define (config-env-remove-command-doc cfg target)
+  (config-env-update-command-spec cfg target command-spec-without-doc))
 
 (define (config-env-resolve-ref cfg ref)
   (assert-config-env 'config-env-resolve-ref cfg)

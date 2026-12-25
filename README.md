@@ -52,7 +52,7 @@ This makes the following guarantees possible:
 - `cd` changes only `runtime-env`; it does not dirty configuration or the host Racket process cwd.
 - `export`, `unset`, and assignments change only `config-env`; they do not mutate the host process environment.
 - `define-sh` and `bind-shell-command` are separate operations: definitions can be followed or explicitly captured.
-- `set-command-doc!` / `env-set-command-doc` store a simple doc string inside the command-spec meta in the environment, so docs travel with overlays and snapshots.
+- `set-command-doc!` / `remove-command-doc!` and `env-set-command-doc` / `env-remove-command-doc` manage a simple doc string inside command-spec meta, so docs travel with overlays and snapshots.
 - `env-add` / `env-sub` are pure overlays; tombstones express deletion/unbinding.
 - `save-env` / `load-env` / `env-use` switch whole configuration snapshots without changing cwd, jobs, namespace state, or the host process environment.
 

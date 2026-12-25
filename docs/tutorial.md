@@ -315,6 +315,7 @@ have not applied, use the pure `env-set-command-doc` function:
 ```racket
 (define documented (env-set-command-doc (current-env) "findnote"
                                         "Search the tutorial notes."))
+(define cleared (env-remove-command-doc documented "findnote"))
 ```
 
 ### 3.6 Definitions are data, not closures
