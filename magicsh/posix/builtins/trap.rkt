@@ -9,6 +9,7 @@
          racket/string
          "../../exec/context.rkt"
          "../common.rkt"
+         "../state.rkt"
          "../traps.rkt")
 
 (provide builtin-trap run-exit-trap)

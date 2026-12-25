@@ -23,6 +23,16 @@
 (define (make-job-notice-tracker)
   (job-notice-tracker (hasheq)))
 
+(define (present-job-set jobs)
+  (for/fold ([p (hasheq)]) ([j (in-list jobs)])
+    (hash-set p (job-id j) #t)))
+
+(define (prune-known known present)
+  (for/fold ([k known]) ([id (in-list (hash-keys known))])
+    (if (hash-has-key? present id)
+        k
+        (hash-remove k id))))
+
 ;; Pure tracker transition: remember running/stopped states for currently
 ;; present jobs and forget ids that disappeared from the job table.
 (define (job-notice-tracker-sync tr jr)
@@ -31,21 +41,14 @@
     [(not jr) tr]
     [else
      (define jobs (runtime-jobs-list jr))
-     (define present
-       (for/fold ([p (hasheq)]) ([j (in-list jobs)])
-         (hash-set p (job-id j) #t)))
+     (define present (present-job-set jobs))
      (define next
        (for/fold ([k known]) ([j (in-list jobs)])
          (define id (job-id j))
          (if (eq? (job-state j) 'done)
              k
              (hash-set k id (job-state j)))))
-     (define pruned
-       (for/fold ([k next]) ([id (in-list (hash-keys next))])
-         (if (hash-has-key? present id)
-             k
-             (hash-remove k id))))
-     (job-notice-tracker pruned)]))
+     (job-notice-tracker (prune-known next present))]))
 
 ;; Reap finished jobs, emit notices for newly done/stopped jobs, remove done
 ;; jobs from the shared job-runtime table, and return (values tracker' notices).
@@ -78,9 +81,5 @@
             (values (hash-set k id state) n p*)]
            [else
             (values k n p*)])))
-     (define known2
-       (for/fold ([k known1]) ([id (in-list (hash-keys known1))])
-         (if (hash-has-key? present id)
-             k
-             (hash-remove k id))))
-     (values (job-notice-tracker known2) (reverse notices-rev))]))
+     (values (job-notice-tracker (prune-known known1 present))
+             (reverse notices-rev))]))

@@ -37,6 +37,7 @@
          "state.rkt"
          "history.rkt"
          "context.rkt"
+         "input-mode.rkt"
          "../profile/profile-view.rkt"
          "../profile/display-profile.rkt"
          "prompt-sync.rkt"
@@ -101,7 +102,7 @@
   (ui-state-install-notices
    (ui-state-install-docs
     (ui-state-install-completion
-     (make-ui-state iv '() #f active-theme #f (ui-history-empty)
+     (make-ui-state iv #f active-theme #f (ui-history-empty)
                     #:settings settings)))))
 
 (define (reset-input-for-prompt st ctx)
@@ -130,9 +131,8 @@
 
 (define (ui-notice st lines [ctx #f])
   (define st1
-    (ui-state-sync-notices
-     (ui-state-set-notices st
-                           (append (ui-state-notices st) lines))))
+    (ui-state-set-notices st
+                          (append (ui-state-notices st) lines)))
   ;; When a context is available, opening/growing the notices dock uses the
   ;; same physical scroll-up + anchor stabilization path as docs/completion.
   (if ctx
@@ -143,7 +143,7 @@
   (ui-state-resize st rows cols))
 
 (define (ui-clear-notices st)
-  (ui-state-sync-notices (ui-state-clear-notices st)))
+  (ui-state-clear-notices st))
 
 ;; Snapshot file capabilities are exposed as domain actions so callers/tests
 ;; can save/load without going through the keymap.  Failures are reported in
@@ -492,10 +492,11 @@
                    (and fw (window-kind fw))))
   ;; Keep completion navigation bound while its document is open in the input
   ;; window too (edit-tui completion key-owner behavior).
+  (define comp-key-cmd (ui-completion-key-command key mods))
   (define comp-cmd
-    (and (ui-completion-key-command key mods)
+    (and comp-key-cmd
          (or (eq? kind 'input) (eq? kind 'completion))
-         (ui-completion-key-command key mods)))
+         comp-key-cmd))
   (cond
     [(and comp-cmd (ui-completion-open? st))
      (define handler (resolve-ui-command comp-cmd ctx))
@@ -685,23 +686,31 @@
 
 ;; ── submit ────────────────────────────────────────────────────────────
 
-(define (ui-submit-plan st)
+(define (ui-submit-plan st [profile default-display-profile])
   (define iv (ui-state-input st))
   (define ed (input-view-editor iv))
   (define src (editor-text ed))
   (define trimmed (string-trim src))
   (define mode (input-view-mode iv))
+  (define im (resolve-input-mode profile mode))
+  (define kind (input-mode-kind im))
+  (define policy (input-mode-submit-policy im))
+  (define ready?
+    (case policy
+      [(balanced) (repl-editor-ready? ed)]
+      [(nonblank)
+       (and (not (string=? trimmed ""))
+            (not (shell-incomplete-source? src)))]
+      [else
+       (if (eq? kind 'repl)
+           (repl-editor-ready? ed)
+           (not (shell-incomplete-source? src)))]))
   (cond
     [(string=? src "") (list 'empty)]
     [(string=? trimmed "") (list 'newline)]
-    [(eq? mode 'repl)
-     (if (repl-editor-ready? ed)
-         (list 'run-repl src)
-         (list 'newline))]
-    [else
-     (if (shell-incomplete-source? src)
-         (list 'newline)
-         (list 'run-shell src))]))
+    [(not ready?) (list 'newline)]
+    [(eq? kind 'repl) (list 'run-repl src)]
+    [else (list 'run-shell src)]))
 
 (define (reclaim-and-reset st ctx)
   (define caps (ui-context-capabilities ctx))
@@ -758,7 +767,7 @@
       '()))
 
 (define (ui-submit st ctx)
-  (define plan (ui-submit-plan st))
+  (define plan (ui-submit-plan st (ui-context-profile ctx)))
   (define caps (ui-context-capabilities ctx))
   (case (car plan)
     [(newline)

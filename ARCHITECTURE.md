@@ -447,6 +447,7 @@ exec/linux-backend.rkt = 默认 Linux 实现
 
 exec/foreground.rkt  前台 pgrp/tty 交接 + 信号转发等待（wait-pids-foreground!）
 exec/process-pipeline.rkt  真实 OS pipe/spawn/pgroup/job 执行引擎
+exec/stage.rkt             两后端共享的 stage plan/展开/赋值/status/IO 语义
 jobs/{table,reap,select,operations,notices}.rkt  作业语义
 os/linux/helper-process.rkt 独立 OS 进程 supervisor（pipe sexpr 协议、独立 pgroup）
 ```
@@ -492,12 +493,16 @@ default-config-env ──overlay──▶ project config ──overlay──▶ 
 ```text
 ui-state
   input : input-view            live 输入区（editor + prompt + mode + workspace + layout）
-  notices : listof string       由 notices 应用投影为底部窗口
   running? : boolean
   theme : role -> face
   stack : bottom-stack          所有底部窗口：layer 上下堆叠，同层左右拆分
   key-prefix : #f | 'c-x | 'c-w 两键命令前缀
+  history / settings
 ```
+
+- 应用业务状态（completion/docs/notices）只存在对应窗口的 `window.meta` 中，
+  由各 app 模块投影到统一 `window.editor` / `meta['line-faces]`；核心 state
+  不保存副本来避免双真相源。
 
 - `bottom-stack = layers (top→bottom) + focus('input | window-id)`。
 - 每个 `window` 统一为：`view + 无限 edit 世界`（`editor-state` + `top-line`/`left-column`

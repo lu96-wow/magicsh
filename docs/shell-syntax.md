@@ -65,7 +65,7 @@ In the interactive UI, incomplete input (unclosed quotes, trailing pipe, unfinis
   echo hello | tr a-z A-Z
   printf 'a\nb\n' | grep -F -- b
   ```
-- On the default Linux backend, pipelines use real OS pipes, `posix_spawn`, and process groups. A sequential fallback exists for hosts without the full process-ops backend (mainly tests/restricted hosts).
+- On the default Linux backend, pipelines use real OS pipes, `posix_spawn`, and process groups. A sequential fallback exists for hosts without the full process-ops backend (mainly tests/restricted hosts); both backends share the same stage expansion, redirection, assignment/special-builtin, and exit-status rules. Background lines on the sequential fallback are restricted-host detached threads and are not added to the job table (`$!`, `jobs/fg/bg/wait` require the process backend).
 
 > Pipeline stages and subshells isolate config/runtime changes. Their status, effects, and shared job runtime return to the outer shell.
 

@@ -82,6 +82,14 @@
 (define (tombstone-sexpr? v)
   (equal? v '(tombstone)))
 
+(define (sexpr-field v key who)
+  (unless (and (pair? v) (list? (cdr v)))
+    (error who "expected association list, got: ~s" v))
+  (define entry (assoc key (cdr v)))
+  (unless entry
+    (error who "missing ~s in ~s" key v))
+  (cadr entry))
+
 (define (value-or-tombstone->sexpr v)
   (if (config-tombstone? v)
       '(tombstone)
@@ -104,11 +112,7 @@
   (unless (and (pair? v) (eq? (car v) 'sh-def-source))
     (error 'sexpr->sh-def-source "expected sh-def-source, got: ~s" v))
   (define fields (cdr v))
-  (define (field key)
-    (define entry (assoc key fields))
-    (unless entry
-      (error 'sexpr->sh-def-source "missing ~s in ~s" key v))
-    (cadr entry))
+  (define (field key) (sexpr-field v key 'sexpr->sh-def-source))
   (define name (field 'name))
   (define params (field 'params))
   (define body-entry (assoc 'body fields))
@@ -140,11 +144,7 @@
   (unless (and (pair? v) (eq? (car v) 'command-spec))
     (error 'sexpr->command-spec "expected command-spec, got: ~s" v))
   (define fields (cdr v))
-  (define (field key)
-    (define entry (assoc key fields))
-    (unless entry
-      (error 'sexpr->command-spec "missing ~s in ~s" key v))
-    (cadr entry))
+  (define (field key) (sexpr-field v key 'sexpr->command-spec))
   (define name (field 'name))
   (define kind (field 'kind))
   (define payload-raw (field 'payload))
@@ -178,11 +178,7 @@
   (unless (and (pair? v) (eq? (car v) 'command-ref))
     (error 'sexpr->command-ref "expected command-ref, got: ~s" v))
   (define fields (cdr v))
-  (define (field key)
-    (define entry (assoc key fields))
-    (unless entry
-      (error 'sexpr->command-ref "missing ~s in ~s" key v))
-    (cadr entry))
+  (define (field key) (sexpr-field v key 'sexpr->command-ref))
   (define kind (field 'kind))
   (define target-raw (field 'target))
   (case kind
@@ -239,11 +235,7 @@
   (unless (and (pair? data) (eq? (car data) 'magicsh-config-env))
     (error 'sexpr->config-env "not a magicsh config-env: ~s" data))
   (define fields (cdr data))
-  (define (field key)
-    (define entry (assoc key fields))
-    (unless entry
-      (error 'sexpr->config-env "missing ~s in config data" key))
-    (cadr entry))
+  (define (field key) (sexpr-field data key 'sexpr->config-env))
   (define version (field 'version))
   (unless (equal? version config-format-version)
     (error 'sexpr->config-env "unsupported config version: ~s" version))
@@ -341,9 +333,5 @@
   (unless (and (pair? sx) (eq? (car sx) 'magicsh-config-snapshot))
     (error 'sexpr->config-snapshot "not a config-snapshot: ~s" sx))
   (define fields (cdr sx))
-  (define (field key)
-    (define entry (assoc key fields))
-    (unless entry
-      (error 'sexpr->config-snapshot "missing ~s" key))
-    (cadr entry))
+  (define (field key) (sexpr-field sx key 'sexpr->config-snapshot))
   (config-snapshot (field 'version) (field 'data) (field 'digest)))

@@ -5,14 +5,14 @@
 ;;; Full Linux process pipeline engine using the host process-ops backend:
 ;;; real OS pipes, posix_spawnp file actions, process groups, foreground
 ;;; waitpid/signalfd signal forwarding, background jobs and job table hooks.
+;;; Stage planning/expansion/assignment semantics live in exec/stage.rkt
+;;; (shared with the sequential fallback); this module only owns the process
+;;; execution backend.
 
 (require racket/list
          racket/port
          racket/string
          "../ast/model.rkt"
-         "../env/command-spec.rkt"
-         "../posix/builtin-meta.rkt"
-         "../env/config.rkt"
          "../env/runtime.rkt"
          "../env/effective.rkt"
          "../env/fd.rkt"
@@ -22,14 +22,10 @@
                   O_RDONLY O_RDWR O_WRONLY O_CREAT O_TRUNC O_APPEND O_CLOEXEC)
          "../jobs/table.rkt"
          "context.rkt"
-         "expand.rkt"
          "io.rkt"
          "effect.rkt"
          "host.rkt"
          "../os/process-ops.rkt"
-         "resolve.rkt"
-         "lookup.rkt"
-         "../posix/alias-expand.rkt"
          "../syntax/display.rkt"
          "../syntax/word-expand.rkt"
          "trace.rkt"
@@ -179,90 +175,9 @@
 
 ;; ── stage plans ───────────────────────────────────────────────────────
 
-(struct pplan
-  (kind             ; 'noop | 'inproc-command | 'inproc-direct | 'external
-   argv             ; full argv for inproc-command; exec argv for external
-   exe              ; resolved executable path for external
-   handler          ; direct-command handler
-   handler-args
-   redirs
-   assignments
-   negated?
-   special?
-   display-name)
-  #:transparent)
-
-(define (expanded-stage-commands cmd ctx)
-  (cond
-    [(simple-command? cmd)
-     (define-values (words ctx0)
-       (expand-command-aliases (simple-command-words cmd) ctx))
-     (define-values (argv ctx1) (expand-words/ctx-result words ctx0))
-     (define-values (redirs ctx2)
-       (expand-redirs/ctx-result (simple-command-redirs cmd) ctx1))
-     (define-values (assignments ctx3)
-       (expand-assignments/ctx-result (simple-command-assignments cmd) ctx2))
-     (values argv redirs assignments (simple-command-negated? cmd) ctx3)]
-    [else
-     (error 'process-pipeline "stage command must be lowered first: ~s" cmd)]))
-
 (define (plan-stage cmd ctx)
-  (cond
-    [(direct-command? cmd)
-     (define-values (redirs ctx1)
-       (expand-redirs/ctx-result (direct-command-redirs cmd) ctx))
-     (define handler (direct-command-handler cmd))
-     (define args (direct-command-args cmd))
-     (define name (direct-command-name cmd))
-     (cond
-       [(procedure? handler)
-        (values (pplan 'inproc-direct '() #f handler args redirs '() #f #f name) ctx1)]
-       [else
-        (define program (direct-command-program cmd))
-        (define argv (cons program args))
-        (define env (effective-process-env (sh-ctx-config ctx1) (sh-ctx-runtime ctx1)))
-        (define cwd (runtime-env-cwd (sh-ctx-runtime ctx1)))
-        (define exe (resolve-executable program env cwd))
-        (values (if exe
-                    (pplan 'external argv exe #f '() redirs '() #f #f name)
-                    (pplan 'missing-command argv #f #f '() redirs '() #f #f program))
-                ctx1)])]
-    [(simple-command? cmd)
-     (define-values (argv redirs assignments negated? ctx1)
-       (expanded-stage-commands cmd ctx))
-     (define plan
-       (cond
-         [(null? argv)
-          (pplan 'noop '() #f #f '() redirs assignments negated? #f "")]
-         [else
-          (define cfg (sh-ctx-config ctx1))
-          (define name (car argv))
-          (define-values (kind program-name) (classify-command cfg name))
-          (define special?
-            (and (eq? kind 'in-process)
-                 (command-spec? program-name)
-                 (command-spec-special? program-name)))
-          (case kind
-            ;; Tombstone / missing definition are reported by the invoker through
-            ;; the stage's redirected stderr (never fallback to external).
-            [(missing-command missing-def)
-             (pplan 'inproc-command argv #f #f '() redirs assignments negated? #f name)]
-            [(in-process)
-             (pplan 'inproc-command argv #f #f '() redirs assignments negated? special? name)]
-            [(external)
-             (define stage-cfg (apply-temp-assignments cfg assignments))
-             (define env (effective-process-env stage-cfg (sh-ctx-runtime ctx1)))
-             (define cwd (runtime-env-cwd (sh-ctx-runtime ctx1)))
-             (define exe (resolve-executable program-name env cwd))
-             (define exec-argv (cons program-name (cdr argv)))
-             (if exe
-                 (pplan 'external exec-argv exe #f '() redirs assignments negated? #f name)
-                 ;; Unresolved program: route through invoker/host so the error
-                 ;; respects stage redirections and returns status 127.
-                 (pplan 'inproc-command argv #f #f '() redirs assignments negated? #f program-name))])]))
-     (values plan ctx1)]
-    [else
-     (error 'process-pipeline "unsupported stage command: ~s" cmd)]))
+  (define-values (base ctx1) (plan-basic-stage cmd ctx))
+  (values (resolve-process-stage base ctx1) ctx1))
 
 ;; ── main pipeline execution ────────────────────────────────────────────
 
@@ -310,7 +225,7 @@
     (define plan-vec (list->vector plans))
      (define external? (make-vector n #f))
      (for ([i (in-range n)])
-       (vector-set! external? i (eq? (pplan-kind (vector-ref plan-vec i)) 'external)))
+       (vector-set! external? i (eq? (stage-plan-kind (vector-ref plan-vec i)) 'external)))
      (define conns (make-vector (if (= n 1) 0 (sub1 n)) #f))
      (define stage-pids (make-vector n #f))
      (define builtin-statuses (make-vector n #f))
@@ -331,13 +246,13 @@
      (for ([i (in-range n)])
        (define p (vector-ref plan-vec i))
        (define last? (= i (sub1 n)))
-       (define kind (pplan-kind p))
+       (define kind (stage-plan-kind p))
        (define trace-ctx (if isolated? (vector-ref plan-ctxs i) state-cur))
        (define trace-items
          (case kind
-           [(external inproc-command missing-command) (pplan-argv p)]
+           [(external command) (stage-plan-argv p)]
            [else '()]))
-       (maybe-trace-command trace-ctx trace-items (pplan-assignments p))
+       (maybe-trace-command trace-ctx trace-items (stage-plan-assignments p))
        (if (eq? kind 'external)
            ;; ── external stage: spawn via posix_spawnp ──
            (let ()
@@ -386,7 +301,7 @@
              (define cwd (runtime-env-cwd (sh-ctx-runtime stage-ctx)))
              (define cfg-env
                (apply-temp-assignments (sh-ctx-config stage-ctx)
-                                       (pplan-assignments p)))
+                                       (stage-plan-assignments p)))
              (define env (effective-process-env cfg-env (sh-ctx-runtime stage-ctx)))
              (define envp
                (append
@@ -406,13 +321,13 @@
              (add-fd-table-actions! ops fa shell-fds fd-temp-map)
              (define heredoc-pending
                (add-external-redirs!
-                ops fa (pplan-redirs p) pipe!
+                ops fa (stage-plan-redirs p) pipe!
                 #:noclobber? (shell-option-enabled?
                               (sh-ctx-runtime stage-ctx) 'noclobber)
                 #:umask (runtime-env-umask (sh-ctx-runtime stage-ctx))
                 #:cwd cwd))
              (define use-pgid (or pgid 0))
-             (define argv-with-null (append (pplan-argv p) (list #f)))
+             (define argv-with-null (append (stage-plan-argv p) (list #f)))
              (define pid
                (call-with-process-umask
                 (runtime-env-umask (sh-ctx-runtime stage-ctx))
@@ -420,7 +335,7 @@
                   (dynamic-wind
                     void
                     (λ ()
-                      (spawn! (pplan-exe p) argv-with-null envp fa use-pgid))
+                      (spawn! (stage-plan-exe p) argv-with-null envp fa use-pgid))
                     (λ ()
                       (destroy-fa! fa)
                       (for ([t (in-list fd-temp-fds)]) (close-fd! t)))))))
@@ -431,7 +346,7 @@
              (vector-set! stage-pids i pid)
              (set! extra-effects
                    (append extra-effects
-                           (list (effect 'process/spawn (pplan-argv p)))))
+                           (list (effect 'process/spawn (stage-plan-argv p)))))
              ;; Start top-level pumps (owned by threads).
              (cond
                [bridge-in-r
@@ -490,13 +405,13 @@
                (if (and (not last?) (stage-pipe-stderr? i))
                    base-write
                    (λ (v) (io-write-err top-io v))))
-             (define assignments (pplan-assignments p))
+             (define assignments (stage-plan-assignments p))
              (define stage-input-ctx
                (if isolated? (vector-ref plan-ctxs i) state-cur))
              (define base-cfg (sh-ctx-config stage-input-ctx))
              (define-values (ctx* status)
                (call-with-stage-io
-                stage-input-ctx (pplan-redirs p)
+                stage-input-ctx (stage-plan-redirs p)
                 base-read base-write base-err top-io
                 #:read-buffer (if (zero? i)
                                   (io-read-buffer top-io)
@@ -508,27 +423,15 @@
                      (define cfg* (apply-standalone-assignments
                                    base-cfg (sh-ctx-runtime stage-base-ctx) assignments))
                      (values (sh-ctx-with-config stage-base-ctx cfg*) 0)]
-                    [(inproc-direct)
-                     ((pplan-handler p) (pplan-handler-args p) stage-base-ctx)]
-                    [(inproc-command)
-                     (define special? (pplan-special? p))
-                     (define export-special?
-                       (and special?
-                            (equal? (car (pplan-argv p)) "exec")))
-                     (define stage-cfg
-                       (cond
-                         [export-special? (apply-temp-assignments base-cfg assignments)]
-                         [special? (apply-standalone-assignments
-                                    base-cfg (sh-ctx-runtime stage-base-ctx) assignments)]
-                         [else (apply-temp-assignments base-cfg assignments)]))
-                     (define c0 (sh-ctx-with-config stage-base-ctx stage-cfg))
-                     (define invoker (sh-ctx-invoker c0))
-                     (define-values (c1 status1) (invoker c0 (pplan-argv p)))
-                     (define cfg1
-                       (if special?
-                           (sh-ctx-config c1)
-                           (strip-temp-assignments base-cfg (sh-ctx-config c1) assignments)))
-                     (values (sh-ctx-with-config c1 cfg1) status1)]
+                    [(direct)
+                     (run-inproc-stage!
+                      '() #f '() stage-base-ctx
+                      (λ (c) ((stage-plan-handler p) (stage-plan-handler-args p) c)))]
+                    [(command)
+                     (define argv (stage-plan-argv p))
+                     (run-inproc-stage!
+                      argv (stage-plan-special? p) assignments stage-base-ctx
+                      (λ (c) ((sh-ctx-invoker c) c argv)))]
                     [else (error 'process-pipeline "bad inproc kind: ~a" kind)]))))
              (when prev-port
                (close-port-silently! prev-port)
@@ -536,7 +439,7 @@
                (void))
              (define top-ctx (sh-ctx-with-io ctx* top-io))
              (define effective-status
-               (if (pplan-negated? p)
+               (if (stage-plan-negated? p)
                    (if (zero? status) 1 0)
                    status))
              (define ctx-final (sh-ctx-with-status top-ctx effective-status))
@@ -597,22 +500,17 @@
         (define (stage-effective-status i)
           (if (vector-ref external? i)
               (let ([raw (hash-ref statuses (vector-ref stage-pids i) 1)])
-                (if (pplan-negated? (vector-ref plan-vec i))
+                (if (stage-plan-negated? (vector-ref plan-vec i))
                     (if (zero? raw) 1 0)
                     raw))
               (vector-ref builtin-statuses i)))
-        (define last-status (stage-effective-status (sub1 n)))
+        (define use-pipefail?
+          (and (shell-option-enabled? (sh-ctx-runtime state-cur) 'pipefail)
+               (null? stopped-pids)))
         (define base-status
-          (cond
-            [(and (shell-option-enabled? (sh-ctx-runtime state-cur) 'pipefail)
-                  (null? stopped-pids))
-             (let loop ([i (sub1 n)])
-               (cond
-                 [(< i 0) 0]
-                 [else
-                  (define st (stage-effective-status i))
-                  (if (zero? st) (loop (sub1 i)) st)]))]
-            [else last-status]))
+          (pipeline-exit-status
+           use-pipefail?
+           (for/list ([i (in-range n)]) (stage-effective-status i))))
         (io-flush top-io)
         (cond
           [(pair? stopped-pids)

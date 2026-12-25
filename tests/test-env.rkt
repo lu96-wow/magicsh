@@ -82,6 +82,16 @@
   (define diff (config-env-diff default-config-env cfg))
   (check-equal? (config-diff-removed-bindings diff) '("ls")))
 
+(test-case "config-env overlay merges readonly-vars metadata additively"
+  (define cfg-a (config-env-set-readonly-var empty-config-env "A"))
+  (define cfg-b (config-env-set-readonly-var empty-config-env "B"))
+  (define merged (config-env-overlay cfg-a cfg-b))
+  (define merged-ab (config-env-overlay cfg-b cfg-a))
+  (check-true (config-env-readonly? merged "A"))
+  (check-true (config-env-readonly? merged "B"))
+  (check-equal? (config-env-readonly-vars merged) '("A" "B"))
+  (check-equal? (config-env-readonly-vars merged-ab) '("A" "B")))
+
 (test-case "config-env snapshot roundtrip and digest"
   (define cfg0 (config-env-define-sh default-config-env
                                      '(greet who)

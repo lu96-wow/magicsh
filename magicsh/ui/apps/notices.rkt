@@ -3,8 +3,8 @@
 ;;; magicsh/ui/apps/notices.rkt - notices / error bottom window app
 ;;;
 ;;; Same application pattern as completion.rkt / docs.rkt:
-;;;   * the lines live in ui-state.notices (core state field)
-;;;   * this app projects them onto a unified bottom window:
+;;;   * the lines live only in window.meta['notices] (single source of truth)
+;;;   * this app projects them onto the unified bottom window editor:
 ;;;       window.editor document   = one notice per line
 ;;;       window.meta['notices]    = the projected lines
 ;;;       window.meta['line-faces] = 'notice / 'error per line
@@ -26,6 +26,9 @@
  notices-max-rows
  notices-faces
  notices-preferred-height
+ ui-state-notices
+ ui-state-set-notices
+ ui-state-clear-notices
  ui-state-install-notices
  ui-state-sync-notices
  ui-notices-open?
@@ -89,6 +92,12 @@
                 #:meta (hash))
    '()))
 
+(define (ui-state-notices st)
+  (define w (bottom-stack-ref (ui-state-stack st) notices-window-id))
+  (and w
+       (let ([lines (hash-ref (window-meta w) 'notices '())])
+         (if (list? lines) lines '()))))
+
 (define (ui-state-install-notices st)
   (define stack (ui-state-stack st))
   (if (bottom-stack-ref stack notices-window-id)
@@ -102,11 +111,10 @@
                            #:min-height notices-min-height)
         #:position 'top))))
 
-;; Re-project ui-state.notices onto the notices window.  Empty/cleared notices
-;; hide the window again; the stack normalizer moves focus back to input if
-;; the notices window happened to be focused.
-(define (ui-state-sync-notices st)
-  (define lines (ui-state-notices st))
+;; Project LINES into the notices window (the single write path).  Empty
+;; lines hide the window again; the stack normalizer moves focus back to
+;; input if the notices window happened to be focused.
+(define (ui-state-sync-notices st lines)
   (define stack (ui-state-stack st))
   (define stack*
     (if (bottom-stack-ref stack notices-window-id)
@@ -122,6 +130,14 @@
          #:position 'top)))
   (ui-state-set-stack st stack*))
 
+(define (ui-state-set-notices st lines)
+  (unless (list? lines)
+    (error 'ui-state-set-notices "expected list of strings, got: ~s" lines))
+  (ui-state-sync-notices st lines))
+
+(define (ui-state-clear-notices st)
+  (ui-state-sync-notices st '()))
+
 (define (ui-notices-open? st)
   (define w (bottom-stack-ref (ui-state-stack st) notices-window-id))
   (and w (window-visible? w) #t))
@@ -129,4 +145,4 @@
 ;; Generic close semantics for the notices window: dismiss/clear the current
 ;; notices so the window hides again.
 (define (ui-notices-close st)
-  (ui-state-sync-notices (ui-state-clear-notices st)))
+  (ui-state-clear-notices st))

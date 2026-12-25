@@ -14,7 +14,6 @@
          "op.rkt")
 
 (provide
- screen-shift-up
  screen-remap-resize
  screen-diff-rows
  screen-resize-rows
@@ -24,17 +23,6 @@
  render-screen-ops
  clear-rows-ops
  clear-screen-ops)
-
-(define (screen-shift-up s k)
-  (define h (screen-height s))
-  (define rows (screen-rows s))
-  (define k* (max 0 (min k h)))
-  (define nrows
-    (for/vector ([r (in-range h)])
-      (if (< (+ r k*) h)
-          (vector-ref rows (+ r k*))
-          '())))
-  (make-screen (screen-width s) h nrows '() '()))
 
 ;; Re-map an old screen model onto a resized terminal.  `row-delta` is how far
 ;; the terminal moved existing content vertically during resize (e.g. +N when

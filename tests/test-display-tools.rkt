@@ -17,6 +17,7 @@
          "../magicsh/ui/profile/display-profile.rkt"
          "../magicsh/ui/render/theme.rkt"
          "../magicsh/ui/core/state.rkt"
+         "../magicsh/ui/apps/notices.rkt"
          "../magicsh/ui/core/context.rkt"
          "../magicsh/ui/core/controller.rkt"
          "../magicsh/ui/render/default-view.rkt"

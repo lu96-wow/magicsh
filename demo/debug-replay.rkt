@@ -41,6 +41,7 @@
          "../magicsh/ui/core/stack.rkt"
          "../magicsh/ui/apps/completion.rkt"
          "../magicsh/ui/apps/docs.rkt"
+         "../magicsh/ui/apps/notices.rkt"
          "../magicsh/docs/model.rkt"
          "../magicsh/ui/render/default-view.rkt"
          "../magicsh/ui/render/geometry.rkt")

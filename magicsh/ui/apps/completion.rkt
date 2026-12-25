@@ -41,9 +41,7 @@
  empty-completion-state
  completion-closed-state
  completion-prefix-at
- completion-filter
  completion-has-other?
- completion-update-state
  completion-move-state
  completion-max-rows
  completion-preferred-height
@@ -103,34 +101,8 @@
   (and (>= (string-length s) (string-length prefix))
        (string=? (substring s 0 (string-length prefix)) prefix)))
 
-(define (completion-filter pool prefix)
-  (define cleaned
-    (remove-duplicates
-     (filter (λ (s) (and (string? s) (string-prefix? s prefix))) pool)))
-  (sort cleaned string<?))
-
 (define (completion-has-other? candidates prefix)
   (for/or ([c (in-list candidates)]) (not (string=? c prefix))))
-
-;; Build next completion state from current prefix + filtered candidates.
-;; Menu opens only for a non-empty prefix with at least one candidate that
-;; differs from the typed prefix (otherwise it would just echo the word).
-(define (completion-update-state old candidates prefix prefix-start line col)
-  (define cands (if (list? candidates) candidates '()))
-  (define open? (and (positive? (string-length prefix))
-                     (pair? cands)
-                     (completion-has-other? cands prefix)))
-  (cond
-    [(not open?) (completion-closed-state)]
-    [else
-     (define same-prefix?
-       (and (completion-state? old)
-            (equal? (completion-state-prefix old) prefix)))
-     (define old-index (if same-prefix? (completion-state-index old) 0))
-     (define old-scroll (if same-prefix? (completion-state-scroll-start old) 0))
-     (define idx (max 0 (min old-index (sub1 (length cands)))))
-     (completion-state #t cands idx prefix prefix-start line col
-                       (max 0 old-scroll) (hash))]))
 
 ;; Pure scroll window: keep selected item inside [start, start+height).
 (define (completion-visible-window count index height scroll-start)

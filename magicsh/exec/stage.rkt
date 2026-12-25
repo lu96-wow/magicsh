@@ -2,29 +2,43 @@
 
 ;;; magicsh/exec/stage.rkt
 ;;;
-;;; Shared stage-execution helpers used by both the sequential fallback
-;;; pipeline and the real process pipeline:
+;;; Shared stage-planning / execution semantics used by both the sequential
+;;; fallback pipeline and the real process pipeline:
+;;;   * one unified stage-plan value + canonical simple-command expansion
+;;;   * shared pipeline exit-status rule (last / pipefail)
 ;;;   * in-memory byte readers for materialized stage output
 ;;;   * path resolution relative to runtime-env cwd (never process cwd)
 ;;;   * redirection-aware stage IO construction
-;;;   * temporary prefix-assignment overlay/strip/config updates
+;;;   * POSIX prefix-assignment / special-builtin stage dispatch
 
 (require racket/list
          racket/port
+         "../ast/model.rkt"
          "../env/config.rkt"
          "../env/runtime.rkt"
          "../env/fd.rkt"
+         "../env/effective.rkt"
          "../posix/options.rkt"
+         "../posix/alias-expand.rkt"
          "assign.rkt"
          "context.rkt"
          "io.rkt"
+         "expand.rkt"
+         "lookup.rkt"
+         "resolve.rkt"
          "../syntax/word-expand.rkt")
 
 (provide
+ (struct-out stage-plan)
+ plan-basic-stage
+ resolve-process-stage
+ pipeline-exit-status
  bytes-reader
  resolve-stage-path
  close-port-silently!
  call-with-stage-io
+ expand-simple-command
+ run-inproc-stage!
  apply-temp-assignments
  strip-temp-assignments
  apply-standalone-assignments)
@@ -209,6 +223,165 @@
         (with-handlers ([exn? void])
           (when (output-port? p) (flush-output p))))
       (io-flush top-io))))
+
+;; ── shared stage plan ─────────────────────────────────────────────────
+
+;; One plan shape shared by both pipeline backends.  `kind`:
+;;   noop      : no words (redirs/assignments may still apply)
+;;   command   : simple command dispatched through invoker/host
+;;   direct    : lowered direct-command (handler procedure or program name)
+;;   external  : resolved executable (process backend only)
+;;   missing-command : unresolved direct-command program (process backend)
+(struct stage-plan
+  (kind
+   argv             ; 'command: full argv; 'external: exec argv
+   exe              ; 'external: resolved executable path
+   handler          ; 'direct: procedure or #f
+   handler-args
+   program          ; 'direct: external program fallback / display name
+   redirs
+   assignments
+   negated?
+   special?
+   display-name)
+  #:transparent)
+
+;; Backend-neutral planning: expand a stage command into the shared plan
+;; shape.  Process-specific resolution (`resolve-process-stage`) is layered
+;; on top; the sequential fallback consumes this plan directly.
+(define (plan-basic-stage cmd ctx)
+  (cond
+    [(direct-command? cmd)
+     (define-values (redirs ctx1)
+       (expand-redirs/ctx-result (direct-command-redirs cmd) ctx))
+     (values (stage-plan 'direct '() #f
+                         (direct-command-handler cmd)
+                         (direct-command-args cmd)
+                         (direct-command-program cmd)
+                         redirs '() #f #f (direct-command-name cmd))
+             ctx1)]
+    [(simple-command? cmd)
+     (define-values (argv redirs assignments negated? ctx1)
+       (expand-simple-command cmd ctx))
+     (cond
+       [(null? argv)
+        (values (stage-plan 'noop '() #f #f '() #f
+                            redirs assignments negated? #f "")
+                ctx1)]
+       [else
+        (define special?
+          (command-special? (sh-ctx-config ctx1) (car argv)))
+        (values (stage-plan 'command argv #f #f '() #f
+                            redirs assignments negated? special? (car argv))
+                ctx1)])]
+    [else
+     (error 'plan-basic-stage
+            "stage command must be lowered first: ~s" cmd)]))
+
+;; Process-backend planning: resolve direct-command/external programs into
+;; concrete executable paths while preserving the shared plan semantics.
+;; Unresolved commands stay in the `command` shape so the invoker reports 127
+;; through the stage's redirections; a missing direct program also routes
+;; through the invoker as a plain command argv.
+(define (resolve-process-stage base ctx)
+  (define kind (stage-plan-kind base))
+  (define (as-external plan argv exe)
+    (struct-copy stage-plan plan
+                 [kind 'external]
+                 [argv argv]
+                 [exe exe]
+                 [handler #f]
+                 [handler-args '()]
+                 [special? #f]))
+  (cond
+    [(eq? kind 'direct)
+     (define handler (stage-plan-handler base))
+     (cond
+       [(procedure? handler) base]
+       [else
+        (define program (or (stage-plan-program base) ""))
+        (define argv (cons program (stage-plan-handler-args base)))
+        (define env (effective-process-env (sh-ctx-config ctx)
+                                           (sh-ctx-runtime ctx)))
+        (define cwd (runtime-env-cwd (sh-ctx-runtime ctx)))
+        (define exe (resolve-executable program env cwd))
+        (if exe
+            (as-external base argv exe)
+            (struct-copy stage-plan base
+                         [kind 'command]
+                         [argv argv]
+                         [handler #f]
+                         [handler-args '()]
+                         [program program]
+                         [special? #f]
+                         [display-name program]))])]
+    [(eq? kind 'command)
+     (define argv (stage-plan-argv base))
+     (define cfg (sh-ctx-config ctx))
+     (define name (car argv))
+     (define-values (ckind detail) (classify-command cfg name))
+     (cond
+       [(eq? ckind 'external)
+        (define stage-cfg
+          (apply-temp-assignments cfg (stage-plan-assignments base)))
+        (define env (effective-process-env stage-cfg (sh-ctx-runtime ctx)))
+        (define cwd (runtime-env-cwd (sh-ctx-runtime ctx)))
+        (define exe (resolve-executable detail env cwd))
+        (if exe
+            (as-external base (cons detail (cdr argv)) exe)
+            base)]
+       [else base])]
+    [else base]))
+
+;; Shared POSIX pipeline status rule: without pipefail the last stage status
+;; wins; with pipefail the rightmost non-zero stage status wins.
+(define (pipeline-exit-status pipefail? statuses)
+  (cond
+    [(null? statuses) 0]
+    [pipefail?
+     (let loop ([ss (reverse statuses)])
+       (cond
+         [(null? ss) 0]
+         [(zero? (car ss)) (loop (cdr ss))]
+         [else (car ss)]))]
+    [else (car (reverse statuses))]))
+
+;; ── shared stage planning / dispatch helpers ──────────────────────────
+
+;; Expand a simple command's alias/words/redirections/assignments in the
+;; canonical order.  Both the sequential and process pipeline backends use
+;; this so expansion semantics cannot drift between them.
+(define (expand-simple-command cmd ctx)
+  (define-values (words ctx0)
+    (expand-command-aliases (simple-command-words cmd) ctx))
+  (define-values (argv ctx1) (expand-words/ctx-result words ctx0))
+  (define-values (redirs ctx2)
+    (expand-redirs/ctx-result (simple-command-redirs cmd) ctx1))
+  (define-values (assignments ctx3)
+    (expand-assignments/ctx-result (simple-command-assignments cmd) ctx2))
+  (values argv redirs assignments (simple-command-negated? cmd) ctx3))
+
+;; Run an in-process stage with POSIX assignment/special-builtin semantics.
+;; INVOKE receives the prepared context and returns (values ctx' status).
+;; Prefix assignments are temporary for ordinary commands, persistent for
+;; special builtins, and exported for `exec`.
+(define (run-inproc-stage! argv special? assignments base-ctx invoke)
+  (define base-cfg (sh-ctx-config base-ctx))
+  (define export-special?
+    (and special? (pair? argv) (equal? (car argv) "exec")))
+  (define stage-cfg
+    (cond
+      [export-special? (apply-temp-assignments base-cfg assignments)]
+      [special? (apply-standalone-assignments
+                 base-cfg (sh-ctx-runtime base-ctx) assignments)]
+      [else (apply-temp-assignments base-cfg assignments)]))
+  (define c0 (sh-ctx-with-config base-ctx stage-cfg))
+  (define-values (c1 status1) (invoke c0))
+  (define cfg1
+    (if special?
+        (sh-ctx-config c1)
+        (strip-temp-assignments base-cfg (sh-ctx-config c1) assignments)))
+  (values (sh-ctx-with-config c1 cfg1) status1))
 
 ;; Apply prefix assignments for a command stage (exported temporarily).
 (define (apply-temp-assignments cfg assignments)

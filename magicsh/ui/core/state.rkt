@@ -7,7 +7,9 @@
 ;;;     input   : live input-view (editor/prompt/mode/workspace)
 ;;;     stack   : bottom-stack (all input-time state windows; tiled vertically
 ;;;               in layers, layers may split horizontally)
-;;;     notices / running? / theme   (notices projected by ui/apps/notices.rkt)
+;;;     running? / theme / key-prefix / history / settings
+;;;   App business state (completion/docs/notices) lives only in window.meta
+;;;   and is projected into the unified window editor by each app module.
 ;;;
 ;;; There is only one kind of state window: bottom window.  A window is a
 ;;; unified view + infinite edit world (window.rkt).  Core state is generic and
@@ -29,7 +31,6 @@
  (struct-out ui-state)
  make-ui-state
  ui-state-input
- ui-state-notices
  ui-state-running?
  ui-state-theme
  ui-state-stack
@@ -42,12 +43,10 @@
  ui-state-focus-id
  ui-state-focus-window
  ui-state-set-input
- ui-state-set-notices
  ui-state-set-running
  ui-state-set-theme
  ui-state-set-stack
  ui-state-set-focus
- ui-state-clear-notices
  ui-state-resize
  ui-state-set-input-view-text
  ui-state-set-mode
@@ -69,7 +68,7 @@
 ;; key-prefix : #f | 'c-x | 'c-w
 ;; history    : ui-history (session-only, never persisted)
 (struct ui-state
-  (input notices running? theme stack key-prefix history settings)
+  (input running? theme stack key-prefix history settings)
   #:transparent)
 
 ;; ── construction / layout sync ────────────────────────────────────────
@@ -94,7 +93,6 @@
   (struct-copy ui-state st [input iv2]))
 
 (define (make-ui-state input
-                       [notices '()]
                        [running? #f]
                        [theme (hash)]
                        [stack #f]
@@ -107,7 +105,7 @@
       [(not stack) empty-bottom-stack]
       [(bottom-stack? stack) stack]
       [else (error 'make-ui-state "expected bottom-stack or #f, got: ~s" stack)]))
-  (layout-state (ui-state input notices (and running? #t) theme stack* #f history
+  (layout-state (ui-state input (and running? #t) theme stack* #f history
                           settings)))
 
 (define (ui-state-layout st)
@@ -139,7 +137,6 @@
       st
       (struct-copy ui-state st [stack stack*])))
 
-(define (ui-state-set-notices st v) (struct-copy ui-state st [notices v]))
 (define (ui-state-set-running st v)
   (struct-copy ui-state st [running? (and v #t)]))
 (define (ui-state-set-theme st v) (struct-copy ui-state st [theme v]))
@@ -221,9 +218,6 @@
        #:max-height max-height)))
 
 ;; ── pure REPL UI registers ────────────────────────────────────────────
-
-(define (ui-state-clear-notices st)
-  (ui-state-set-notices st '()))
 
 (define (ui-state-resize st rows cols)
   (define iv* (input-view-resize (ui-state-input st) rows cols))

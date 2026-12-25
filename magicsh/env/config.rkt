@@ -498,8 +498,27 @@
   (for/fold ([acc base]) ([(k v) (in-hash overlay)])
     (hash-set acc k v)))
 
+(define (readonly-list-of meta)
+  (define raw (hash-ref meta readonly-vars-meta-key '()))
+  (if (list? raw) raw '()))
+
+;; Metadata overlay is right-biased for ordinary keys, but readonly-vars is a
+;; set attribute: combining config layers must preserve readonly declarations
+;; from both sides instead of letting the overlay erase the base list.
+(define (metadata-overlay base overlay)
+  (define merged (hash-overlay base overlay))
+  (cond
+    [(or (hash-has-key? base readonly-vars-meta-key)
+         (hash-has-key? overlay readonly-vars-meta-key))
+     (hash-set merged readonly-vars-meta-key
+               (sort (remove-duplicates
+                      (append (readonly-list-of base)
+                              (readonly-list-of overlay)))
+                     string<?))]
+    [else merged]))
+
 ;; Right-biased overlay: overlay entries (including tombstones) win; base is
-;; never mutated.
+;; never mutated.  readonly-vars metadata is merged additively.
 (define (config-env-overlay base overlay)
   (assert-config-env 'config-env-overlay base)
   (assert-config-env 'config-env-overlay overlay)
@@ -514,5 +533,5 @@
                  (config-env-export-table overlay))
    (hash-overlay (config-env-option-table base)
                  (config-env-option-table overlay))
-   (hash-overlay (config-env-metadata base)
-                 (config-env-metadata overlay))))
+   (metadata-overlay (config-env-metadata base)
+                     (config-env-metadata overlay))))

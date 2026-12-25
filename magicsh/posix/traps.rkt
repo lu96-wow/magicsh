@@ -5,18 +5,12 @@
 ;;; Pure trap condition normalization/formatting plus functional trap-table
 ;;; updates over runtime-env shell-state.
 
-(require racket/string
-         "state.rkt")
+(require racket/string)
 
 (provide
  trap-signal-table
  trap-normalize-condition
- trap-format-entry
- runtime-env-traps
- runtime-env-with-traps
- runtime-env-set-trap
- runtime-env-remove-trap
- runtime-env-clear-traps)
+ trap-format-entry)
 
 (define trap-signal-table
   '((1 . "HUP") (2 . "INT") (3 . "QUIT") (4 . "ILL") (5 . "TRAP")

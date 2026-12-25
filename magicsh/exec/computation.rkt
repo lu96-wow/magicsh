@@ -10,7 +10,8 @@
          "../env/config.rkt"
          "context.rkt"
          "io.rkt"
-         "control.rkt")
+         "control.rkt"
+         "stage.rkt")
 
 (provide
  (struct-out sh-comp)
@@ -216,17 +217,14 @@
      (values ctx* (if (zero? status) 1 0)))
    (format "! ~a" (comp-description c))))
 
-;; Subshell: discard config/runtime changes made inside, keep status/effects.
+;; Subshell: discard config/runtime changes made inside, keep status/effects
+;; (and the shared job-runtime register) through the one isolation helper.
 (define (comp-subshell comp)
   (define c (normalize-comp comp))
   (make-comp
    (λ (ctx)
      (define-values (ctx* status) (run-comp c ctx))
-     (define restored
-       (struct-copy sh-ctx ctx*
-                    [config (sh-ctx-config ctx)]
-                    [runtime (sh-ctx-runtime ctx)]))
-     (values restored status))
+     (values (sh-ctx-restore-isolated ctx ctx* status) status))
    (format "( ~a )" (comp-description c))))
 
 ;; Pipeline combinator: connect computations left-to-right, feeding each
@@ -236,16 +234,6 @@
 ;; status is the last stage's status.  Arbitrary computations/stages receive a
 ;; non-terminal IO so external commands cannot bypass the pipe by inheriting
 ;; the tty.
-(define (pipe-bytes-reader bv)
-  (define n (bytes-length bv))
-  (define pos 0)
-  (λ ()
-    (if (>= pos n)
-        eof
-        (let ([end (min n (+ pos 65536))])
-          (begin0 (subbytes bv pos end)
-            (set! pos end))))))
-
 (define (comp-pipe . comps)
   (when (null? comps)
     (error 'comp-pipe "at least one computation is required"))
@@ -268,7 +256,7 @@
                 (define stage-read
                   (cond
                     [(zero? index) (λ () (io-read top-io))]
-                    [else (pipe-bytes-reader (or prev-bytes #""))]))
+                    [else (bytes-reader (or prev-bytes #""))]))
                 (define stage-write
                   (if last?
                       (λ (v) (io-write top-io v))
@@ -292,8 +280,7 @@
                     [else
                      (define b
                        (string->bytes/utf-8 (get-output-string capture)))
-                     (with-handlers ([exn? void])
-                       (close-output-port capture))
+                     (close-port-silently! capture)
                      b]))
                 (loop (cdr remaining) (add1 index) next-bytes ctx-next)])))
          (values ctx-final status)))

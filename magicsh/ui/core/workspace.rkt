@@ -30,11 +30,7 @@
  workspace-terminal-size
  workspace-usable-rect
  workspace-input-window-rect
- workspace-available-size
- workspace-live-anchor-abs
- workspace-live-anchor-rel
- workspace-viewport-screen-rect
- workspace-usable-rel->abs)
+ workspace-available-size)
 
 (struct workspace
   (terminal-rows terminal-cols usable-rect input-window-rect reserve)
@@ -85,27 +81,3 @@
   (struct-copy workspace ws
                [input-window-rect
                 (rect (rect-x u) (rect-y u) (rect-w u) h)]))
-
-;; local coords are relative to input-window top-left
-(define (workspace-live-anchor-abs ws local-row local-col)
-  (define r (workspace-input-window-rect ws))
-  (values (+ (rect-y r) local-row)
-          (+ (rect-x r) local-col)))
-
-;; relative to usable window top-left
-(define (workspace-live-anchor-rel ws local-row local-col)
-  (define u (workspace-usable-rect ws))
-  (define-values (ar ac) (workspace-live-anchor-abs ws local-row local-col))
-  (values (- ar (rect-y u)) (- ac (rect-x u))))
-
-(define (workspace-usable-rel->abs ws row col)
-  (define u (workspace-usable-rect ws))
-  (values (+ (rect-y u) row) (+ (rect-x u) col)))
-
-;; viewport rect is relative to the usable window
-(define (workspace-viewport-screen-rect ws vp-rel-rect)
-  (define u (workspace-usable-rect ws))
-  (rect (+ (rect-x u) (rect-x vp-rel-rect))
-        (+ (rect-y u) (rect-y vp-rel-rect))
-        (rect-w vp-rel-rect)
-        (rect-h vp-rel-rect)))

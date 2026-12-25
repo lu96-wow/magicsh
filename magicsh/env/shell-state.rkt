@@ -109,23 +109,31 @@
 (define (shell-state-with-getopts st v)
   (unless (or (not v) (getopts-cursor? v))
     (error 'shell-state-with-getopts "expected #f or getopts-cursor, got: ~s" v))
-  (struct-copy shell-state st [getopts v]))
+  (if (eq? v (shell-state-getopts st))
+      st
+      (struct-copy shell-state st [getopts v])))
 
 (define (shell-state-with-umask st v)
   (unless (and (exact-integer? v) (<= 0 v) (<= v #o7777))
     (error 'shell-state-with-umask "invalid umask: ~s" v))
-  (struct-copy shell-state st [umask v]))
+  (if (= v (shell-state-umask st))
+      st
+      (struct-copy shell-state st [umask v])))
 
 (define (shell-state-with-shell-name st v)
   (unless (string? v)
     (error 'shell-state-with-shell-name "expected string, got: ~s" v))
-  (struct-copy shell-state st [shell-name v]))
+  (if (string=? v (shell-state-shell-name st))
+      st
+      (struct-copy shell-state st [shell-name v])))
 
 (define (shell-state-with-last-bg-pid st v)
   (unless (or (not v) (and (exact-integer? v) (> v 0)))
     (error 'shell-state-with-last-bg-pid
            "expected positive pid or #f, got: ~s" v))
-  (struct-copy shell-state st [last-bg-pid v]))
+  (if (equal? v (shell-state-last-bg-pid st))
+      st
+      (struct-copy shell-state st [last-bg-pid v])))
 
 (define (shell-state-with-fd-table st v)
   (check-hash 'shell-state-with-fd-table v)
