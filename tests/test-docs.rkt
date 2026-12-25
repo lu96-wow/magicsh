@@ -808,3 +808,51 @@
   (check-true (string-contains?
                (string-join (docs-state-lines ds) "\n")
                "(define (my-helper x)")))
+
+(test-case "custom command docs resolve from env command-spec meta and change with env"
+  (define cfg0
+    (config-env-bind-shell-command
+     (config-env-define-sh default-config-env
+                           '(greet (who string #:positional? #t))
+                           '(sh-cmd "echo" who))
+     "greet" 'greet))
+  (define cfg1 (config-env-set-command-doc cfg0 "greet" "Say hello to WHO."))
+  ;; Shell and repl lookups both see the doc attached to the command spec.
+  (define t-shell (docs-target-at 'shell "greet bob" 2 cfg1 '()))
+  (check-equal? (doc-target-kind t-shell) 'sh-def)
+  (check-true (string-contains?
+               (string-join (doc-target-local-lines t-shell) "\n")
+               "Say hello to WHO."))
+  (define t-repl (docs-target-at 'repl "(greet \"bob\")" 3 cfg1 '()))
+  (check-equal? (doc-target-kind t-repl) 'sh-def)
+  (check-true (string-contains?
+               (string-join (doc-target-local-lines t-repl) "\n")
+               "Say hello to WHO."))
+  ;; Switching back to an env without the doc removes it; docs are not global.
+  (define t-old (docs-target-at 'shell "greet bob" 2 cfg0 '()))
+  (check-false (string-contains?
+                (string-join (doc-target-local-lines t-old) "\n")
+                "Say hello to WHO."))
+  ;; Structured docs render standard sections.
+  (define cfg2
+    (config-env-set-command-doc
+     cfg0 "greet"
+     (hash 'usage "greet WHO"
+           'description "Custom structured docs."
+           'examples '("greet world"))))
+  (define lines (doc-target-local-lines
+                 (docs-target-at 'shell "greet" 2 cfg2 '())))
+  (define text (string-join lines "\n"))
+  (check-true (string-contains? text section-usage))
+  (check-true (string-contains? text "greet WHO"))
+  (check-true (string-contains? text "Custom structured docs."))
+  (check-true (string-contains? text section-examples))
+  ;; External commands with custom docs complete locally instead of using man.
+  (define cfg3
+    (config-env-set-command-doc default-config-env "ls" "Project-local ls docs."))
+  (define t-ls (docs-target-at 'shell "ls -l" 1 cfg3 '()))
+  (check-equal? (doc-target-kind t-ls) 'external)
+  (check-true (pair? (doc-target-local-lines t-ls)))
+  (check-true (string-contains?
+               (string-join (doc-target-local-lines t-ls) "\n")
+               "Project-local ls docs.")))

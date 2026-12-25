@@ -10,20 +10,22 @@
 ;;; tui:read-event: block until the next event is due, then return one tui
 ;;; key/paste/resize event.
 
-(require
- (only-in tui mods key-event paste-event resize-event)
- (only-in "../magicsh/editor/keymap.rkt" parse-key-spec))
+(require racket/list
+         racket/string
+         (only-in tui mods key-event paste-event resize-event)
+         (only-in "../magicsh/editor/keymap.rkt" parse-key-spec))
 
 (provide
  default-typing-delay-ms
  build-script script-steps
  build-wait build-key build-keys build-backspaces
- build-text build-line
+ build-text build-line build-code-form
  build-paste build-resize
  steps->timeline make-script-reader)
 
 (define default-typing-delay-ms 35)
 (define line-enter-delay-ms 160)
+(define code-line-delay-ms 16)
 (define no-mods (mods #f #f #f))
 
 (define step-kinds '(wait type key paste resize))
@@ -102,6 +104,97 @@
    (build-text text char-delay-ms)
    (build-wait line-enter-delay-ms)
    (build-key "enter")))
+
+;; ── multi-line Racket code input ──────────────────────────────────────
+
+(define (split-leading-indent line)
+  (define n (string-length line))
+  (let loop ([i 0])
+    (if (and (< i n)
+             (let ([ch (string-ref line i)])
+               (or (char=? ch #\space) (char=? ch #\tab))))
+        (loop (add1 i))
+        (values (substring line 0 i) (substring line i)))))
+
+(define (common-prefix-length a b)
+  (define limit (min (string-length a) (string-length b)))
+  (let loop ([i 0])
+    (if (and (< i limit)
+             (char=? (string-ref a i) (string-ref b i)))
+        (loop (add1 i))
+        i)))
+
+(define (code-form-lines code)
+  (define raw
+    (cond
+      [(string? code) (string-split code "\n" #:trim? #f)]
+      [(and (list? code) (andmap string? code)) code]
+      [else
+       (error 'build-code-form
+              "expected a string or list of strings, got: ~s" code)]))
+  ;; A trailing newline in a string literal is a terminator, not an empty line.
+  (cond
+    [(string? code)
+     (let strip ([ls raw])
+       (if (and (pair? ls)
+                (string=? (last ls) ""))
+           (strip (drop-right ls 1))
+           ls))]
+    [else raw]))
+
+(define (indent-transition-steps from-indent to-indent char-delay-ms)
+  (define common (common-prefix-length from-indent to-indent))
+  (define remove-count (- (string-length from-indent) common))
+  (define add-indent (substring to-indent common))
+  (build-script
+   (for/list ([_ (in-range remove-count)])
+     (build-script
+      (build-wait (min code-line-delay-ms char-delay-ms))
+      (build-key "backspace")))
+   (if (string=? add-indent "")
+       '()
+       (build-text add-indent char-delay-ms))))
+
+;; Type a complete multi-line Racket form and submit it with Enter.
+;;
+;; The source keeps human-readable indentation, but the editor already copies
+;; the previous line's leading whitespace when Enter inserts a newline.  This
+;; builder therefore presses Enter for every line break and only emits the
+;; indentation delta (extra spaces or Backspaces) before each continuation
+;; line.  Accepts a newline-separated string or a list of source lines.
+(define (build-code-form code [char-delay-ms default-typing-delay-ms])
+  (unless (and (integer? char-delay-ms) (>= char-delay-ms 0))
+    (error 'build-code-form
+           "expected non-negative char delay, got: ~s" char-delay-ms))
+  (define lines (code-form-lines code))
+  (when (null? lines)
+    (error 'build-code-form "expected at least one line of code"))
+  (define count (length lines))
+  (build-script
+   (for/list ([line (in-list lines)] [i (in-naturals)])
+     (define-values (indent content) (split-leading-indent line))
+     (define prev-indent
+       (if (zero? i)
+           ""
+           (let-values ([(prev _) (split-leading-indent
+                                   (list-ref lines (sub1 i)))])
+             prev)))
+     (define last? (= i (sub1 count)))
+     (build-script
+      (if (zero? i)
+          (if (string=? indent "")
+              '()
+              (build-text indent char-delay-ms))
+          (indent-transition-steps prev-indent indent char-delay-ms))
+      (build-text content char-delay-ms)
+      (if last?
+          (build-script
+           (build-wait line-enter-delay-ms)
+           (build-key "enter"))
+          (build-script
+           (build-wait code-line-delay-ms)
+           (build-key "enter")
+           (build-wait code-line-delay-ms)))))))
 
 (define (prepend-events acc events)
   ;; acc is reverse-chronological; events is chronological.

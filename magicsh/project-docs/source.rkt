@@ -29,6 +29,7 @@
  shell-function-doc-lines
  alias-doc-lines
  composition-doc-lines
+ command-spec-doc-lines
  command-spec-local-lines
  repl-builtin-doc-lines
  project-topic-doc-lines
@@ -43,6 +44,73 @@
 (struct project-doc-source (name kind lines meta) #:transparent)
 
 ;; ── command-spec local docs ───────────────────────────────────────────
+
+;; ── user-authored command documentation (command-spec.meta['doc]) ─────
+(define (doc-text-lines v)
+  (cond
+    [(string? v)
+     (if (string=? v "")
+         '()
+         (string-split v "\n" #:trim? #f))]
+    [(list? v) v]
+    [else '()]))
+
+(define (doc-meta-field h keys)
+  (ormap (λ (k)
+           (define v (hash-ref h k #f))
+           (and v (cons k v)))
+         keys))
+
+(define (doc-section header v)
+  (define lines (doc-text-lines v))
+  (if (null? lines)
+      '()
+      (append (list header) lines)))
+
+(define (doc-hash-lines h)
+  (define signature (doc-meta-field h '(signature contract "signature" "contract")))
+  (define usage (doc-meta-field h '(usage "usage")))
+  (define main (doc-meta-field h '(summary description docs documentation text lines
+                                            "summary" "description" "docs"
+                                            "documentation" "text" "lines")))
+  (define examples (doc-meta-field h '(examples example "examples" "example")))
+  (define notes (doc-meta-field h '(notes note "notes" "note")))
+  (define see-also (doc-meta-field h '(see-also see-also-lines "see-also" "see-also-lines")))
+  (define options (doc-meta-field h '(options "options")))
+  (define recognized
+    (ormap values (list signature usage main examples notes see-also options)))
+  (cond
+    [(not recognized)
+     ;; Unknown hash shape: render as plain text rather than silently hiding it.
+     (doc-section section-docs (format "~a" h))]
+    [else
+     (append
+      (if signature (doc-section section-contract (cdr signature)) '())
+      (if usage (doc-section section-usage (cdr usage)) '())
+      (if main (doc-section section-docs (cdr main)) '())
+      (if options (doc-section section-options (cdr options)) '())
+      (if examples (doc-section section-examples (cdr examples)) '())
+      (if notes (doc-section section-notes (cdr notes)) '())
+      (if see-also (doc-section section-see-also (cdr see-also)) '()))]))
+
+;; Returns section lines (including section headers) for custom docs, or '().
+(define (command-spec-doc-lines spec)
+  (and (command-spec? spec)
+       (let ([doc (command-spec-doc spec)])
+         (cond
+           [(not doc) '()]
+           [(hash? doc) (doc-hash-lines doc)]
+           [else (doc-section section-docs (doc-text-lines doc))]))))
+
+(define (with-command-doc spec lines)
+  (define doc-lines (command-spec-doc-lines spec))
+  (cond
+    [(null? doc-lines) lines]
+    [(pair? lines)
+     ;; Keep the command name as the title line, then show user docs before
+     ;; generated signature/source so they are immediately visible.
+     (append (take lines 1) doc-lines (drop lines 1))]
+    [else doc-lines]))
 
 (define (pretty-lines form)
   (string-split (string-trim (pretty-format form)) "\n" #:trim? #f))
@@ -93,14 +161,33 @@
         section-composition
         (format "~s" (command-spec-payload spec))))
 
+(define (external-doc-lines spec)
+  (define doc-lines (command-spec-doc-lines spec))
+  (and (pair? doc-lines)
+       (append
+        (list (format "~a" (command-spec-name spec))
+              section-type
+              "external command"
+              section-target
+              (format "~a" (command-spec-payload spec)))
+        doc-lines)))
+
 (define (command-spec-local-lines spec)
   (and (command-spec? spec)
        (case (command-spec-kind spec)
-         [(builtin) (builtin-doc-lines (command-spec-payload spec))]
-         [(sh-def) (sh-def-doc-lines (command-spec-payload spec))]
-         [(shell-function) (shell-function-doc-lines spec)]
-         [(alias) (alias-doc-lines spec)]
-         [(composition) (composition-doc-lines spec)]
+         [(builtin)
+          (with-command-doc spec
+                            (builtin-doc-lines (command-spec-payload spec)))]
+         [(sh-def)
+          (with-command-doc spec
+                            (sh-def-doc-lines (command-spec-payload spec)))]
+         [(shell-function)
+          (with-command-doc spec (shell-function-doc-lines spec))]
+         [(alias)
+          (with-command-doc spec (alias-doc-lines spec))]
+         [(composition)
+          (with-command-doc spec (composition-doc-lines spec))]
+         [(external) (external-doc-lines spec)]
          [else #f])))
 
 (define (project-doc-source-for-command-spec name spec)
@@ -141,9 +228,12 @@
      (case (command-spec-kind spec)
        [(external)
         (define program (command-spec-payload spec))
-        (project-doc-source name 'external #f
-                            (hash 'query-name (path-basename program)
-                                  'program program))]
+        (define meta (hash 'query-name (path-basename program)
+                           'program program
+                           'spec-kind 'external))
+        (project-doc-source name 'external
+                            (command-spec-local-lines spec)
+                            meta)]
        [else
         (project-doc-source name
                             (command-spec-kind spec)
@@ -168,9 +258,8 @@
                 (string->symbol norm)))
   (define spec (and sym (config-env-def cfg sym)))
   (cond
-    [(and spec (not (eq? (command-spec-kind spec) 'external)))
-     (define lines (command-spec-local-lines spec))
-     (and lines
+    [(and spec (command-spec-local-lines spec))
+     => (λ (lines)
           (project-doc-source norm
                               (command-spec-kind spec)
                               lines

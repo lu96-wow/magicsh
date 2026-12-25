@@ -9,9 +9,10 @@
 ;;;   (name type kwarg ...)
 ;;;
 ;;; Typed descriptors are options by default: they match position-independent
-;;; (option, value) pairs from argv.  Leading '-' / '--' on option tokens and
-;;; aliases is optional and ignored for matching; the core identity is the
-;;; canonical alias name.  Use #:positional? #t for a typed positional arg.
+;;; (option, value) pairs from argv.  Option aliases match literal argv tokens
+;;; exactly: alias "limit" matches only "limit", alias "--limit" matches only
+;;; "--limit".  No leading '-' normalization or implicit alias rewriting is
+;;; performed.  Use #:positional? #t for a typed positional arg.
 ;;;
 ;;; Supported types:
 ;;;   string | integer | number | boolean | flag | path
@@ -25,10 +26,12 @@
 ;;;   (parse-param-specs params) -> (listof arg-spec)
 ;;;   (bind-argv specs argv)     -> (values bound-values error-or-#f)
 ;;;
-;;; argv tokens are consumed in pairs for value-taking options:
-;;;   -a 10, a 10, --alpha 10, --alpha=10, -a=10
-;;; A leading '--' ends option parsing; the rest are positional.
-;;; If an option alias is omitted, the parameter name is the alias.
+;;; argv tokens are consumed in pairs for value-taking options using the
+;;; literal aliases declared by the parameter: e.g. alias "-a" matches "-a"
+;;; and "-a=10"; alias "--alpha" matches "--alpha" and "--alpha=10".
+;;; A token exactly equal to '--' ends option parsing; the rest are positional.
+;;; If no option alias is declared, the parameter name is used literally as
+;;; the alias (parameter 'limit' matches "limit", not "--limit").
 
 (require racket/list
          racket/string)
@@ -140,19 +143,14 @@
   (define p (assoc key kvs))
   (if p (values (cdr p) #t) (values default #f)))
 
-(define (canonical-option-key s)
+(define (validate-option-alias s)
   (unless (string? s)
-    (error 'canonical-option-key "expected string, got: ~s" s))
-  (define n (string-length s))
-  (define i
-    (let loop ([i 0])
-      (if (and (< i n) (char=? (string-ref s i) #\-))
-          (loop (add1 i))
-          i)))
-  (define stripped (substring s i))
-  (when (string=? stripped "")
-    (error 'parse-param-specs "empty option alias: ~s" s))
-  stripped)
+    (error 'parse-param-specs "expected option alias string, got: ~s" s))
+  (when (or (string=? s "")
+            (string=? s "--")
+            (string-contains? s "="))
+    (error 'parse-param-specs "invalid option alias: ~s" s))
+  s)
 
 (define (bool-value who kw v)
   (define u (unwrap-quote v))
@@ -239,8 +237,9 @@
                    "positional parameter cannot declare option aliases: ~s"
                    name))
           '()]
-         [(pair? alias-groups) (append* alias-groups)]
-         [else (list (symbol->string name))]))
+         [(pair? alias-groups)
+          (map validate-option-alias (append* alias-groups))]
+         [else (list (validate-option-alias (symbol->string name)))]))
      (when (and (not positional?) (null? aliases))
        (error 'parse-param-specs "option parameter needs at least one alias: ~s"
               name))
@@ -284,18 +283,17 @@
       (error 'parse-param-specs "duplicate parameter name: ~a"
              (arg-spec-name s)))
     (hash-set! seen-names (arg-spec-name s) #t))
-  ;; option alias conflicts (after stripping optional leading dashes)
+  ;; Option alias conflicts are checked by exact literal token.
   (define seen-aliases (make-hash))
   (for ([s (in-list specs)]
         #:unless (arg-spec-positional? s))
     (for ([a (in-list (arg-spec-aliases s))])
-      (define key (canonical-option-key a))
-      (define prev (hash-ref seen-aliases key #f))
+      (define prev (hash-ref seen-aliases a #f))
       (when (and prev (not (eq? prev s)))
         (error 'parse-param-specs
                "option alias conflict: ~a (~a and ~a)"
                a (arg-spec-name prev) (arg-spec-name s)))
-      (hash-set! seen-aliases key s)))
+      (hash-set! seen-aliases a s)))
   specs)
 
 (define (raise-bind-error fmt . args)
@@ -340,15 +338,6 @@
                  #t)]
     [else (values tok "" #f)]))
 
-(define (strip-leading-dashes s)
-  (define n (string-length s))
-  (define i
-    (let loop ([i 0])
-      (if (and (< i n) (char=? (string-ref s i) #\-))
-          (loop (add1 i))
-          i)))
-  (substring s i))
-
 (define (looks-like-option-token? tok)
   (and (positive? (string-length tok))
        (char=? (string-ref tok 0) #\-)
@@ -377,7 +366,7 @@
   (define alias-table
     (for*/hash ([s (in-list option-specs)]
                 [a (in-list (arg-spec-aliases s))])
-      (values (canonical-option-key a) s)))
+      (values a s)))
   (define-values (occ-acc pos-acc)
     (let loop ([tokens argv]
                [ended? #f]
@@ -394,8 +383,7 @@
             (loop (cdr tokens) #t occ (cons tok pos))]
            [else
             (define-values (lhs inline has-inline?) (split-inline-equals tok))
-            (define key (strip-leading-dashes lhs))
-            (define spec (hash-ref alias-table key #f))
+            (define spec (hash-ref alias-table lhs #f))
             (cond
               [spec
                (define name (arg-spec-name spec))

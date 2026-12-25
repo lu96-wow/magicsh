@@ -1,7 +1,7 @@
 #lang racket
 
 ;;; Tests for declarative command argument binding (option/value pairs,
-;;; position-independent options, dash-optional aliases, typed values).
+;;; position-independent options, literal aliases, typed values).
 
 (require rackunit
          racket/port
@@ -47,13 +47,13 @@
           (get-output-string out)
           (get-output-string err)))
 
-(test-case "typed options bind position-independently with dash-optional aliases"
+(test-case "typed options bind position-independently with literal aliases"
   (define specs
     '((a integer #:aliases ("-a" "--alpha" "a"))
       (b string #:aliases ("-b" "--beta" "b"))
       (v flag #:aliases ("-v" "--verbose" "v"))))
   (check-bound specs '("-a" "10" "-b" "hello") '(10 "hello" #f))
-  ;; dash is not mandatory and option order is irrelevant
+  ;; aliases are matched literally and option order is irrelevant
   (check-bound specs '("a" "10" "b" "hello") '(10 "hello" #f))
   (check-bound specs '("b" "hello" "a" "10") '(10 "hello" #f))
   (check-bound specs '("-b" "hello" "--alpha" "10") '(10 "hello" #f))
@@ -61,12 +61,35 @@
   (check-bound specs '("-a=10" "-b=hello") '(10 "hello" #f))
   ;; flags: presence is #t, inline boolean accepted
   (check-bound specs '("-v" "-a" "10" "-b" "hello") '(10 "hello" #t))
-  (check-bound specs '("verbose" "--alpha" "10" "--beta" "hello")
+  (check-bound specs '("--verbose" "--alpha" "10" "--beta" "hello")
                 '(10 "hello" #t))
   (check-bound specs '("--verbose=false" "a" "10" "b" "hello")
                 '(10 "hello" #f))
   ;; repeated non-list option: last wins
   (check-bound specs '("-a" "1" "-a" "2" "-b" "x") '(2 "x" #f)))
+
+(test-case "option aliases match exactly; no dash normalization"
+  ;; No alias declaration: parameter name itself is the literal alias.
+  (define default-specs '((limit integer #:default 3)))
+  (check-bound default-specs '("limit" "10") '(10))
+  (check-bound default-specs '("limit=10") '(10))
+  (check-bind-error default-specs '("--limit" "10") #rx"unknown option: --limit")
+  (check-bind-error default-specs '("-limit" "10") #rx"unknown option: -limit")
+
+  ;; Explicit "--limit" matches only "--limit" (and --limit=value).
+  (define long-specs '((limit integer #:aliases ("--limit") #:default 3)))
+  (check-bound long-specs '("--limit" "10") '(10))
+  (check-bound long-specs '("--limit=10") '(10))
+  (check-bind-error long-specs '("limit" "10") #rx"unexpected argument: limit")
+  (check-bind-error long-specs '("-limit" "10") #rx"unknown option: -limit")
+
+  ;; #:short/#:long/#:option are literal alias containers, not dash prefixes.
+  (define keyword-specs
+    '((n integer #:short "-n" #:long "--number" #:default 0)))
+  (check-bound keyword-specs '("-n" "7") '(7))
+  (check-bound keyword-specs '("--number" "8") '(8))
+  (check-bind-error keyword-specs '("n" "7") #rx"unexpected argument: n")
+  (check-bind-error keyword-specs '("--n" "7") #rx"unknown option: --n"))
 
 (test-case "quoted alias values, defaults, enums, booleans, lists and positional args"
   (define specs
@@ -116,10 +139,18 @@
                '("--" "-a")
                '(#f "-a"))
   (check-exn exn:fail? (λ () (parse-param-specs '((a nope)))))
+  ;; "-x" and "--x" are distinct literal aliases; identical strings conflict.
   (check-exn exn:fail?
              (λ () (parse-param-specs
                     '((a integer #:aliases ("-x"))
-                      (b integer #:aliases ("--x")))))))
+                      (b integer #:aliases ("-x"))))))
+  (check-bound '((a integer #:aliases ("-x"))
+                 (b integer #:aliases ("--x")))
+               '("-x" "1" "--x" "2")
+               '(1 2))
+  (check-exn exn:fail? (λ () (parse-param-specs '((a integer #:aliases (""))))))
+  (check-exn exn:fail? (λ () (parse-param-specs '((a integer #:aliases ("--"))))))
+  (check-exn exn:fail? (λ () (parse-param-specs '((a integer #:aliases ("-a=b")))))))
 
 (test-case "define-sh typed options work from shell source and survive snapshots"
   (define cfg0 default-config-env)

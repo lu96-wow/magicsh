@@ -1,115 +1,130 @@
 #lang racket
 
-;;; magicsh - architecture demo (real TUI entry is repl.rkt)
+;;; magicsh - headless walkthrough of the user-facing custom-command workflow
 ;;;
-;;; This is not the full TUI yet; it exercises the core session/config/execution flow
-;;; against the new config-env / runtime-env / snapshot / execution boundary.
+;;; Real interactive TUI: repl.rkt
+;;; Scripted TUI tour:    demo/tui-demo.rkt
+;;;
+;;; This file tells the same story without the TUI:
+;;; repeated long command -> typed custom command -> composed commands ->
+;;; custom command docs/completion (in the TUI) -> saved and restored command
+;;; pack.
 
-(require "magicsh/session.rkt"
-         "magicsh/env/config.rkt"
-         "magicsh/env/default.rkt"
-         "magicsh/env/runtime.rkt"
-         "magicsh/env/snapshot.rkt"
-         "magicsh/env/diff.rkt"
-         "magicsh/env/effective.rkt"
-         "magicsh/exec/runner.rkt")
+(require "magicsh/session.rkt")
+
+(define notes-file "/tmp/magicsh-demo.txt")
+(define pack-file "/tmp/magicsh-demo-env")
 
 (define (section title)
   (displayln (string-append "\n== " title " ==")))
 
+(define (run-shell! sess source)
+  (define-values (sess* status _fx)
+    (session-run-source sess source))
+  (printf "[exit ~a]\n" status)
+  sess*)
+
+(define (eval-repl! sess source)
+  (define-values (sess* status _values _fx)
+    (session-eval-repl sess source))
+  (printf "[repl status ~a]\n" status)
+  sess*)
+
 (define (demo)
-  (define sess0 (make-session #:io (current-io)))
-  (define cfg0 (session-config-env sess0))
+  (define sess0 (make-session))
 
-  (section "config-env default bindings")
-  (displayln (config-env-binding-keys cfg0))
-
-  ;; Observation command: config/runtime stay clean.
-  (section "observation command does not dirty config-env")
-  (define digest0 (config-env-digest cfg0))
-  (define-values (sess1 st1 fx1)
-    (session-run-source sess0 "echo hello from magicsh"))
-  (displayln (format "status=~a effects=~a" st1 (length fx1)))
-  (displayln (format "config digest unchanged: ~a"
-                     (string=? digest0
-                               (config-env-digest (session-config-env sess1)))))
-
-  ;; cd only changes runtime-env.
-  (section "cd changes runtime-env only")
-  (define-values (sess2 st2 _fx2)
-    (session-run-source sess1 "cd /tmp"))
-  (displayln (format "status=~a cwd=~a previous=~a"
-                     st2
-                     (runtime-env-cwd (session-runtime-env sess2))
-                     (runtime-env-previous-cwd (session-runtime-env sess2))))
-  (displayln (format "config-env still same value: ~a"
-                     (config-env=? cfg0 (session-config-env sess2))))
-
-  ;; define-sh then bind-shell-command are two config steps.
-  (section "define-sh + bind-shell-command")
-  (define cfg1
-    (config-env-define-sh (session-config-env sess2) '(greet who)
-                          '(sh-cmd "echo" (format "hello ~a" who))))
-  (displayln (format "after define-sh, shell has greet-who? ~a"
-                     (config-env-has-binding? cfg1 "greet-who")))
-  (define cfg2 (config-env-bind-shell-command cfg1 "greet-who" 'greet))
-  (define sess3 (struct-copy session sess2 [config-env cfg2]))
-  (define-values (sess4 st4 _fx4)
-    (session-run-source sess3 "greet-who rebuild"))
-  (displayln (format "greet-who status=~a" st4))
-  (define diff (config-env-diff default-config-env (session-config-env sess4)))
-  (displayln (format "diff added-defs=~a added-bindings=~a"
-                     (config-diff-added-defs diff)
-                     (config-diff-added-bindings diff)))
-
-  ;; Snapshot roundtrip does not include cwd/env/racket-context.
-  (section "snapshot roundtrip")
-  (define snap (config-env-snapshot (session-config-env sess4)))
-  (define restored (config-env-from-snapshot snap))
-  (displayln (format "snapshot digest=~a roundtrip=~a"
-                     (config-snapshot-digest snap)
-                     (config-env=? restored (session-config-env sess4))))
-  (displayln (format "restored env FOO=~a"
-                     (hash-ref (effective-process-env
-                                (config-env-set-exported-var restored "FOO" "bar")
-                                (session-runtime-env sess4))
-                               "FOO" #f)))
-
-  ;; s-expression evaluator: config forms + Racket-side definitions + sh-run.
-  (section "s-expression evaluator")
-  (define-values (sess5 st5 vals5 _fx5)
-    (session-eval-repl
-     sess4
+  ;; 1. The pain: a repeated command with flags, a path and a pipeline.
+  (section "1. A long command you would have to retype")
+  (define sess1
+    (run-shell!
+     sess0
      (string-append
-      "(define-sh (hi who) (sh-cmd \"echo\" (format \"hi ~a\" who)))\n"
-      "(bind-shell-command \"hi\" hi)\n"
-      "(sh-run (sh-cmd \"hi\" \"rebuild\"))\n"
-      "(define answer (* 6 7))\n"
-      "answer")))
-  (displayln (format "repl status=~a last-value=~a hi-bound=~a"
-                     st5
-                     (car (reverse vals5))
-                     (config-env-has-binding? (session-config-env sess5) "hi")))
+      "printf 'alpha\\nbeta one\\nBETA two\\ngamma\\nbeta three\\nbeta four\\n'"
+      " > " notes-file)))
+  (define sess2
+    (run-shell! sess1 (format "grep -n -- 'beta' ~a" notes-file)))
+  (define sess3
+    (run-shell! sess2 (format "grep -n -i -- 'beta' ~a" notes-file)))
 
-  ;; define-sh-lambda: plain Racket body, return value lifted automatically.
-  (section "define-sh-lambda lifts Racket return values")
-  (define-values (sess6 st6 vals6 _fx6)
-    (session-eval-repl
-     sess5
+  ;; 2. One typed custom command that captures the useful arguments.
+  (section "2. Define + bind a typed custom command")
+  (define sess4
+    (eval-repl!
+     sess3
      (string-append
-      "(define-sh-lambda (up (who string #:positional? #t))\n"
-      "  (string-upcase who))\n"
-      "(bind-shell-command \"up\" up)\n"
-      "(define-sh-lambda (check (n integer #:positional? #t))\n"
-      "  (if (> n 0) 0 3))\n"
-      "(bind-shell-command \"check\" check)\n"
-      "(sh-run (sh-cmd \"check\" \"0\"))\n"
-      "(sh-run/string (sh-cmd \"up\" \"magic\"))")))
-  (displayln (format "lambda status=~a check-status=~a up-output=~s up-bound=~a check-bound=~a"
-                     st6
-                     (cadr (reverse vals6))
-                     (car (reverse vals6))
-                     (config-env-has-binding? (session-config-env sess6) "up")
-                     (config-env-has-binding? (session-config-env sess6) "check"))))
+      "(define-sh (findnote\n"
+      "  (pattern string #:positional? #t)\n"
+      "  (file path #:positional? #t #:default \"/tmp/magicsh-demo.txt\")\n"
+      "  (ignore-case flag #:aliases '(\"-i\" \"--ignore-case\") #:default #f)\n"
+      "  (limit integer #:aliases '(\"--limit\") #:default 3))\n"
+      "  (sh-parse \"grep -n ~a -- ~a ~a | head -n ~a\"\n"
+      "            (if ignore-case \"-i\" \"\")\n"
+      "            (sh-quote pattern)\n"
+      "            (sh-quote (path->string file))\n"
+      "            limit))\n"
+      "(bind-shell-command \"findnote\" findnote)")))
+
+  ;; 3. The shell command is now short; defaults and options do the work.
+  (section "3. Use the short command from shell mode")
+  (define sess5 (run-shell! sess4 "findnote beta"))
+  (define sess6 (run-shell! sess5 "findnote beta -i --limit 10"))
+
+  ;; 4. Compose custom commands into bigger commands.
+  (section "4. Compose custom commands into a report command")
+  (define sess7
+    (eval-repl!
+     sess6
+     (string-append
+      "(define-sh-lambda (notestats\n"
+      "  (file path #:positional? #t #:default \"/tmp/magicsh-demo.txt\"))\n"
+      "  (let loop ([in (open-input-file file)] [bytes 0] [lines 0])\n"
+      "    (define b (read-byte in))\n"
+      "    (if (eof-object? b)\n"
+      "        (begin (close-input-port in)\n"
+      "               (format \"bytes=~a lines=~a\\n\" bytes lines))\n"
+      "        (loop in (add1 bytes) (if (= b 10) (add1 lines) lines)))))\n"
+      "(bind-shell-command \"notestats\" notestats)\n"
+      "(define-sh (notereport\n"
+      "  (pattern string #:positional? #t)\n"
+      "  (file path #:positional? #t #:default \"/tmp/magicsh-demo.txt\"))\n"
+      "  (let ([f (path->string file)])\n"
+      "    (sh-bind\n"
+      "     (sh-cmd \"test\" \"-f\" f)\n"
+      "     (λ (status)\n"
+      "       (if (zero? status)\n"
+      "           (sh-seq\n"
+      "            (sh-cmd \"echo\" (string-append \"== \" f \" ==\"))\n"
+      "            (sh-cmd \"notestats\" f)\n"
+      "            (sh-cmd \"findnote\" pattern f))\n"
+      "           (sh-parse \"echo ~a >&2; false\"\n"
+      "                     (sh-quote (format \"missing: ~a\" file))))))))\n"
+      "(bind-shell-command \"notereport\" notereport)")))
+  (define sess8 (run-shell! sess7 "notestats"))
+  (define sess9 (run-shell! sess8 "notereport beta"))
+
+  ;; 5. Save/restore a command pack (config-env snapshot).
+  (section "5. Save, mutate and restore the command pack")
+  (define sess10
+    (eval-repl!
+     sess9
+     (string-append
+      "(define pack\n"
+      "  (env-add (current-env)\n"
+      "           (env-set-exported-var (env-empty) \"DEMO_TAG\" \"pack-v1\")))\n"
+      "(save-env pack \"/tmp/magicsh-demo-env\")\n"
+      "(env-use (env-set-exported-var pack \"DEMO_TAG\" \"edited-in-session\"))")))
+  (define sess11
+    (run-shell! sess10 "echo \"tag=$DEMO_TAG\"; notereport beta"))
+  (define sess12
+    (eval-repl! sess11
+                "(env-use (load-env \"/tmp/magicsh-demo-env\"))"))
+  (define sess13
+    (run-shell! sess12
+                "echo \"tag=$DEMO_TAG\"; findnote beta -i --limit 10"))
+
+  ;; Cleanup temp files.
+  (run-shell! sess13
+              (format "rm -f ~a ~a" notes-file pack-file))
+  (void))
 
 (demo)

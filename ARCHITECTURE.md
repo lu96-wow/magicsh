@@ -259,6 +259,8 @@ magicsh 的实现重点收敛在三条边界上，后续所有模块都围绕它
 ;;   composition    -> 可序列化 computation 描述或 shell 源码字符串
 ;; env-effect: none | runtime | config-var | config-def | config-binding | both
 ;; meta: provenance / doc / POSIX special? 等
+;;       用户文档位于 meta['doc]（string / lines / hash），随 config-env 快照/overlay 变化；
+;;       set-command-doc! 写当前会话，env-set-command-doc 在指定 env 闭包上纯更新
 
 (struct command-ref (kind target) #:transparent)
 ;; kind 'def  : target 是 command-defs 的 symbol（跟随重定义）
@@ -741,7 +743,7 @@ tui-loop (唯一 host loop):
 ```bash
 racket build.rkt compile         # raco make 各入口与测试
 racket build.rkt test            # compile + raco test tests
-racket build.rkt run             # 架构演示
+racket build.rkt run             # 用户自定义命令流程演示
 racket build.rkt run-repl        # 交互 TUI
 racket build.rkt run-tui-demo    # 脚本输入驱动 TUI 演示
 racket build.rkt clean           # 清理 compiled/

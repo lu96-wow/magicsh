@@ -35,6 +35,9 @@
  config-env-def-keys config-env-defs
  config-env-set-def config-env-remove-def
  config-env-define-sh
+ config-env-command-doc config-env-set-command-doc
+ config-env-set-def-doc config-env-set-doc
+ config-env-with-command-doc
 
  ;; shell name bindings (shell side)
  config-env-binding config-env-binding-entry config-env-has-binding?
@@ -191,8 +194,15 @@
     (error 'config-env-define-sh "at least one body form is required"))
   (define-values (name params) (normalize-sh-header 'config-env-define-sh header))
   (define source (sh-def-source name params body))
-  (define spec (make-sh-def-spec source
-                                 #:meta (hash 'defined-by 'define-sh)))
+  (define old-spec (config-env-def cfg name))
+  (define old-doc (and old-spec (command-spec-doc old-spec)))
+  (define base-spec (make-sh-def-spec source
+                                      #:meta (hash 'defined-by 'define-sh)))
+  ;; Redefining a command keeps its user-authored documentation unless the
+  ;; user explicitly clears/changes it with set-command-doc!.
+  (define spec (if old-doc
+                   (command-spec-with-doc base-spec old-doc)
+                   base-spec))
   (config-env-set-def cfg name spec))
 
 ;; ── shell bindings (shell side) ───────────────────────────────────────
@@ -259,6 +269,100 @@
   (struct-copy config-env cfg
                [shell-bindings
                 (hash-set (config-env-shell-bindings cfg) name tombstone)]))
+
+;; ── command documentation stored in command-spec meta ─────────────────
+;;
+;; Documentation is part of the command definition data, not a global docs
+;; registry.  Updating a doc in an env returns a new env whose command-spec
+;; carries the updated meta, so snapshots/overlays/env-use naturally switch
+;; docs together with the commands they describe.
+(define (doc-target-name-key who target)
+  (cond
+    [(symbol? target) target]
+    [(string? target) target]
+    [(command-spec? target) target]
+    [else
+     (error who
+            "target must be a definition symbol, shell command name string, or command-spec; got: ~s"
+            target)]))
+
+(define (config-env-command-doc cfg target)
+  (assert-config-env 'config-env-command-doc cfg)
+  (doc-target-name-key 'config-env-command-doc target)
+  (cond
+    [(symbol? target)
+     (define spec (config-env-def cfg target))
+     (and spec (command-spec-doc spec))]
+    [(string? target)
+     (define spec (config-env-command-spec cfg target))
+     (cond
+       [spec (command-spec-doc spec)]
+       [else
+        (define sym (string->symbol target))
+        (define def-spec (config-env-def cfg sym))
+        (and def-spec (command-spec-doc def-spec))])]
+    [(command-spec? target) (command-spec-doc target)]
+    [else #f]))
+
+(define (config-env-set-def-doc cfg key doc)
+  (assert-config-env 'config-env-set-def-doc cfg)
+  (assert-symbol 'config-env-set-def-doc key)
+  (define spec (config-env-def cfg key))
+  (unless spec
+    (error 'config-env-set-def-doc
+           "no active command definition for key: ~s" key))
+  (config-env-set-def cfg key (command-spec-with-doc spec doc)))
+
+(define (config-env-set-command-doc cfg target doc)
+  (assert-config-env 'config-env-set-command-doc cfg)
+  (define who 'config-env-set-command-doc)
+  (doc-target-name-key who target)
+  (cond
+    [(symbol? target)
+     (config-env-set-def-doc cfg target doc)]
+    [(string? target)
+     (define ref (config-env-binding cfg target))
+     (cond
+       [ref
+        (case (command-ref-kind ref)
+          [(def)
+           (define key (command-ref-target ref))
+           (define spec (config-env-def cfg key))
+           (unless spec
+             (error who
+                    "shell binding ~s points to missing definition: ~s"
+                    target key))
+           (config-env-set-def cfg key (command-spec-with-doc spec doc))]
+          [(spec)
+           (define spec (command-ref-target ref))
+           (define spec* (command-spec-with-doc spec doc))
+           (struct-copy config-env cfg
+                        [shell-bindings
+                         (hash-set (config-env-shell-bindings cfg)
+                                   target
+                                   (capture-ref spec*))])]
+          [else
+           (error who "unsupported command-ref kind for ~s: ~s"
+                  target (command-ref-kind ref))])]
+       [else
+        ;; Also accept a definition key spelled as a string when no shell
+        ;; binding exists yet (e.g. before bind-shell-command).
+        (define sym (string->symbol target))
+        (define def-spec (config-env-def cfg sym))
+        (cond
+          [def-spec
+           (config-env-set-def cfg sym (command-spec-with-doc def-spec doc))]
+          [else
+           (error who
+                  "no shell binding or command definition named: ~s"
+                  target)])])]
+    [else
+     (error who
+            "target must be a definition symbol or shell command name string; got: ~s"
+            target)]))
+
+(define config-env-set-doc config-env-set-command-doc)
+(define config-env-with-command-doc config-env-set-command-doc)
 
 (define (config-env-resolve-ref cfg ref)
   (assert-config-env 'config-env-resolve-ref cfg)

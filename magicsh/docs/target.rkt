@@ -185,10 +185,12 @@
     [(not src)
      (external-target name 'shell)]
     [(eq? (project-doc-source-kind src) 'external)
+     ;; External commands normally use async man(1) lookup (local-lines #f),
+     ;; but an env-provided custom doc makes them complete locally.
      (doc-target (project-doc-source-name src)
                  'external
                  'shell
-                 #f
+                 (project-doc-source-lines src)
                  (project-doc-source-meta src))]
     [else
      (doc-target (project-doc-source-name src)

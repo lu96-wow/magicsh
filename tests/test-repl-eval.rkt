@@ -14,6 +14,7 @@
          "../magicsh/exec/io.rkt"
          "../magicsh/exec/host.rkt"
          "../magicsh/exec/runner.rkt"
+         "../magicsh/exec/effect.rkt"
          "../magicsh/exec/computation.rkt"
          "../magicsh/exec/api.rkt"
          "../magicsh/repl/evaluator.rkt"
@@ -958,3 +959,37 @@
                       "  exp(2)"
                       "    A=\"short\""
                       "    LONG=\"xxxxxxxxx…\"")))
+
+(test-case "set-command-doc! writes docs into current config-env only"
+  (define cfg0 default-config-env)
+  (define rt0 (initial-runtime-env #:cwd "/tmp" #:env (hash)))
+  (define rctx (make-racket-context))
+  (define-values (cfg1 rt1 status1 values1 effects1 out1 err1)
+    (capture-eval
+     cfg0 rt0 rctx
+     (string-append
+      "(define greet (define-sh (greet who) (sh-cmd \"echo\" who)))\n"
+      "(bind-shell-command \"greet\" greet)\n"
+      "(set-command-doc! \"greet\" \"Greet WHO from the session.\")\n"
+      "(set-command-doc! greet (hash 'usage \"greet WHO\" 'description \"Structured.\"))")))
+  (check-equal? status1 0)
+  (check-equal? err1 "")
+  (check-equal? out1 "")
+  (check-true (eq? rt1 rt0))
+  (define spec (config-env-command-spec cfg1 "greet"))
+  (define doc (command-spec-doc spec))
+  (check-true (hash? doc))
+  (check-equal? (hash-ref doc 'usage) "greet WHO")
+  ;; config docs are a config change and use the documented key path.
+  (check-equal? (config-env-command-doc cfg1 "greet") doc)
+  (check-true (ormap (λ (e) (eq? (effect-kind e) 'config/set-command-doc))
+                     effects1))
+  ;; Snapshot keeps the doc.
+  (define restored (config-env-from-snapshot (config-env-snapshot cfg1)))
+  (check-equal? (config-env-command-doc restored "greet") doc)
+  ;; Removing docs restores generated-only docs.
+  (define-values (cfg2 _rt2 status2 _vals2 _fx2 _out2 err2)
+    (capture-eval cfg1 rt0 rctx "(set-command-doc! 'greet #f)"))
+  (check-equal? status2 0)
+  (check-equal? err2 "")
+  (check-false (command-spec-doc (config-env-def cfg2 'greet))))

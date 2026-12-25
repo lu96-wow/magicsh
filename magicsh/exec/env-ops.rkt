@@ -53,6 +53,7 @@
  env-set-var env-unset-var
  env-set-exported env-set-exported-var env-unexport
  env-define-sh env-set-def env-remove-def
+ env-command-doc env-set-command-doc env-set-def-doc env-set-doc
  env-bind-shell-command env-bind env-unbind-shell-command
  env-set-option env-unset-option env-set-meta)
 
@@ -398,6 +399,19 @@
 (define (env-remove-def e key)
   (env-with-cfg 'env-remove-def e
                 (λ (c) (config-env-remove-def c key))))
+
+(define (env-command-doc e target)
+  (config-env-command-doc (ensure-config 'env-command-doc e) target))
+
+(define (env-set-command-doc e target doc)
+  (env-with-cfg 'env-set-command-doc e
+                (λ (c) (config-env-set-command-doc c target doc))))
+
+(define (env-set-def-doc e key doc)
+  (env-with-cfg 'env-set-def-doc e
+                (λ (c) (config-env-set-def-doc c key doc))))
+
+(define env-set-doc env-set-command-doc)
 
 (define (env-bind-shell-command e name target)
   (env-with-cfg 'env-bind-shell-command e

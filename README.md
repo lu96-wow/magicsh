@@ -10,7 +10,10 @@ It is not a wrapper around bash. It puts POSIX-style shell syntax, a snapshot-ab
 - the UI core is an immutable state machine with a pure renderer; terminal effects are injected as capabilities;
 - processes, pipes, jobs, and signals use Linux `posix_spawn` / `signalfd` directly instead of Racket `subprocess` or signal handlers.
 
-> Deep-dive pages:
+> Start here:
+> - [User Tutorial: Build Your Own Command World](docs/tutorial.md)
+>
+> Reference pages:
 > - [Shell Syntax Support](docs/shell-syntax.md)
 > - [Environment and Command Composition](docs/env-and-composition.md)
 > - [Architecture](ARCHITECTURE.md)
@@ -49,6 +52,7 @@ This makes the following guarantees possible:
 - `cd` changes only `runtime-env`; it does not dirty configuration or the host Racket process cwd.
 - `export`, `unset`, and assignments change only `config-env`; they do not mutate the host process environment.
 - `define-sh` and `bind-shell-command` are separate operations: definitions can be followed or explicitly captured.
+- `set-command-doc!` / `env-set-command-doc` store user command docs inside the command-spec meta in the environment, so docs travel with overlays and snapshots.
 - `env-add` / `env-sub` are pure overlays; tombstones express deletion/unbinding.
 - `save-env` / `load-env` / `env-use` switch whole configuration snapshots without changing cwd, jobs, namespace state, or the host process environment.
 
@@ -192,7 +196,7 @@ on a filesystem check, then pipes a search into `head`:
 ```racket
 (define-sh (scan (phrase string #:positional? #t)
                  (dir path #:positional? #t #:default ".")
-                 (max integer #:long "max" #:default 10))
+                 (max integer #:aliases '("--max") #:default 10))
   (sh-seq
    (sh-cmd "echo" (format "scanning ~a under ~a" phrase dir))
    (sh-bind
@@ -364,7 +368,7 @@ raco pkg install racket-tui
 racket build.rkt compile         # compile entry points and tests
 racket build.rkt test            # compile + run all tests
 racket build.rkt run-repl        # start the interactive TUI
-racket build.rkt run             # architecture demo
+racket build.rkt run             # headless custom-command walkthrough
 racket build.rkt run-tui-demo    # scripted input driving the real TUI
 racket build.rkt debug-tui-demo  # headless replay with per-step state
 racket build.rkt clean           # remove compiled files
@@ -481,6 +485,8 @@ For the complete module map, data model, and boundaries, see [ARCHITECTURE.md](A
 
 ## Documentation
 
+- [User Tutorial: Build Your Own Command World](docs/tutorial.md)
+  - progressive hands-on tutorial: from a repeated shell command to typed custom commands, command composition, and reusable env packs with `env-add` / `env-sub` / `save-env` / `load-env` / `env-use`
 - [Shell Syntax Support](docs/shell-syntax.md)
   - quotes, expansions, redirections, pipelines, control flow, functions, builtins, options, job control, and explicit non-goals
 - [Environment and Command Composition](docs/env-and-composition.md)

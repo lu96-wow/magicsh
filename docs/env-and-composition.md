@@ -2,7 +2,7 @@
 
 The distinguishing feature of magicsh is not just that it implements a shell syntax subset. It turns environments, command definitions, execution, and display configuration into composable, inspectable data.
 
-> Related pages: [README](../README.md) · [Shell Syntax Support](shell-syntax.md) · [Architecture](../ARCHITECTURE.md)
+> Related pages: [User Tutorial](tutorial.md) · [README](../README.md) · [Shell Syntax Support](shell-syntax.md) · [Architecture](../ARCHITECTURE.md)
 
 ---
 
@@ -208,8 +208,8 @@ Parameters can be plain symbols (required positional strings) or typed declarati
 
 ```racket
 (define-sh (search (pattern string #:positional? #t)
-                   (level integer #:default 2)
-                   (color boolean #:long "color" #:default #f))
+                   (level integer #:aliases '("--level") #:default 2)
+                   (color boolean #:aliases '("--color") #:default #f))
   (sh-parse "grep -- ~a -n ~a" (sh-quote pattern) level))
 (bind-shell-command "search" search)
 ```
@@ -222,17 +222,23 @@ Supported types:
 
 Supported keywords:
 
-- `#:aliases '("v" "verbose")`
-- `#:short "a"` / `#:long "alpha"` / `#:option "alpha"`
+- `#:aliases '("-v" "--verbose")`
+- `#:short "-a"` / `#:long "--alpha"` / `#:option "--alpha"`
 - `#:required? #t` / `#:default value`
 - `#:positional? #t`
 - `#:repeat? #t`
 
 Argument parsing rules:
 
-- Typed parameters are option-style by default and accept `-a 10`, `a 10`, `--alpha 10`, `--alpha=10`, and `-a=10`.
+- Typed parameters are option-style by default.  Aliases are literal argv
+  tokens: alias `-a` matches only `-a`, alias `a` matches only `a`, and alias
+  `--alpha` matches only `--alpha` (or inline `--alpha=value`).  No leading
+  dash normalization or automatic dash prefixing is performed.
+- `#:short`, `#:long`, and `#:option` are just alias containers; what you write
+  is exactly what matches.
 - `--` ends option parsing; remaining tokens are positional.
-- If no alias is declared, the parameter name is used as the alias (leading `-`/`--` ignored).
+- If no alias is declared, the parameter name is used literally as the alias
+  (for example parameter `limit` matches `limit`, not `--limit`).
 - Parsing and binding are pure; they do not depend on global state.
 
 ### 4.4 `define-sh-lambda`: ordinary Racket functions become commands
@@ -277,6 +283,56 @@ Write output via return values, not ambient `display`/`printf` ports. If you nee
 
 - A binding pointing to a removed definition fails clearly with status 127; it never silently falls through to an external program.
 - Unbinding inserts a tombstone that wins in overlays over default bindings.
+
+### 4.6 User documentation travels with command definitions
+
+Every `command-spec` carries a serializable `meta` hash.  User-authored docs
+live in `meta['doc]`, so they are part of the configuration data rather than a
+global documentation registry:
+
+```racket
+(define greet
+  (define-sh (greet (who string #:positional? #t))
+    (sh-cmd "echo" (format "hello ~a" who))))
+(bind-shell-command "greet" greet)
+
+;; Session convenience: attach docs to the current config-env.
+(set-command-doc! "greet" "Print a greeting for WHO.")
+
+;; Structured sections are also accepted.
+(set-command-doc! 'greet
+                  (hash 'usage "greet WHO"
+                        'description "Print a greeting."
+                        'examples '("greet world")))
+
+;; Remove custom docs and fall back to generated definition docs.
+(set-command-doc! "greet" #f)
+```
+
+The pure env operations make the same edit on any env value without touching
+the current session:
+
+```racket
+(define documented (env-set-command-doc (current-env) "greet"
+                                        "Print a greeting for WHO."))
+(env-command-doc documented "greet")   ; => "Print a greeting for WHO."
+(env-command-doc (current-env) "greet") ; => #f (session unchanged)
+```
+
+Consequences of storing docs in `command-spec.meta`:
+
+- `save-env` / `load-env` / `env-use` switch docs together with their commands;
+- `env-add` overlays a definition and its docs as one right-biased unit;
+- `env-set-command-doc` on an external env value updates only that env closure;
+- a `def-ref` binding follows doc changes on its definition, while a
+  `capture-ref` binding updates only its captured command-spec;
+- redefining a `sh-def` preserves its existing custom doc unless explicitly
+  cleared or changed.
+
+The docs window (`C-x d`) resolves custom docs from the active session
+`config-env`; shell names, REPL definition names, aliases, functions,
+compositions, and even external commands with custom docs work locally, while
+external commands without custom docs still use async `man(1)` lookup.
 
 ---
 
@@ -390,7 +446,7 @@ stages, and `sh-parse`/`sh-quote` for a shell-syntax error path:
 ```racket
 (define-sh (scan (phrase string #:positional? #t)
                  (dir path #:positional? #t #:default ".")
-                 (max integer #:long "max" #:default 10))
+                 (max integer #:aliases '("--max") #:default 10))
   (sh-seq
    (sh-cmd "echo" (format "scanning ~a under ~a" phrase dir))
    (sh-bind

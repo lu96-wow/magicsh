@@ -258,3 +258,71 @@
   (check-equal? (shell-var-ref cfg4 rt "FROM_OS") "")
   ;; Truly absent variables still report #f when no fallback exists.
   (check-false (shell-var-ref default-config-env rt-no-old "NOPE")))
+
+(test-case "command-spec docs live in meta and survive snapshot roundtrip"
+  (define spec0 (make-external-spec "ls"))
+  (check-false (command-spec-doc spec0))
+  (define spec1 (command-spec-with-doc spec0 "List directory contents."))
+  (check-equal? (command-spec-doc spec1) "List directory contents.")
+  (check-false (command-spec-doc spec0))
+  ;; #f removes custom docs.
+  (define spec2 (command-spec-with-doc spec1 #f))
+  (check-false (command-spec-doc spec2))
+  ;; constructor #:doc keyword and #:meta doc both work.
+  (check-equal? (command-spec-doc (make-external-spec "ls" #:doc "d1")) "d1")
+  (check-equal? (command-spec-doc (make-external-spec "ls" #:meta (hash 'doc "d2"))) "d2")
+  (define def-spec
+    (command-spec-with-doc
+     (make-sh-def-spec (sh-def-source 'greet '(who) '((sh-cmd "echo" who))))
+     (hash 'summary "Greet someone."
+           'usage "greet WHO"
+           'examples '("greet world"))))
+  (define cfg0 (config-env-set-def default-config-env 'greet def-spec))
+  (define cfg1 (config-env-bind-shell-command cfg0 "greet" 'greet))
+  (define restored (config-env-from-snapshot (config-env-snapshot cfg1)))
+  (check-equal? (command-spec-doc (config-env-def restored 'greet))
+                (command-spec-doc def-spec))
+  (check-equal? (config-env-command-doc restored "greet")
+                (command-spec-doc def-spec))
+  (check-equal? (config-env-command-doc restored 'greet)
+                (command-spec-doc def-spec)))
+
+(test-case "env doc updates follow env values, overlays, and capture-ref bindings"
+  (define base
+    (config-env-bind-shell-command
+     (config-env-define-sh default-config-env '(greet who)
+                           '(sh-cmd "echo" who))
+     "greet" 'greet))
+  (define documented
+    (config-env-set-command-doc base "greet" "Say hello."))
+  ;; Pure: original env is unchanged.
+  (check-false (config-env-command-doc base "greet"))
+  (check-equal? (config-env-command-doc documented "greet") "Say hello.")
+  (check-equal? (command-spec-doc (config-env-def documented 'greet)) "Say hello.")
+  ;; def-ref updates the definition, so all bindings following it see the doc.
+  (define cfg2 (config-env-bind-shell-command documented "greet2" 'greet))
+  (check-equal? (config-env-command-doc cfg2 "greet2") "Say hello.")
+  ;; capture-ref updates only the captured spec in that env.
+  (define captured
+    (config-env-bind-shell-command
+     base
+     "greet-fixed"
+     (capture-ref (config-env-def base 'greet))))
+  (define captured-doc
+    (config-env-set-command-doc captured "greet-fixed" "Frozen docs."))
+  (check-equal? (config-env-command-doc captured-doc "greet-fixed")
+                "Frozen docs.")
+  (check-false (config-env-command-doc captured-doc 'greet))
+  (check-false (config-env-command-doc captured "greet-fixed"))
+  ;; Overlay is right-biased and docs travel with the winning spec.
+  (define merged (config-env-overlay documented base))
+  (check-false (config-env-command-doc merged "greet"))
+  (define merged2 (config-env-overlay base documented))
+  (check-equal? (config-env-command-doc merged2 "greet") "Say hello.")
+  ;; String target also resolves a definition when not bound yet.
+  (define defined-only
+    (config-env-define-sh default-config-env '(lonely x) '(sh-cmd "echo" x)))
+  (check-equal? (config-env-command-doc
+                 (config-env-set-command-doc defined-only "lonely" "Solo docs.")
+                 'lonely)
+                "Solo docs."))
