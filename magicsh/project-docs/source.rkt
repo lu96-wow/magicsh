@@ -46,61 +46,23 @@
 ;; ── command-spec local docs ───────────────────────────────────────────
 
 ;; ── user-authored command documentation (command-spec.meta['doc]) ─────
-(define (doc-text-lines v)
+(define (doc-text-lines doc)
   (cond
-    [(string? v)
-     (if (string=? v "")
-         '()
-         (string-split v "\n" #:trim? #f))]
-    [(list? v) v]
-    [else '()]))
-
-(define (doc-meta-field h keys)
-  (ormap (λ (k)
-           (define v (hash-ref h k #f))
-           (and v (cons k v)))
-         keys))
-
-(define (doc-section header v)
-  (define lines (doc-text-lines v))
-  (if (null? lines)
-      '()
-      (append (list header) lines)))
-
-(define (doc-hash-lines h)
-  (define signature (doc-meta-field h '(signature contract "signature" "contract")))
-  (define usage (doc-meta-field h '(usage "usage")))
-  (define main (doc-meta-field h '(summary description docs documentation text lines
-                                            "summary" "description" "docs"
-                                            "documentation" "text" "lines")))
-  (define examples (doc-meta-field h '(examples example "examples" "example")))
-  (define notes (doc-meta-field h '(notes note "notes" "note")))
-  (define see-also (doc-meta-field h '(see-also see-also-lines "see-also" "see-also-lines")))
-  (define options (doc-meta-field h '(options "options")))
-  (define recognized
-    (ormap values (list signature usage main examples notes see-also options)))
-  (cond
-    [(not recognized)
-     ;; Unknown hash shape: render as plain text rather than silently hiding it.
-     (doc-section section-docs (format "~a" h))]
+    [(not (string? doc)) '()]
     [else
-     (append
-      (if signature (doc-section section-contract (cdr signature)) '())
-      (if usage (doc-section section-usage (cdr usage)) '())
-      (if main (doc-section section-docs (cdr main)) '())
-      (if options (doc-section section-options (cdr options)) '())
-      (if examples (doc-section section-examples (cdr examples)) '())
-      (if notes (doc-section section-notes (cdr notes)) '())
-      (if see-also (doc-section section-see-also (cdr see-also)) '()))]))
+     (define text (string-replace doc "\r\n" "\n"))
+     (if (string=? text "")
+         '()
+         (string-split text "\n" #:trim? #f))]))
 
-;; Returns section lines (including section headers) for custom docs, or '().
+;; Returns section lines (including the Documentation header) for a custom
+;; string doc, or '() when no custom doc is attached.
 (define (command-spec-doc-lines spec)
   (and (command-spec? spec)
-       (let ([doc (command-spec-doc spec)])
-         (cond
-           [(not doc) '()]
-           [(hash? doc) (doc-hash-lines doc)]
-           [else (doc-section section-docs (doc-text-lines doc))]))))
+       (let ([lines (doc-text-lines (command-spec-doc spec))])
+         (if (null? lines)
+             '()
+             (cons section-docs lines)))))
 
 (define (with-command-doc spec lines)
   (define doc-lines (command-spec-doc-lines spec))

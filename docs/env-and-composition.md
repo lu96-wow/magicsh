@@ -296,14 +296,8 @@ global documentation registry:
     (sh-cmd "echo" (format "hello ~a" who))))
 (bind-shell-command "greet" greet)
 
-;; Session convenience: attach docs to the current config-env.
-(set-command-doc! "greet" "Print a greeting for WHO.")
-
-;; Structured sections are also accepted.
-(set-command-doc! 'greet
-                  (hash 'usage "greet WHO"
-                        'description "Print a greeting."
-                        'examples '("greet world")))
+;; Session convenience: attach a simple doc string to the current config-env.
+(set-command-doc! "greet" "Print a greeting for WHO.\nUsage: greet WHO")
 
 ;; Remove custom docs and fall back to generated definition docs.
 (set-command-doc! "greet" #f)
@@ -321,6 +315,8 @@ the current session:
 
 Consequences of storing docs in `command-spec.meta`:
 
+- the doc is just a string stored in `meta['doc]`; newlines are preserved as
+  doc lines;
 - `save-env` / `load-env` / `env-use` switch docs together with their commands;
 - `env-add` overlays a definition and its docs as one right-biased unit;
 - `env-set-command-doc` on an external env value updates only that env closure;

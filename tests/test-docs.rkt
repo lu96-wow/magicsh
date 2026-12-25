@@ -833,20 +833,18 @@
   (check-false (string-contains?
                 (string-join (doc-target-local-lines t-old) "\n")
                 "Say hello to WHO."))
-  ;; Structured docs render standard sections.
+  ;; Multi-line strings become separate doc lines, preserving each line.
   (define cfg2
     (config-env-set-command-doc
      cfg0 "greet"
-     (hash 'usage "greet WHO"
-           'description "Custom structured docs."
-           'examples '("greet world"))))
+     "Custom multiline docs.\nUsage: greet WHO\r\nSecond line."))
   (define lines (doc-target-local-lines
                  (docs-target-at 'shell "greet" 2 cfg2 '())))
   (define text (string-join lines "\n"))
-  (check-true (string-contains? text section-usage))
-  (check-true (string-contains? text "greet WHO"))
-  (check-true (string-contains? text "Custom structured docs."))
-  (check-true (string-contains? text section-examples))
+  (check-true (string-contains? text section-docs))
+  (check-true (string-contains? text "Custom multiline docs."))
+  (check-not-false (member "Usage: greet WHO" lines))
+  (check-not-false (member "Second line." lines))
   ;; External commands with custom docs complete locally instead of using man.
   (define cfg3
     (config-env-set-command-doc default-config-env "ls" "Project-local ls docs."))

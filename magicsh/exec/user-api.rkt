@@ -26,8 +26,7 @@
  command-kind? env-effect?
  command-spec? command-spec-name command-spec-kind command-spec-payload
  command-spec-env-effect command-spec-meta
- command-doc-meta-key command-doc? command-spec-doc
- command-spec-with-meta command-spec-with-doc command-spec-set-doc
+ command-spec-doc command-spec-with-doc
  command-ref? command-ref-kind command-ref-target
  sh-def-source? sh-def-source-name sh-def-source-params sh-def-source-body
  shell-function-source? shell-function-source-body
@@ -48,7 +47,6 @@
  config-env-set-exported config-env-set-exported-var config-env-unexport
  config-env-define-sh config-env-set-def config-env-remove-def
  config-env-command-doc config-env-set-command-doc
- config-env-set-def-doc config-env-set-doc config-env-with-command-doc
  config-env-bind-shell-command config-env-unbind-shell-command
  config-env-bind
  config-env-option config-env-options
@@ -90,7 +88,7 @@
  env-set-var env-unset-var
  env-set-exported env-set-exported-var env-unexport
  env-define-sh env-set-def env-remove-def
- env-command-doc env-set-command-doc env-set-def-doc env-set-doc
+ env-command-doc env-set-command-doc
  env-bind-shell-command env-bind env-unbind-shell-command
  env-set-option env-unset-option env-set-meta
 

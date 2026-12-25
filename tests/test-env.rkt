@@ -268,15 +268,15 @@
   ;; #f removes custom docs.
   (define spec2 (command-spec-with-doc spec1 #f))
   (check-false (command-spec-doc spec2))
-  ;; constructor #:doc keyword and #:meta doc both work.
-  (check-equal? (command-spec-doc (make-external-spec "ls" #:doc "d1")) "d1")
+  ;; Multi-line strings are kept verbatim; validation rejects non-strings.
+  (define multi "Line one\nLine two")
+  (check-equal? (command-spec-doc (command-spec-with-doc spec0 multi)) multi)
+  (check-exn exn:fail? (lambda () (command-spec-with-doc spec0 '(a b))))
   (check-equal? (command-spec-doc (make-external-spec "ls" #:meta (hash 'doc "d2"))) "d2")
   (define def-spec
     (command-spec-with-doc
      (make-sh-def-spec (sh-def-source 'greet '(who) '((sh-cmd "echo" who))))
-     (hash 'summary "Greet someone."
-           'usage "greet WHO"
-           'examples '("greet world"))))
+     "Greet someone.\nUsage: greet WHO"))
   (define cfg0 (config-env-set-def default-config-env 'greet def-spec))
   (define cfg1 (config-env-bind-shell-command cfg0 "greet" 'greet))
   (define restored (config-env-from-snapshot (config-env-snapshot cfg1)))

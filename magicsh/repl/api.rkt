@@ -19,10 +19,11 @@
 ;;;   (bind-shell-command "shell-name" target)
 ;;;   (unbind-shell-command "shell-name")
 ;;;   (set-command-doc! target doc)
-;;;     ; attach user documentation to a command definition or shell binding.
+;;;     ; attach a simple doc string to a command definition or shell binding.
 ;;;     ; target may be a shell name string, definition symbol, or sh-def-value.
-;;;     ; The doc is stored in the command-spec meta inside config-env (so it
-;;;     ; travels with env overlays/snapshots), not in a global docs registry.
+;;;     ; Newlines in doc are preserved as doc lines.  The string is stored in
+;;;     ; command-spec meta inside config-env (so it travels with env
+;;;     ; overlays/snapshots), not in a global docs registry.
 ;;;
 ;;; `define-sh` writes the definition into config-env.command-defs, binds the
 ;;; repl name to a callable sh-def-value handle, and returns that handle.
@@ -49,8 +50,6 @@
  bind-shell-command
  unbind-shell-command
  set-command-doc!
- set-def-doc!
- set-doc!
  (struct-out sh-def-value))
 
 (define (normalize-define-sh header body)
@@ -173,13 +172,3 @@
   (call-effect-hook 'config/set-command-doc target*)
   (void))
 
-(define (set-def-doc! key doc)
-  (unless (symbol? key)
-    (error 'set-def-doc! "expected definition symbol, got: ~s" key))
-  (define-values (cfg _rt _rctx) (call-env-hook))
-  (define cfg1 (config-env-set-def-doc cfg key doc))
-  (call-config-set-hook cfg1)
-  (call-effect-hook 'config/set-def-doc key)
-  (void))
-
-(define set-doc! set-command-doc!)

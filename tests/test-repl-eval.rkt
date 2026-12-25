@@ -971,15 +971,14 @@
       "(define greet (define-sh (greet who) (sh-cmd \"echo\" who)))\n"
       "(bind-shell-command \"greet\" greet)\n"
       "(set-command-doc! \"greet\" \"Greet WHO from the session.\")\n"
-      "(set-command-doc! greet (hash 'usage \"greet WHO\" 'description \"Structured.\"))")))
+      "(set-command-doc! greet \"Line one\\nLine two\")")))
   (check-equal? status1 0)
   (check-equal? err1 "")
   (check-equal? out1 "")
   (check-true (eq? rt1 rt0))
   (define spec (config-env-command-spec cfg1 "greet"))
   (define doc (command-spec-doc spec))
-  (check-true (hash? doc))
-  (check-equal? (hash-ref doc 'usage) "greet WHO")
+  (check-equal? doc "Line one\nLine two")
   ;; config docs are a config change and use the documented key path.
   (check-equal? (config-env-command-doc cfg1 "greet") doc)
   (check-true (ormap (λ (e) (eq? (effect-kind e) 'config/set-command-doc))

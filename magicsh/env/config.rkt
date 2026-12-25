@@ -36,8 +36,6 @@
  config-env-set-def config-env-remove-def
  config-env-define-sh
  config-env-command-doc config-env-set-command-doc
- config-env-set-def-doc config-env-set-doc
- config-env-with-command-doc
 
  ;; shell name bindings (shell side)
  config-env-binding config-env-binding-entry config-env-has-binding?
@@ -272,55 +270,47 @@
 
 ;; ── command documentation stored in command-spec meta ─────────────────
 ;;
-;; Documentation is part of the command definition data, not a global docs
-;; registry.  Updating a doc in an env returns a new env whose command-spec
+;; Documentation is just a string in the command-spec meta, not a global docs
+;; registry.  Updating a doc returns a new config-env whose command-spec
 ;; carries the updated meta, so snapshots/overlays/env-use naturally switch
 ;; docs together with the commands they describe.
-(define (doc-target-name-key who target)
-  (cond
-    [(symbol? target) target]
-    [(string? target) target]
-    [(command-spec? target) target]
-    [else
-     (error who
-            "target must be a definition symbol, shell command name string, or command-spec; got: ~s"
-            target)]))
+(define (check-doc-target who target)
+  (unless (or (symbol? target) (string? target))
+    (error who
+           "target must be a definition symbol or shell command name string; got: ~s"
+           target)))
 
 (define (config-env-command-doc cfg target)
   (assert-config-env 'config-env-command-doc cfg)
-  (doc-target-name-key 'config-env-command-doc target)
+  (check-doc-target 'config-env-command-doc target)
   (cond
     [(symbol? target)
      (define spec (config-env-def cfg target))
      (and spec (command-spec-doc spec))]
-    [(string? target)
+    [else
      (define spec (config-env-command-spec cfg target))
      (cond
        [spec (command-spec-doc spec)]
        [else
         (define sym (string->symbol target))
         (define def-spec (config-env-def cfg sym))
-        (and def-spec (command-spec-doc def-spec))])]
-    [(command-spec? target) (command-spec-doc target)]
-    [else #f]))
+        (and def-spec (command-spec-doc def-spec))])]))
 
-(define (config-env-set-def-doc cfg key doc)
-  (assert-config-env 'config-env-set-def-doc cfg)
-  (assert-symbol 'config-env-set-def-doc key)
+(define (set-def-doc cfg key doc)
   (define spec (config-env-def cfg key))
   (unless spec
-    (error 'config-env-set-def-doc
+    (error 'config-env-set-command-doc
            "no active command definition for key: ~s" key))
   (config-env-set-def cfg key (command-spec-with-doc spec doc)))
 
 (define (config-env-set-command-doc cfg target doc)
   (assert-config-env 'config-env-set-command-doc cfg)
   (define who 'config-env-set-command-doc)
-  (doc-target-name-key who target)
+  (check-doc-target who target)
   (cond
     [(symbol? target)
-     (config-env-set-def-doc cfg target doc)]
-    [(string? target)
+     (set-def-doc cfg target doc)]
+    [else
      (define ref (config-env-binding cfg target))
      (cond
        [ref
@@ -355,14 +345,7 @@
           [else
            (error who
                   "no shell binding or command definition named: ~s"
-                  target)])])]
-    [else
-     (error who
-            "target must be a definition symbol or shell command name string; got: ~s"
-            target)]))
-
-(define config-env-set-doc config-env-set-command-doc)
-(define config-env-with-command-doc config-env-set-command-doc)
+                  target)])])]))
 
 (define (config-env-resolve-ref cfg ref)
   (assert-config-env 'config-env-resolve-ref cfg)

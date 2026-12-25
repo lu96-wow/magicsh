@@ -304,9 +304,7 @@ use `set-command-doc!` with a shell name, definition symbol, or handle:
 
 ```racket
 (set-command-doc! "findnote"
-  (hash 'usage "findnote PATTERN [FILE] [-i] [--limit N]"
-        'description "Search the tutorial notes with a default file and limit."
-        'examples '("findnote beta -i --limit 10")))
+  "Search the tutorial notes with a default file and limit.\nUsage: findnote PATTERN [FILE] [-i] [--limit N]")
 ```
 
 The documentation is stored inside the command definition in `config-env`.
