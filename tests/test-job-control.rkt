@@ -243,3 +243,63 @@
       (check-equal? err5 "")
       (check-true (regexp-match? #rx"\\[1\\] .* [0-9]+ Running +sleep 0\\.2" out5)))
     (λ () (delete-directory/files tmp))))
+
+(test-case "shell worker runs compound, function, and-or, and redirection background jobs"
+  (define tmp (path->string (make-temporary-file "magicsh-jc-worker-~a" 'directory)))
+  (dynamic-wind
+    void
+    (λ ()
+      (define rt0 (make-test-env tmp))
+      (define rctx (make-racket-context))
+
+      ;; Compound/group background is a real async worker job, not inline.
+      (define-values (_c1 _r1 st1 _f1 out1 err1)
+        (capture-run default-config-env rt0 rctx
+                     "(sleep 0.05; echo inner) & wait; echo rc=$?"))
+      (check-equal? st1 0)
+      (check-equal? err1 "")
+      (check-true (string-contains? out1 "inner\n"))
+      (check-true (string-contains? out1 "rc=0\n"))
+
+      ;; Shell functions and unexported config vars cross into the worker.
+      (define-values (_c2 _r2 st2 _f2 out2 err2)
+        (capture-run default-config-env rt0 rctx
+                     "x=val; f() { echo F:$x:$1; }; f arg & wait; echo rc=$?"))
+      (check-equal? st2 0)
+      (check-equal? err2 "")
+      (check-true (string-contains? out2 "F:val:arg\n"))
+      (check-true (string-contains? out2 "rc=0\n"))
+
+      ;; POSIX background AND-OR list runs as one worker job.
+      (define-values (_c3 _r3 st3 _f3 out3 err3)
+        (capture-run default-config-env rt0 rctx
+                     "false && echo no || echo yes & wait; echo rc=$?"))
+      (check-equal? st3 0)
+      (check-equal? err3 "")
+      (check-true (string-contains? out3 "yes\n"))
+      (check-true (string-contains? out3 "rc=0\n"))
+
+      ;; Redirections inside the worker resolve against the runtime cwd.
+      (define-values (_c4 _r4 st4 _f4 out4 err4)
+        (capture-run default-config-env rt0 rctx
+                     "(echo hi > worker-out.txt) & wait; cat worker-out.txt"))
+      (check-equal? st4 0)
+      (check-equal? err4 "")
+      (check-true (string-suffix? out4 "\nhi\n"))
+
+      ;; Persistent shell fds are inherited across the worker boundary.
+      (define-values (_c5 _r5 st5 _f5 out5 err5)
+        (capture-run default-config-env rt0 rctx
+                     "exec 3>worker-fd.txt; { echo fd >&3; } & wait; cat worker-fd.txt"))
+      (check-equal? st5 0)
+      (check-equal? err5 "")
+      (check-true (string-contains? out5 "fd\n"))
+
+      ;; kill %job signals the worker pgroup and wait reports the status.
+      (define-values (_c6 _r6 st6 _f6 out6 err6)
+        (capture-run default-config-env rt0 rctx
+                     "(sleep 5) & kill %1; wait %1; echo rc=$?"))
+      (check-equal? st6 0)
+      (check-equal? err6 "")
+      (check-true (string-contains? out6 "rc=143\n")))
+    (λ () (delete-directory/files tmp))))

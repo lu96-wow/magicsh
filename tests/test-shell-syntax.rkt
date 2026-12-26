@@ -716,14 +716,14 @@
                          "function f { echo hi; }"
                          "x=1; echo $(echo hi) $((1+2)) ${x:-d} ${x:1:2} >| out"
                          "cat <<EOF\nhi\nEOF\n"
-                         "a; b &"))])
+                         "a; b &"
+                         "a && b &"
+                         "a || b &"))])
     (check-true (list? (parse-shell good)) good))
   ;; Constructs the runtime does not implement fail at parse time instead of
   ;; being accepted and rejected only during execution.
   (for ([bad (in-list '("echo ${x/a/b}"
-                        "echo ${x//a/b}"
-                        "a && b &"
-                        "a || b &"))])
+                        "echo ${x//a/b}"))])
     (check-exn exn:fail?
                (λ () (parse-shell bad))
                bad)))

@@ -72,12 +72,12 @@
 
   (define-values (sess2 out2 err2) (make-capture-session default-config-env))
   (define-values (_s2 st2 _e2 notices2)
-    (run-command-with-runner (λ (t) (t)) #f sess2 "a && b &"))
+    (run-command-with-runner (λ (t) (t)) #f sess2 "if true; then echo x"))
   (check-equal? st2 2)
   (check-equal? notices2 '())
   (check-equal? (get-output-string out2) "")
   (check-true (string-contains? (get-output-string err2)
-                                "background compound lists")))
+                                "unterminated if command")))
 
 (test-case "sourced file syntax errors go to shell stderr"
   (define tmp (path->string (make-temporary-file "magicsh-route-~a" 'directory)))
@@ -86,7 +86,7 @@
     (λ ()
       (define bad-path (path->string (build-path tmp "bad.sh")))
       (with-output-to-file bad-path
-        (λ () (display "a && b &\n")))
+        (λ () (display "if true; then echo x\n")))
       (define-values (sess out err)
         (make-capture-session default-config-env))
       (define-values (_s st _e notices)
@@ -97,7 +97,7 @@
       (check-equal? (get-output-string out) "")
       (check-true (string-contains? (get-output-string err) "source: "))
       (check-true (string-contains? (get-output-string err)
-                                    "background compound lists")))
+                                    "unterminated if command")))
     (λ () (delete-directory/files tmp))))
 
 (test-case "repl user errors go to shell stderr; internal exceptions become notices"

@@ -8,7 +8,8 @@
 
 (provide
  stage-command->display
- pipeline->display)
+ pipeline->display
+ command-line->display)
 
 ;; ── pipeline / command display helpers ────────────────────────────────
 

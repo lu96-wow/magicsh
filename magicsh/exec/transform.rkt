@@ -24,7 +24,13 @@
          "computation.rkt"
          "control.rkt"
          "expand.rkt"
+         "lookup.rkt"
          "pipeline.rkt"
+         "../posix/alias.rkt"
+         "worker-job.rkt"
+         "host.rkt"
+         "io.rkt"
+         "../os/process-ops.rkt"
          "../syntax/display.rkt")
 
 (provide
@@ -126,15 +132,87 @@
           (loop (cdr cs) ctx* status*)])))
    (string-join (map (λ (c) (comp-description c)) line-comps) "; ")))
 
+(define (plain-unquoted-command-name wt)
+  (define ps (word-token-pieces wt))
+  (and (pair? ps)
+       (andmap (λ (p)
+                 (and (lit? p)
+                      (not (lit-quoted? p))
+                      (positive? (string-length (lit-text p)))))
+               ps)
+       (apply string-append (map lit-text ps))))
+
+;; A single background pipeline whose stages all statically resolve to
+;; external programs can keep the existing real OS pipeline fast path (no
+;; worker startup cost, multi-pid `$!`).  Anything else runs in a worker.
+(define (external-background-pipeline? pl ctx)
+  (define cfg (sh-ctx-config ctx))
+  (define rt (sh-ctx-runtime ctx))
+  (and (not (pipeline-negated? pl))
+       (pair? (pipeline-commands pl))
+       (andmap
+        (λ (cmd)
+          (and (simple-command? cmd)
+               (not (simple-command-negated? cmd))
+               (let ([ws (simple-command-words cmd)])
+                 (and (pair? ws)
+                      (let ([name (plain-unquoted-command-name (car ws))])
+                        (and name
+                             (not (runtime-env-alias-ref rt name))
+                             (let-values ([(kind _detail)
+                                           (classify-command cfg name)])
+                               (eq? kind 'external))))))))
+        (pipeline-commands pl))))
+
+(define (background-line-comp cl)
+  (define items (command-line-items cl))
+  (define body-cl (command-line items #f))
+  (define description
+    (string-append (command-line->display body-cl) " &"))
+  (define fallback-comp (delay (program->computation (list body-cl))))
+  (define fast-pipeline
+    (and (= (length items) 1)
+         (eq? (caar items) 'start)
+         (cdar items)))
+  (make-comp
+   (λ (ctx)
+     (cond
+       [(and (process-ops? (host-process-ops (sh-ctx-host ctx)))
+             fast-pipeline
+             (external-background-pipeline? fast-pipeline ctx))
+        (run-comp (pipeline->comp fast-pipeline #t) ctx)]
+       [(process-ops? (host-process-ops (sh-ctx-host ctx)))
+        (with-handlers
+            ([exn:fail?
+              (λ (e)
+                (io-write-err (sh-ctx-io ctx)
+                              (format "magicsh: cannot run background job: ~a\n"
+                                      (exn-message e)))
+                (values (sh-ctx-with-status ctx 2) 2))])
+          (run-background-worker-line! cl ctx))]
+       [else
+        ;; Restricted host without process-ops: no job table/pgroup; keep the
+        ;; legacy detached-thread fallback.
+        (define bg-ctx ctx)
+        (define comp (force fallback-comp))
+        (thread
+         (λ ()
+           (with-handlers
+               ([exn:fail?
+                 (λ (e)
+                   (with-handlers ([exn? void])
+                     (io-write-err
+                      (sh-ctx-io bg-ctx)
+                      (format "magicsh: background job failed: ~a\n"
+                              (exn-message e)))))])
+             (run-comp comp bg-ctx))))
+        (values (sh-ctx-with-status ctx 0) 0)]))
+   description))
+
 (define (command-line->comp cl)
   (define items (command-line-items cl))
   (if (command-line-background? cl)
-      (begin
-        (unless (and (= (length items) 1)
-                     (eq? (caar items) 'start))
-          (error 'magicsh
-                 "background compound command lists (&&/||/;) are not supported; only a single pipeline may be backgrounded"))
-        (pipeline->comp (cdar items) #t))
+      (background-line-comp cl)
       (make-comp
        (λ (ctx)
          (let loop ([items items]

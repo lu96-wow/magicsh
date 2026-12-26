@@ -49,7 +49,7 @@ In the interactive UI, incomplete input (unclosed quotes, trailing pipe, unfinis
 |---|---|
 | `cmd1 ; cmd2` | sequential execution |
 | newline / `;` | command list separators |
-| `cmd &` | run one pipeline in background |
+| `cmd &` | run one command line (pipeline or `&&`/`||` list) in background |
 | `cmd1 && cmd2` | run `cmd2` if `cmd1` status is 0 |
 | `cmd1 \|\| cmd2` | run `cmd2` if `cmd1` status is non-zero |
 | `! cmd` | logical negation of status |
@@ -66,6 +66,7 @@ In the interactive UI, incomplete input (unclosed quotes, trailing pipe, unfinis
   printf 'a\nb\n' | grep -F -- b
   ```
 - On the default Linux backend, pipelines use real OS pipes, `posix_spawn`, and process groups. A sequential fallback exists for hosts without the full process-ops backend (mainly tests/restricted hosts); both backends share the same stage expansion, redirection, assignment/special-builtin, and exit-status rules. Background lines on the sequential fallback are restricted-host detached threads and are not added to the job table (`$!`, `jobs/fg/bg/wait` require the process backend).
+- On the default Linux backend, a background line that is not a plain external pipeline runs in a dedicated shell **worker OS process** (`exec/worker-main.rkt`) with its own pgroup and serialized shell AST/config/runtime/fd table. This supports compound commands, shell functions, builtins, redirections, and `a && b &` asynchronously. Arbitrary in-process Racket closures cannot cross the process boundary and are rejected instead of silently running inline.
 
 > Pipeline stages and subshells isolate config/runtime changes. Their status, effects, and shared job runtime return to the outer shell.
 
@@ -318,7 +319,7 @@ function bye {
 | `unalias [-a] NAME...` | remove aliases |
 | `source` / `.` / `eval` | execute shell code in the current session |
 | `trap [ACTION] COND...` / `trap -l` / `trap -p` | manage trap table and EXIT trap |
-| `cmd &` | start one pipeline in background |
+| `cmd &` | start one command line / AND-OR list in background |
 | `jobs [-l\|-p] [JOB...]` | list background/stopped jobs; `-l` includes PID, `-p` lists leader PID only |
 | `fg` / `bg` | move jobs foreground/background |
 | `wait [PID\|%JOB...]` | wait for jobs/PIDs; bare numbers are PIDs, `%N` is a job id; no operands returns 0 |
@@ -368,7 +369,7 @@ magicsh targets POSIX-style shell usage; features that conflict with the pure sy
 | `[[ ... ]]`, `=~` | use POSIX `test`/`[` + `case` |
 | Process substitution `<(...)` / `>(...)`, `coproc` | conflicts with synchronous `sh-comp` and lifecycle invariants |
 | Full lexical alias expansion | simple-command first-word alias only |
-| Compound background lists such as `a && b &` | background supports one pipeline; use subshell + `&` |
+| Backgrounding arbitrary in-process Racket closure handlers | shell worker jobs only cross the process boundary as serializable AST/config/runtime data |
 | `local` / function-local scopes | not required by POSIX; variable table is flat |
 | Non-EXIT signal trap dispatch | trap table/`-l`/`-p` and EXIT trap are kept; signalfd dispatch is not |
 | `select`, `time`, brace expansion, `shopt`, full `set -o` | keep syntax/option surface stable |

@@ -29,94 +29,12 @@
          "../syntax/display.rkt"
          "../syntax/word-expand.rkt"
          "trace.rkt"
+         "fd-utils.rkt"
          "stage.rkt")
 
 (provide run-process-pipeline!)
 
 ;; ── pipe/IO pump helpers ──────────────────────────────────────────────
-
-(define (write-fd-thread! ops fd bytes)
-  (define fd->port (process-ops-fd->port ops))
-  (define close-fd! (process-ops-close-fd! ops))
-  (thread
-   (λ ()
-     (with-handlers ([exn? (λ (e) (void))])
-       (define p (fd->port fd '(write)))
-       (write-bytes bytes p)
-       (flush-output p)
-       (close-output-port p))
-     (with-handlers ([exn? (λ (e) (void))])
-       (close-fd! fd)))))
-
-(define (pump-fd-to-io ops fd write-fn)
-  (define fd->port (process-ops-fd->port ops))
-  (thread
-   (λ ()
-     (with-handlers ([exn? (λ (e) (void))])
-       (define p (fd->port fd '(read)))
-       (let loop ()
-         (define b (read-bytes 65536 p))
-         (unless (eof-object? b)
-           (with-handlers ([exn? (λ (e) (void))]) (write-fn b))
-           (loop)))
-       (close-input-port p)))))
-
-(define (pump-io-to-fd io ops fd)
-  (define fd->port (process-ops-fd->port ops))
-  (thread
-   (λ ()
-     (with-handlers ([exn? (λ (e) (void))])
-       (define p (fd->port fd '(write)))
-       (let loop ()
-         (define b (io-read io))
-         (unless (eof-object? b)
-           (write-bytes b p)
-           (loop)))
-       (flush-output p)
-       (close-output-port p)))))
-
-;; Snapshot OS descriptors referenced by shell fd-table entries to high
-;; CLOEXEC temp fds before building posix_spawn file actions.  This prevents
-;; a target dup2/close action from clobbering a source fd used by a later
-;; action.  Returns (values osfd->temp-fd temp-fds); caller closes temp-fds
-;; after spawn (the child closes them at exec via CLOEXEC).
-(define (snapshot-fd-table-sources table)
-  (define max-target (apply max 10 (append '(0 1 2) (hash-keys table))))
-  (define min-temp (add1 max-target))
-  (define temp-map (make-hash))
-  (define temp-fds '())
-  (for ([(fd e) (in-hash table)])
-    (when (eq? (fd-entry-kind e) 'open)
-      (define osfd (fd-entry-os-fd e))
-      (when (and osfd (not (hash-has-key? temp-map osfd)))
-        (define temp (dup-fd-from osfd min-temp))
-        (hash-set! temp-map osfd temp)
-        (set! temp-fds (cons temp temp-fds)))))
-  (values temp-map temp-fds))
-
-(define (add-fd-table-actions! ops fa table temp-map)
-  ;; Apply shell fd table entries to the child after stdio bridges and before
-  ;; command-local redirections (which override them in order).
-  (define adddup2! (process-ops-fa-adddup2! ops))
-  (define addclose! (process-ops-fa-addclose! ops))
-  (define entries
-    (sort (hash->list table) < #:key car))
-  (define (entry-kind p) (fd-entry-kind (cdr p)))
-  ;; base dups first so they observe the original child stdio fds.
-  (for ([p (in-list entries)]
-        #:when (eq? (entry-kind p) 'base))
-    (adddup2! fa (fd-entry-target (cdr p)) (car p)))
-  (for ([p (in-list entries)]
-        #:unless (eq? (entry-kind p) 'base))
-    (define fd (car p))
-    (define e (cdr p))
-    (case (entry-kind p)
-      [(closed) (addclose! fa fd)]
-      [(open)
-       (define osfd (fd-entry-os-fd e))
-       (when osfd
-         (adddup2! fa (hash-ref temp-map osfd osfd) fd))]
-      [else (void)])))
 
 ;; ── external redirection file actions ──────────────────────────────────
 
@@ -188,6 +106,7 @@
   ((process-ops-install-signals! ops))
   (define close-fd! (process-ops-close-fd! ops))
   (define pipe! (process-ops-pipe! ops))
+  (define worker-job? (runtime-env-worker-job? (sh-ctx-runtime ctx)))
   (define spawn! (process-ops-spawn-process! ops))
   (define new-fa! (process-ops-new-file-actions! ops))
   (define destroy-fa! (process-ops-destroy-file-actions! ops))
@@ -232,7 +151,7 @@
      (define builtin-outputs (make-vector n #f))
      (define pump-threads '())      ; foreground output/err pump threads
      (define input-pumps '())       ; top stdin pump threads
-     (define pgid #f)
+     (define pgid (if worker-job? ((process-ops-current-pgrp ops)) #f))
      (define state-cur ctx-after-expansion)
      (define extra-effects '())
 
@@ -326,7 +245,10 @@
                               (sh-ctx-runtime stage-ctx) 'noclobber)
                 #:umask (runtime-env-umask (sh-ctx-runtime stage-ctx))
                 #:cwd cwd))
-             (define use-pgid (or pgid 0))
+             (define use-pgid
+               (if worker-job?
+                   ((process-ops-current-pgrp ops))
+                   (or pgid 0)))
              (define argv-with-null (append (stage-plan-argv p) (list #f)))
              (define pid
                (call-with-process-umask
@@ -466,7 +388,10 @@
        [else
         (define-values (statuses stopped-pids)
           (if (pair? ext-pids)
-              (wait-foreground! ext-pids pgid)
+              ;; In a worker job all descendants share the worker's pgroup,
+              ;; so the worker must not hand the tty to itself or re-forward
+              ;; terminal signals to its own group.
+              (wait-foreground! ext-pids (if worker-job? #f pgid))
               (values (make-hasheqv) '())))
         ;; On normal completion, pump threads drain once children close pipes.
         ;; On stopped jobs pipes stay open; leave output pumps running.

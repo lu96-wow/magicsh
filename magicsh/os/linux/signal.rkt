@@ -30,7 +30,8 @@
  SIGHUP SIGINT SIGQUIT SIGPIPE SIGKILL SIGTERM SIGCONT SIGSTOP SIGTSTP
  SIGTTIN SIGTTOU SIGCHLD SIGWINCH SIGXCPU SIGXFSZ
  required-shell-signal-mask shell-signal-mask-violations shell-signal-mask-ok?
- shell-watchdog-interval-ms)
+ shell-watchdog-interval-ms
+ worker-job-signal-mode)
 
 (define SIGHUP 1)
 (define SIGINT 2)
@@ -62,6 +63,10 @@
 (define read-fd-sys (libc-fn 'read (_fun _int _pointer _intptr -> _intptr)))
 
 (define signal-ignores-installed? #f)
+
+;; Worker jobs must remain stoppable by both job-control signals and terminal
+;; SIGTSTP; unlike the main shell, they do not ignore TSTP/TTIN/TTOU.
+(define worker-job-signal-mode (make-parameter #f))
 (define (install-signal-ignores!)
   (unless signal-ignores-installed?
     (signal-sys SIGTSTP SIG_IGN)
@@ -99,7 +104,8 @@
 ;; Idempotent process-wide policy.  Must be installed before racket-tui's
 ;; resize monitor starts (it saves/restores the surrounding thread mask).
 (define (install-signal-policy!)
-  (install-signal-ignores!)
+  (unless (worker-job-signal-mode)
+    (install-signal-ignores!))
   (unless signal-monitor-state
     (define mask (make-signal-set shell-signal-numbers))
     (define old (make-bytes SIGNAL-MASK-SIZE 0))

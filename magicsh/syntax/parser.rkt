@@ -415,9 +415,7 @@
   (define-values (items rest) (parse-items toks))
   (cond
     [(op-is? (car rest) "&")
-     (unless (and (= (length items) 1)
-                  (eq? (caar items) 'start))
-       (parse-error "background compound lists (&&/|| with &) are not supported"))
+     ;; POSIX permits an AND-OR list to be run asynchronously as a whole.
      (values (command-line items #t) (cdr rest))]
     [(line-terminator? (car rest))
      (values (command-line items #f) rest)]

@@ -71,6 +71,7 @@
     (append '("demo.rkt"
               "repl.rkt"
               "magicsh/docs/helper-main.rkt"
+              "magicsh/exec/worker-main.rkt"
               "demo/tui-demo.rkt"
               "demo/debug-replay.rkt")
             (rkt-files-in "tests")))

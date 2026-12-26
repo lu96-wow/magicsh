@@ -391,7 +391,7 @@ repl 侧不再追求“所有 POSIX 语法都有原生 repl 构造器”，而�
 
 - 重定向：`>` `>>` `<` `<>` `>&` `<&` `&>` `&>>` `>|`、任意 fd 重定向、动态 fd 目标；
 - heredoc / here-string：`<<` `<<-` `<<<`；
-- 后台 `&`（以及已列为非目标的复合后台列表）；
+- 后台 `&`（复合命令/函数/AND-OR 列表由独立 shell worker 进程执行）；
 - 赋值（独立赋值、`FOO=bar cmd` 前缀赋值）、算术命令 `((...))` / `for ((...))`；
 - shell 控制流语法：`if/elif/else/fi`、`for`、`while/until`、`case/esac`、shell 函数定义语法；
 - shell word 语法：`${...}` 参数展开、`$()`/反引号、glob、tilde、IFS 字段切分、quote removal；
@@ -704,7 +704,7 @@ tui-loop (唯一 host loop):
 
 - 词法/语法：引号/转义/续行、管道 `|`、列表 `;`/`&`/`&&`/`||`、重定向
   `< > >> <> >| << <<-`、任意 fd 重定向、`{ }`/`( )`、`if`、`for`、
-  `while`/`until`、`case`、函数定义、`!`、后台 `&`；
+  `while`/`until`、`case`、函数定义、`!`、后台 `&` 与 shell worker；
 - 展开：参数展开（`:- := :? :+ - = ? + # ## % %%`、`${#var}`、`${var:off:len}`）、
   `$(...)`/反引号、`$((...))` 算术、IFS 字段切分、`"$@"`/`"$*"`、glob、tilde；
 - 内建：`:` `.` `break` `continue` `eval` `exec` `exit` `export` `readonly`
@@ -729,7 +729,7 @@ tui-loop (唯一 host loop):
 | `[[ ... ]]`、`=~` 正则条件 | 需要独立语法、自己的展开规则（不切分/不 glob）和条件求值器；`test`/`[` + `case` 已覆盖 POSIX 用法 |
 | 进程替换 `<(...)` / `>(...)`、`coproc` | 需要双向管道与异步子进程生命周期，与同步纯函数 `sh-comp : ctx -> ctx' status` 模型冲突，也难以保证 fd/作业回收不变量 |
 | 完整词法 alias 展开（运算符/重定向/多词/尾空格） | alias 是 runtime 状态，而 parser/展开要预先知道 alias 才能定义 token 语法；保持「简单 simple-command 首词 alias」即可 |
-| 复合后台命令列表（`cmd1 && cmd2 &`、`a; b &` 等） | 当前后台 job 只支持「单条 pipeline」：任意 `sh-comp` 异步化需要在子进程里 fork 整套 shell 求值模型，与纯计算 `sh-comp` + `posix_spawn` pipeline 后端不匹配 |
+| 不可序列化的进程内 Racket closure 后台化（如带 procedure handler 的 direct-command） | 后台 shell 行通过独立 worker 进程执行可序列化 AST/config/runtime；闭包不能安全跨进程复制 |
 | `local` / 函数作用域变量、动态作用域 | POSIX 不要求；当前变量是扁平 config-env，需引入调用帧与作用域栈 |
 | 信号 trap 的实际 signalfd 派发（INT/TERM/...） | 与前台 pgrp/tty 交接及「唯一 waitpid owner + signalfd」不变量高耦合、回归风险大；保留 trap 表/`-l`/`-p` 与 EXIT trap |
 | `select`、`time` 保留字、`case ;;&`/`;&`、`shopt`、完整 `set -o`、brace expansion | 非 POSIX 低价值扩展；保持语法面/选项面稳定（brace expansion 实现不难，但不作为目标） |

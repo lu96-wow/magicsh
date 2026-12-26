@@ -31,6 +31,8 @@
  runtime-env-with-extra
  runtime-env-interactive?
  runtime-env-with-interactive
+ runtime-env-worker-job?
+ runtime-env-with-worker-job
  runtime-env-arg-ref
  runtime-env-shell-name
  runtime-env-with-shell-name
@@ -115,6 +117,18 @@
                [extra (if interactive?
                           (hash-set extra 'interactive? #t)
                           (hash-remove extra 'interactive?))]))
+
+;; True inside a background shell worker process.  Worker jobs share their
+;; own pgroup with descendants and must not hand off the controlling tty.
+(define (runtime-env-worker-job? rt)
+  (eq? #t (hash-ref (runtime-env-extra rt) 'worker-job? #f)))
+
+(define (runtime-env-with-worker-job rt worker?)
+  (define extra (runtime-env-extra rt))
+  (struct-copy runtime-env rt
+               [extra (if worker?
+                          (hash-set extra 'worker-job? #t)
+                          (hash-remove extra 'worker-job?))]))
 
 (define (runtime-env-arg-ref rt index [default #f])
   (define args (runtime-env-args rt))
