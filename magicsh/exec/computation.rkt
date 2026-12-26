@@ -8,11 +8,16 @@
 
 (require racket/string
          "../env/config.rkt"
+         "../posix/state.rkt"
+         "../posix/traps.rkt"
+         "../os/signals.rkt"
+         "../os/linux/signal.rkt"
          "context.rkt"
          "io.rkt"
          "control.rkt"
          "subshell.rkt"
-         "stage.rkt")
+         "stage.rkt"
+         "signal-trap.rkt")
 
 (provide
  (struct-out sh-comp)
@@ -132,22 +137,37 @@
      (error 'racket-command-comp
             "unsupported number of command result values: ~a" count)]))
 
+;; Every computation boundary is a signal safe point: dynamic trap/inbox/child
+;; disposition registers are bound from the current ctx, then queued (and, when
+;; traps are active, freshly polled) signal events are dispatched after the
+;; computation returns with its status visible as $?.
 (define (run-comp comp ctx)
   (define c (normalize-comp comp))
-  (define-values (ctx* status)
-    (with-handlers
-        ([readonly-error?
-          (λ (e)
-            (io-write-err (sh-ctx-io ctx)
-                          (format "magicsh: ~a\n" (exn-message e)))
-            (raise (shell-exit (exn-message e)
-                               (current-continuation-marks)
-                               2
-                               ctx)))])
-      ((sh-comp-proc c) ctx)))
-  (unless (exact-integer? status)
-    (error 'run-comp "computation must return an integer status, got: ~s" status))
-  (values (sh-ctx-with-status ctx* status) status))
+  (define rt (sh-ctx-runtime ctx))
+  (define traps (runtime-env-traps rt))
+  (define inbox (box '()))
+  (parameterize ([current-trap-table traps]
+                 [current-signal-inbox inbox]
+                 [current-child-ignored-signals
+                  (trap-ignored-signal-numbers traps)])
+    (define-values (ctx0 status0)
+      (with-handlers
+          ([readonly-error?
+            (λ (e)
+              (io-write-err (sh-ctx-io ctx)
+                            (format "magicsh: ~a\n" (exn-message e)))
+              (raise (shell-exit (exn-message e)
+                                 (current-continuation-marks)
+                                 2
+                                 ctx)))])
+        ((sh-comp-proc c) ctx)))
+    (unless (exact-integer? status0)
+      (error 'run-comp
+             "computation must return an integer status, got: ~s"
+             status0))
+    (define ctx-status (sh-ctx-with-status ctx0 status0))
+    (define ctx-trapped (run-pending-signal-traps ctx-status))
+    (values ctx-trapped status0)))
 
 (define (comp-description spec)
   (define c (normalize-comp spec))

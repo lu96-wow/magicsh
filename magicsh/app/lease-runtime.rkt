@@ -24,8 +24,10 @@
 (provide
  lease-run-command
  lease-run-repl
+ lease-run-trap
  run-command-with-runner
- run-repl-with-runner)
+ run-repl-with-runner
+ run-trap-with-runner)
 
 (define (exception-notice e)
   (format "magicsh: ~a" (exn-message e)))
@@ -74,6 +76,27 @@
       (values sess1 status1 vals1 exit-code1 #f)))
   (values sess* status vals exit-code (notices-for-exception exception-message)))
 
+;; Run a shell trap action in a foreground lease.  Unlike a normal command,
+;; natural completion does not run the EXIT trap (an explicit `exit` inside the
+;; action still does).
+(define (run-trap-with-runner run! term sess source)
+  (define-values (sess* status exit-code exception-message)
+    (with-handlers
+        ([(λ (e) (shell-signaled? e)) (λ (e) (raise e))]
+         [exn:fail?
+          (λ (e)
+            (values sess 1 #f (exception-notice e)))])
+      (define-values (sess1 status1 exit-code1)
+        (run!
+         (λ ()
+           (define-values (s2 st fx)
+             (session-run-trap-action sess source))
+           (values s2 st (effects-shell-exit-code fx)))))
+      (when term
+        (with-handlers ([exn? void]) (terminal-update-size! term)))
+      (values sess1 status1 exit-code1 #f)))
+  (values sess* status exit-code (notices-for-exception exception-message)))
+
 ;; Run shell source in a foreground lease.
 (define (lease-run-command lease term sess source)
   (run-command-with-runner (λ (thunk) (lease-run! lease thunk))
@@ -82,4 +105,9 @@
 ;; Run s-expression source in a foreground lease.
 (define (lease-run-repl lease term sess source)
   (run-repl-with-runner (λ (thunk) (lease-run! lease thunk))
+                        term sess source))
+
+;; Run a trap action in a foreground lease.
+(define (lease-run-trap lease term sess source)
+  (run-trap-with-runner (λ (thunk) (lease-run! lease thunk))
                         term sess source))

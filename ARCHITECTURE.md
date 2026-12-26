@@ -713,7 +713,7 @@ tui-loop (唯一 host loop):
   `jobs`/`fg`/`bg`/`wait`/`kill` `true`/`false`；
 - 选项子集：`set -a/-e/-u/-n/-f/-C/-x` 与 `set -o pipefail`；`set -a` 赋值自动导出，`set -n` 只解析不执行后续命令，`set -x` 按 `PS4` 输出展开后的命令/赋值 trace；
 - 特殊参数：`$?` `$#` `$@` `$*` `$0` `$$` `$!` `$-`、位置参数；
-- 展开副作用与子 shell/pipeline 隔离、`PWD`/`OLDPWD`、只读变量、EXIT trap。
+- 展开副作用与子 shell/pipeline 隔离、`PWD`/`OLDPWD`、只读变量、EXIT trap，以及 `HUP/INT/QUIT/TERM/USR1/USR2` 的 signalfd 安全点 trap 派发与 `trap ''` 子进程继承。
 
 判定：**以 POSIX shell 作为主目标已经足够**。剩余少量低成本兼容项（如 `times`
 子进程 CPU 统计、部分 `read`/`getopts`/`printf` 边角）按需补，不影响架构。
@@ -731,7 +731,7 @@ tui-loop (唯一 host loop):
 | 完整词法 alias 展开（运算符/重定向/多词/尾空格） | alias 是 runtime 状态，而 parser/展开要预先知道 alias 才能定义 token 语法；保持「简单 simple-command 首词 alias」即可 |
 | 不可序列化的进程内 Racket closure 后台化（如带 procedure handler 的 direct-command） | 后台 shell 行通过独立 worker 进程执行可序列化 AST/config/runtime；闭包不能安全跨进程复制 |
 | `local` / 函数作用域变量、动态作用域 | POSIX 不要求；当前变量是扁平 config-env，需引入调用帧与作用域栈 |
-| 信号 trap 的实际 signalfd 派发（INT/TERM/...） | 与前台 pgrp/tty 交接及「唯一 waitpid owner + signalfd」不变量高耦合、回归风险大；保留 trap 表/`-l`/`-p` 与 EXIT trap |
+| 白名单之外的信号 trap（`SIGCHLD`/`SIGWINCH`/`SIGPIPE`/定时器/致命信号） | Racket runtime 处理 `SIGPIPE`/致命信号，racket-tui 独占 `SIGWINCH` signalfd，`SIGCHLD` 属于 job reaper；已支持 `HUP/INT/QUIT/TERM/USR1/USR2` 的 signalfd 安全点派发，其余信号显式拒绝 |
 | `select`、`time` 保留字、`case ;;&`/`;&`、`shopt`、完整 `set -o`、brace expansion | 非 POSIX 低价值扩展；保持语法面/选项面稳定（brace expansion 实现不难，但不作为目标） |
 | zsh 扩展（glob qualifiers、`**`、multios、`=(...)` 等） | 明确不支持 |
 | `times` 子进程 CPU 精确统计、`ulimit` 等宿主资源接口 | 需要 rusage/rlimit 额外 FFI 与跨后端统一，价值低；保留占位/不强求 |

@@ -140,6 +140,7 @@
   (define attr (malloc 512 'raw))
   (define defs (malloc SIGNAL-MASK-SIZE 'raw))
   (define empty-mask (malloc SIGNAL-MASK-SIZE 'raw))
+  (define child-ignored (current-child-ignored-signals))
   (unless (zero? (attr-init attr))
     (error 'spawn-process! "posix_spawnattr_init failed"))
   (dynamic-wind
@@ -152,10 +153,15 @@
       ;;     shell ignores TSTP/TTIN/TTOU, Racket ignores PIPE, and the shell
       ;;     blocks INT/QUIT/HUP/TERM; caught dispositions reset on exec, but
       ;;     ignored ones persist and must be explicitly reset.
+      ;;   * except signals the active shell context has as `trap '' SIG`:
+      ;;     those are set to SIG_IGN around spawn and omitted from SIGDEF so
+      ;;     the child inherits the ignored disposition (POSIX).
       (unless (zero? (sigemptyset defs))
         (error 'spawn-process! "sigemptyset failed"))
       (for ([sig (in-list (list SIGHUP SIGINT SIGQUIT SIGPIPE SIGTERM
-                                SIGTSTP SIGTTIN SIGTTOU SIGXCPU SIGXFSZ))])
+                                SIGUSR1 SIGUSR2 SIGTSTP SIGTTIN SIGTTOU
+                                SIGXCPU SIGXFSZ))]
+            #:unless (memv sig child-ignored))
         (unless (zero? (sigaddset defs sig))
           (error 'spawn-process! "sigaddset failed")))
       (unless (zero? (attr-setsigdefault attr defs))
@@ -173,11 +179,15 @@
         (unless (zero? (attr-setpgroup attr pgroup))
           (error 'spawn-process! "posix_spawnattr_setpgroup failed")))
       (define pidbuf (make-bytes 4 0))
-      (define r (spawnp pidbuf path
-                        (file-actions-ptr fa)
-                        attr
-                        argv
-                        envp))
+      (define r
+        (call-with-signal-ignores
+         child-ignored
+         (λ ()
+           (spawnp pidbuf path
+                   (file-actions-ptr fa)
+                   attr
+                   argv
+                   envp))))
       (unless (zero? r)
         (error 'spawn-process! "posix_spawnp failed (~a): ~a" r path))
       (u32-le-ref pidbuf 0))

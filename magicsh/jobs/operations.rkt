@@ -93,18 +93,30 @@
           (values (job-status j2) j2)]
          [else
           (define events ((process-ops-wait-signal-events! ops)))
+          (define table (current-trap-table))
+          (define interrupted-signo #f)
           (for ([ev (in-list events)])
-            (case (signal-event-name ev)
-              [(term hup)
-               (raise (shell-signaled "shell terminated by signal"
-                                      (current-continuation-marks)
-                                      (signal-event-number ev)))]
-              [(int quit)
-               (raise (shell-interrupted "shell interrupted by signal"
-                                         (current-continuation-marks)
-                                         (signal-event-number ev)))]
-              [else (void)]))
-          (loop)])])))
+            (define signo (signal-event-number ev))
+            (define action (signal-event-trap-action table ev))
+            (cond
+              [(eq? action 'ignore) (void)]
+              [(and (pair? action) (eq? (car action) 'command))
+               ;; POSIX wait is interruptible by a trapped signal: queue the
+               ;; event so run-comp can execute the trap action after the wait
+               ;; builtin returns, and report 128+signo now.
+               (queue-signal-event! ev)
+               (unless interrupted-signo
+                 (set! interrupted-signo signo))]
+              [else
+               (cond
+                 [(or (= signo SIGTERM) (= signo SIGHUP)
+                      (= signo SIGUSR1) (= signo SIGUSR2)
+                      (= signo SIGINT) (= signo SIGQUIT))
+                  (raise-shell-default-signal! signo)]
+                 [else (void)])]))
+          (cond
+            [interrupted-signo (values (+ 128 interrupted-signo) j2)]
+            [else (loop)])])])))
 
 (define (runtime-signal-job! jr job sig ops)
   (require-ops 'runtime-signal-job! ops)

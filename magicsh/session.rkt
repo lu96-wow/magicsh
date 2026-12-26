@@ -26,6 +26,7 @@
  (struct-out session)
  make-session
  session-run-source
+ session-run-trap-action
  session-run-command
  session-eval-repl
  session-config-diff
@@ -71,6 +72,22 @@
                 source
                 #:io io
                 #:host host))
+  (values (struct-copy session sess
+                       [config-env cfg*]
+                       [runtime-env rt*])
+          status
+          effects))
+
+(define (session-run-trap-action sess source
+                                  #:io [io (session-io sess)]
+                                  #:host [host (session-host sess)])
+  (define-values (cfg* rt* status effects)
+    (run-trap-source (session-config-env sess)
+                     (session-runtime-env sess)
+                     (session-racket-context sess)
+                     source
+                     #:io io
+                     #:host host))
   (values (struct-copy session sess
                        [config-env cfg*]
                        [runtime-env rt*])

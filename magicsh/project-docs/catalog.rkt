@@ -237,7 +237,7 @@
     "trap" "trap [ACTION] COND... | trap -l | trap -p"
     "List or set signal/EXIT traps."
     (list "EXIT traps run on normal script end, errexit, or explicit exit."
-          "Signal traps are stored in runtime shell-state; only EXIT dispatch is implemented."))
+          "Signal traps HUP/INT/QUIT/TERM/USR1/USR2 dispatch at shell safe points via signalfd; EXIT runs at session exit. trap \"\" ignored signals are inherited by children; unsupported signals error."))
 
    'alias
    (builtin-doc
@@ -1269,7 +1269,7 @@
           (cons section-notes
                 (list "No runtime dialect/profile switch: parser accepts the implemented subset only."
                       "Explicit non-goals: arrays, [[ ]], process substitution, coproc, local,"
-                      "  full alias expansion, signal trap dispatch, brace expansion, select/time."
+                      "  full alias expansion, signals outside the trap whitelist, brace expansion, select/time."
                       "Use sh-parse / sh-parse-ast to bridge shell syntax into repl code."))))
 
    "magicsh-env"

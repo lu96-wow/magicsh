@@ -29,6 +29,8 @@
          "../ui/core/context.rkt"
          "../ui/core/controller.rkt"
          "../ui/core/input-view.rkt"
+         "../ui/core/prompt-sync.rkt"
+         "../posix/state.rkt"
          "../ui/core/stack.rkt"
          "../ui/core/window.rkt"
          "../ui/apps/docs.rkt"
@@ -137,6 +139,26 @@
     (with-handlers ([exn? void]) ((ui-capabilities-docs-stop capabilities)))
     (with-handlers ([exn? void]) (session-hup-jobs! sess))
     code)
+
+  ;; Execute trapped signal actions sequentially through the lease-aware host
+  ;; capability.  Stops at the first action that explicitly exits the shell.
+  ;; Returns (values session' exit-code-or-#f notices).
+  (define (run-trap-actions! ctx sess actions)
+    (define caps (ui-context-capabilities ctx))
+    (let loop-traps ([rest actions]
+                     [sess sess]
+                     [exit-code #f]
+                     [notices '()])
+      (cond
+        [(or (null? rest) exit-code)
+         (values sess exit-code notices)]
+        [else
+         (define-values (sess* _status exit* notices*)
+           ((ui-capabilities-run-trap caps) sess (car rest)))
+         (loop-traps (cdr rest)
+                     sess*
+                     exit*
+                     (append notices notices*))])))
 
   (define (current-size)
     (values (terminal-rows term) (terminal-cols term)))
@@ -333,20 +355,39 @@
          (render-and-present! state* ctx rows cols last-screen #f))
        (loop state* ctx rows cols tracker mask-warned? #f screen)]
       [(eq? ready 'signal)
-       (define-values (shutdown chld?) (drain-shell-signals!))
+       (define sess0 (ui-context-session ctx))
+       (define trap-table
+         (runtime-env-traps (session-runtime-env sess0)))
+       (define-values (shutdown chld? trap-actions)
+         (drain-shell-signals! #:trap-table trap-table))
        (cond
          [shutdown
-          (finish! shutdown (ui-context-session ctx) state last-screen)]
+          (finish! shutdown sess0 state last-screen)]
          [else
-          (define reap? (or need-reap? chld?))
-          (define-values (tracker1 lines)
-            (if reap?
-                (poll-notice-lines tracker (ui-context-session ctx))
-                (values tracker '())))
-          (define state* (if (null? lines) state (ui-notice state lines ctx)))
-          (define screen
-            (render-and-present! state* ctx rows cols last-screen #f))
-          (loop state* ctx rows cols tracker1 mask-warned? #f screen)])]
+          ;; Trapped actions update config/runtime state synchronously.
+          (define-values (sess1 trap-exit trap-notices)
+            (run-trap-actions! ctx sess0 trap-actions))
+          (cond
+            [trap-exit
+             (finish! trap-exit sess1 state last-screen)]
+            [else
+             (define ctx* (ui-context-with-session ctx sess1))
+             (define state0*
+               (if (null? trap-actions)
+                   state
+                   (ui-sync-input-prompt state ctx*)))
+             (define reap? (or need-reap? chld?))
+             (define-values (tracker1 lines)
+               (if reap?
+                   (poll-notice-lines tracker sess1)
+                   (values tracker '())))
+             (define all-lines (append trap-notices lines))
+             (define state* (if (null? all-lines)
+                                state0*
+                                (ui-notice state0* all-lines ctx*)))
+             (define screen
+               (render-and-present! state* ctx* rows cols last-screen #f))
+             (loop state* ctx* rows cols tracker1 mask-warned? #f screen)])])]
       [else
        (define ev (input-pump-take! pump))
        (cond

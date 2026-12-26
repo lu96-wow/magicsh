@@ -5,9 +5,12 @@
 ;;; Responsibility:
 ;;;   * give the controlling tty to the foreground job's process group
 ;;;   * wait for job processes by consuming shell signals from signalfd
-;;;   * forward SIGINT/SIGQUIT sent to the shell to the foreground job group
-;;;     (terminal signal can race the tcsetpgrp handoff)
-;;;   * on SIGTERM/SIGHUP, HUP+CONT the job group and raise shell-signaled
+;;;   * classify events against the active trap table:
+;;;       - trapped: queue the event for the enclosing run-comp safe point
+;;;       - ignored: drop it
+;;;       - default: forward SIGINT/SIGQUIT to the foreground job group
+;;;         (terminal signal can race the tcsetpgrp handoff), HUP+CONT the
+;;;         job group on TERM/HUP, then raise the shell default-signal error
 ;;;   * restore the shell's process group afterwards
 
 (require "../os/linux/fd.rkt"
@@ -31,6 +34,37 @@
   (define mgr default-child-manager)
   (define statuses (make-hasheqv))
   (define stopped-rev '())
+  (define (handle-signal-events! events)
+    (define table (current-trap-table))
+    (for ([ev (in-list events)])
+      (define signo (signal-event-number ev))
+      (define action (signal-event-trap-action table ev))
+      (cond
+        [(eq? action 'ignore) (void)]
+        [(and (pair? action) (eq? (car action) 'command))
+         ;; POSIX: remember the trapped signal and keep waiting for the
+         ;; foreground job; run-comp executes the action at the command
+         ;; boundary after the job finishes.  Do not forward it to the job
+         ;; group: an explicit kill to the shell must not kill the foreground
+         ;; job.
+         (queue-signal-event! ev)]
+        [else
+         (cond
+           [(or (= signo SIGTERM) (= signo SIGHUP))
+            (when pgid
+              (send-signal-pgrp! pgid SIGHUP)
+              (send-signal-pgrp! pgid SIGCONT))
+            (raise-shell-default-signal! signo)]
+           [(or (= signo SIGINT) (= signo SIGQUIT))
+            ;; A terminal signal meant for the foreground job may race the
+            ;; tcsetpgrp handoff; forward it to the job group and keep waiting
+            ;; for the job's actual status.
+            (if pgid
+                (send-signal-pgrp! pgid signo)
+                (raise-shell-default-signal! signo))]
+           [(or (= signo SIGUSR1) (= signo SIGUSR2))
+            (raise-shell-default-signal! signo)]
+           [else (void)])])))
   (define (scan! remaining)
     (define still '())
     (for ([pid (in-list remaining)])
@@ -62,22 +96,12 @@
             (sync/timeout (/ shell-watchdog-interval-ms 1000.0)
                           (signal-monitor-evt)))
           (when ready
-            (define events (drain-signal-events!))
-            (for ([ev (in-list events)])
-              (case (signal-event-name ev)
-                [(term hup)
-                 (when pgid
-                   (send-signal-pgrp! pgid SIGHUP)
-                   (send-signal-pgrp! pgid SIGCONT))
-                 (raise (shell-signaled "shell terminated by signal" (current-continuation-marks) (signal-event-number ev)))]
-                [(int quit)
-                 ;; A terminal signal meant for the foreground job may race the
-                 ;; tcsetpgrp handoff; forward it to the job group and keep
-                 ;; waiting for the job's actual status.
-                 (when pgid
-                   (send-signal-pgrp! pgid (signal-event-number ev)))]
-                [else (void)])))
-          (loop still))))
+            (handle-signal-events! (drain-signal-events!)))
+          (loop still)))
+      ;; The child may exit in the same window a final signal is delivered.
+      ;; Drain once more after completion so pending trapped/default signals
+      ;; are not stranded in signalfd.
+      (handle-signal-events! (drain-signal-events!)))
     (λ ()
       (when (and pgid tty?)
         (tcsetpgrp! 0 self))))

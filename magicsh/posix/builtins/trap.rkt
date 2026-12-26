@@ -47,14 +47,24 @@
          [else
           (define normalized
             (map trap-normalize-condition conditions))
-          (define table*
-            (if (string=? action "-")
-                (for/fold ([t table]) ([c (in-list normalized)])
-                  (hash-remove t c))
-                (for/fold ([t table]) ([c (in-list normalized)])
-                  (hash-set t c action))))
-          (define rt* (runtime-env-with-traps rt table*))
-          (values (sh-ctx-with-runtime ctx rt*) 0)])]))
+          (define unsupported
+            (for/first ([c (in-list normalized)]
+                        #:unless (trap-supported-condition? c))
+              c))
+          (cond
+            [unsupported
+             (write-err ctx
+                        (format "trap: unsupported signal: ~a\n" unsupported))
+             (values ctx 1)]
+            [else
+             (define table*
+               (if (string=? action "-")
+                   (for/fold ([t table]) ([c (in-list normalized)])
+                     (hash-remove t c))
+                   (for/fold ([t table]) ([c (in-list normalized)])
+                     (hash-set t c action))))
+             (define rt* (runtime-env-with-traps rt table*))
+             (values (sh-ctx-with-runtime ctx rt*) 0)])])]))
   (cond
     [(null? argv)
      (trap-print ctx table '())

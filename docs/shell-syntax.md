@@ -319,7 +319,7 @@ function bye {
 | `alias [NAME[=VALUE]...]` | inspect/set runtime aliases |
 | `unalias [-a] NAME...` | remove aliases |
 | `source` / `.` / `eval` | execute shell code in the current session |
-| `trap [ACTION] COND...` / `trap -l` / `trap -p` | manage trap table and EXIT trap |
+| `trap [ACTION] COND...` / `trap -l` / `trap -p` | manage traps; EXIT plus `HUP/INT/QUIT/TERM/USR1/USR2` dispatch |
 | `cmd &` | start one command line / AND-OR list in background |
 | `jobs [-l\|-p] [JOB...]` | list background/stopped jobs; `-l` includes PID, `-p` lists leader PID only |
 | `fg` / `bg` | move jobs foreground/background |
@@ -329,7 +329,11 @@ function bye {
 Notes:
 
 - Alias expansion covers simple-command first words, not full bash-style lexical alias expansion.
-- `trap` manages the trap table and executes EXIT actions at command/session exit boundaries; non-EXIT signal trap dispatch is intentionally not implemented through signalfd.
+- `trap` executes EXIT actions at command/session exit boundaries.  Signal traps for `HUP`, `INT`, `QUIT`, `TERM`, `USR1`, and `USR2` are dispatched cooperatively at safe points (command boundaries, loop iterations, foreground/job waits) through the shell signalfd loop, never through Racket signal handlers.
+- While waiting for a foreground pipe/job, a trapped signal is recorded and its action runs after the foreground job completes (POSIX timing); `wait` is interruptible and reports `128+signo` before running the trap action.  Trap actions run in the current shell context and preserve `$?` unless they call `exit`.
+- `trap '' SIG` marks the signal ignored; external children and background shell workers inherit the ignored disposition.  Caught traps reset to default in subshells, while ignored traps remain ignored.
+- Signals outside the trap whitelist (`KILL`, `STOP`, fatal fault signals, `PIPE`, `CHLD`, `WINCH`, timer signals, job-control stop signals) are rejected by `trap` with an explicit error because they conflict with Racket runtime or shell job-control ownership.
+- In the interactive TUI, OS-delivered trapped signals are handled at the idle loop too; `Ctrl-C` in raw mode remains a UI key event rather than `SIGINT`. During long Racket REPL evaluation signals stay pending until the next shell/TUI safe point (trap actions are never injected as asynchronous Racket breaks).
 - `hash`, `alias`, `trap`, `umask`, `set` options, and getopts cursor live in `runtime-env.shell-state`, not in configuration snapshots.
 - Job state lives in `runtime-env.extra` job runtime, not in configuration snapshots.
 
@@ -372,7 +376,6 @@ magicsh targets POSIX-style shell usage; features that conflict with the pure sy
 | Full lexical alias expansion | simple-command first-word alias only |
 | Backgrounding arbitrary in-process Racket closure handlers | shell worker jobs only cross the process boundary as serializable AST/config/runtime data |
 | `local` / function-local scopes | not required by POSIX; variable table is flat |
-| Non-EXIT signal trap dispatch | trap table/`-l`/`-p` and EXIT trap are kept; signalfd dispatch is not |
 | `select`, `time`, brace expansion, `shopt`, full `set -o` | keep syntax/option surface stable |
 | zsh extensions (`**`, glob qualifiers, multios, ...) | not supported |
 | `ulimit`, precise `times` CPU accounting | outside current goals |

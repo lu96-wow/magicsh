@@ -184,24 +184,41 @@
                                       (values ctx 1))])
        (cond
          [(null? argv)
-          ;; POSIX: wait with no operands waits for all children and returns 0.
-          (for ([j (in-list (runtime-jobs-list jr))]
-                #:when (not (eq? (job-state j) 'done)))
-            (runtime-wait-job! jr (job-id j) ops))
-          (values ctx 0)]
+          ;; POSIX: wait with no operands waits for all children and returns 0,
+          ;; unless a trapped signal interrupts the wait (then 128+signo and
+          ;; the trap action runs at the enclosing computation boundary).
+          (let loop-jobs ([js (runtime-jobs-list jr)])
+            (cond
+              [(null? js) (values ctx 0)]
+              [else
+               (define j (car js))
+               (cond
+                 [(eq? (job-state j) 'done) (loop-jobs (cdr js))]
+                 [else
+                  (define-values (s _)
+                    (runtime-wait-job! jr (job-id j) ops))
+                  (if (signal-inbox-nonempty?)
+                      (values ctx s)
+                      (loop-jobs (cdr js)))])]))]
          [else
           (define status 0)
-          (for ([spec (in-list argv)])
-            (define job (wait-select-job jr spec))
+          (let loop-specs ([specs argv])
             (cond
-              [(not job)
-               (write-err ctx (format "wait: no such job: ~a\n" spec))
-               (set! status 127)]
+              [(or (null? specs) (signal-inbox-nonempty?))
+               (values ctx status)]
               [else
-               (define-values (s _)
-                 (runtime-wait-job! jr (job-id job) ops))
-               (set! status s)]))
-          (values ctx status)]))]))
+               (define spec (car specs))
+               (define job (wait-select-job jr spec))
+               (cond
+                 [(not job)
+                  (write-err ctx (format "wait: no such job: ~a\n" spec))
+                  (set! status 127)
+                  (loop-specs (cdr specs))]
+                 [else
+                  (define-values (s _)
+                    (runtime-wait-job! jr (job-id job) ops))
+                  (set! status s)
+                  (loop-specs (cdr specs))])]))]))]))
 
 ;; Parse POSIX kill options: -s SIGNAL, -SIGNAL, --.  `kill -l [status]` is
 ;; handled separately by builtin-kill.

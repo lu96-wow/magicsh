@@ -25,6 +25,7 @@
 (struct ui-capabilities
   (run-source        ; (session string) -> (values session' status exit-code-or-#f [notices])
    run-repl          ; (session string) -> (values session' status values exit-code-or-#f [notices])
+   run-trap          ; (session string) -> (values session' status exit-code-or-#f [notices])
    print-values!     ; (listof any) -> void
    query-cursor      ; () -> (values ok? row col)
    commit-line!      ; () -> void  (terminal newline / scrollback handoff)
@@ -41,6 +42,7 @@
 (define (make-ui-capabilities
          #:run-source run-source
          #:run-repl run-repl
+         #:run-trap [run-trap (λ (sess _source) (values sess 0 #f '()))]
          #:print-values! print-values!
          #:query-cursor query-cursor
          #:commit-line! commit-line!
@@ -55,6 +57,7 @@
   (for ([pair (in-list
                (list (cons 'run-source run-source)
                      (cons 'run-repl run-repl)
+                     (cons 'run-trap run-trap)
                      (cons 'print-values! print-values!)
                      (cons 'query-cursor query-cursor)
                      (cons 'commit-line! commit-line!)
@@ -68,7 +71,7 @@
                      (cons 'docs-stop docs-stop)))])
     (unless (procedure? (cdr pair))
       (error 'make-ui-capabilities "~a must be a procedure" (car pair))))
-  (ui-capabilities run-source run-repl print-values!
+  (ui-capabilities run-source run-repl run-trap print-values!
                    query-cursor commit-line! scroll-up! set-scroll-boundary!
                    save-snapshot! load-snapshot!
                    docs-submit docs-drain docs-ready docs-stop))

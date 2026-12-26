@@ -4,11 +4,13 @@
 ;;;
 ;;; Responsibility:
 ;;;   * own shell-relevant signal numbers and dispositions
-;;;   * block SIGHUP/SIGINT/SIGQUIT/SIGTERM/SIGCHLD on this OS thread and
-;;;     expose them through one nonblocking/cloexec signalfd
+;;;   * block the managed shell signals (HUP/INT/QUIT/TERM/USR1/USR2/CHLD) on
+;;;     this OS thread and expose them through one nonblocking/cloexec signalfd
 ;;;   * ignore SIGTSTP/SIGTTIN/SIGTTOU so the shell cannot be stopped by its
-;;;     own terminal; SIGWINCH remains owned by racket-tui
+;;;     own terminal; SIGWINCH remains owned by racket-tui; Racket remains
+;;;     responsible for fatal fault signals and ignores SIGPIPE
 ;;;   * drain signalfd records into plain signal-event values
+;;;   * carry the active child ignored-signal policy for posix_spawn (`trap ''`)
 ;;;
 ;;; This module deliberately does not use Racket signal handlers or raise
 ;;; exn:break?.  Shell-level interpretation is in os/signals.rkt.
@@ -28,23 +30,27 @@
  (struct-out signal-event)
  sigemptyset sigaddset SIGNAL-MASK-SIZE
  SIGHUP SIGINT SIGQUIT SIGPIPE SIGKILL SIGTERM SIGCONT SIGSTOP SIGTSTP
- SIGTTIN SIGTTOU SIGCHLD SIGWINCH SIGXCPU SIGXFSZ
+ SIGTTIN SIGTTOU SIGCHLD SIGUSR1 SIGUSR2 SIGWINCH SIGXCPU SIGXFSZ
  required-shell-signal-mask shell-signal-mask-violations shell-signal-mask-ok?
  shell-watchdog-interval-ms
- worker-job-signal-mode)
+ worker-job-signal-mode
+ current-child-ignored-signals
+ call-with-signal-ignores)
 
 (define SIGHUP 1)
 (define SIGINT 2)
 (define SIGQUIT 3)
 (define SIGKILL 9)
+(define SIGUSR1 10)
+(define SIGUSR2 12)
+(define SIGPIPE 13)
 (define SIGTERM 15)
+(define SIGCHLD 17)
 (define SIGCONT 18)
 (define SIGSTOP 19)
 (define SIGTSTP 20)
 (define SIGTTIN 21)
 (define SIGTTOU 22)
-(define SIGPIPE 13)
-(define SIGCHLD 17)
 (define SIGXCPU 24)
 (define SIGXFSZ 25)
 (define SIGWINCH 28)
@@ -94,12 +100,38 @@
     [(1) 'hup]
     [(2) 'int]
     [(3) 'quit]
+    [(10) 'usr1]
+    [(12) 'usr2]
     [(15) 'term]
     [(17) 'chld]
     [else n]))
 
 (define shell-signal-numbers
-  (list SIGHUP SIGINT SIGQUIT SIGTERM SIGCHLD))
+  (list SIGHUP SIGINT SIGQUIT SIGTERM SIGUSR1 SIGUSR2 SIGCHLD))
+
+;; Dynamic policy used by posix_spawn: signal numbers that the active shell
+;; context currently has as `trap '' SIG`.  spawn-process! temporarily sets
+;; SIG_IGN for these in the parent and omits them from POSIX_SPAWN_SETSIGDEF
+;; so the exec'ed child inherits the ignored disposition.
+(define current-child-ignored-signals (make-parameter '()))
+
+;; Temporarily set each signal in SIGS to SIG_IGN, restoring the previous
+;; dispositions in a dynamic-wind.  Used only around posix_spawn so a child
+;; can inherit ignored dispositions for `trap ''` traps.
+(define (call-with-signal-ignores sigs thunk)
+  (define unique (remove-duplicates sigs =))
+  (cond
+    [(null? unique) (thunk)]
+    [else
+     (define saved
+       (for/list ([sig (in-list unique)])
+         (cons sig (signal-sys sig SIG_IGN))))
+     (dynamic-wind
+       void
+       thunk
+       (λ ()
+         (for ([p (in-list (reverse saved))])
+           (signal-sys (car p) (cdr p)))))]))
 
 ;; Idempotent process-wide policy.  Must be installed before racket-tui's
 ;; resize monitor starts (it saves/restores the surrounding thread mask).
@@ -165,7 +197,7 @@
 ;; Racket subprocess or foreign threads belongs in a separate helper process;
 ;; this guard catches accidental in-process thread creation early.
 (define required-shell-signal-mask
-  (for/fold ([m 0]) ([sig (in-list (list SIGHUP SIGINT SIGQUIT SIGTERM SIGCHLD))])
+  (for/fold ([m 0]) ([sig (in-list shell-signal-numbers)])
     (bitwise-ior m (arithmetic-shift 1 (sub1 sig)))))
 
 (define (read-task-sigblk status-path)

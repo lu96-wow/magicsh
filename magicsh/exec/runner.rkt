@@ -11,6 +11,9 @@
 ;;; Observation commands return the same config-env value; `cd` replaces only
 ;;; runtime-env; `export`/`unset` replace only config-env; `sh-def` bodies run
 ;;; inside the supplied racket-context.
+;;;
+;;; #:run-exit-trap? #f is used by trap actions: natural action completion must
+;;; not run EXIT again, while an explicit `exit` inside the action still does.
 
 (require racket/list
          "../env/config.rkt"
@@ -20,6 +23,7 @@
          "context.rkt"
          "computation.rkt"
          "control.rkt"
+         "effect.rkt"
          "../os/signals.rkt"
          "../syntax/parser.rkt"
          "../syntax/word-expand.rkt"
@@ -32,6 +36,7 @@
 (provide
  run-source
  run-command
+ run-trap-source
  invoke-argv
  current-io)
 
@@ -108,7 +113,8 @@
 
 (define (run-command cfg rt rctx comp
                      #:io [io (current-io)]
-                     #:host [host default-host])
+                     #:host [host default-host]
+                     #:run-exit-trap? [run-exit-trap? #t])
   (unless (config-env? cfg)
     (error 'run-command "expected config-env, got: ~s" cfg))
   (unless (runtime-env? rt)
@@ -144,7 +150,9 @@
     (define-values (ctx* status)
       (run-comp (normalize-comp comp) ctx0))
     (define-values (ctx-final final-status)
-      (run-exit-trap/final ctx* status))
+      (if run-exit-trap?
+          (run-exit-trap/final ctx* status)
+          (values (sh-ctx-with-status ctx* status) status)))
     (values (sh-ctx-config ctx-final)
             (sh-ctx-runtime ctx-final)
             final-status
@@ -153,7 +161,8 @@
 ;; Public boundary used by shell/repl modes.
 (define (run-source cfg rt rctx source
                     #:io [io (current-io)]
-                    #:host [host default-host])
+                    #:host [host default-host]
+                    #:run-exit-trap? [run-exit-trap? #t])
   (define-values (comp parse-error)
     (cond
       [(string? source)
@@ -168,4 +177,22 @@
                    (format "magicsh: ~a\n" (exn-message parse-error)))
      (values cfg rt 2 '())]
     [else
-     (run-command cfg rt rctx comp #:io io #:host host)]))
+     (run-command cfg rt rctx comp
+                  #:io io #:host host
+                  #:run-exit-trap? run-exit-trap?)]))
+
+;; Execute one trap action without triggering a natural-completion EXIT trap.
+;; The pre-trap $? is preserved unless the action explicitly exits the shell.
+(define (run-trap-source cfg rt rctx source
+                         #:io [io (current-io)]
+                         #:host [host default-host])
+  (define original-status (runtime-env-status rt))
+  (define-values (cfg* rt* status effects)
+    (run-source cfg rt rctx source
+                #:io io #:host host #:run-exit-trap? #f))
+  (if (effects-shell-exit-code effects)
+      (values cfg* rt* status effects)
+      (values cfg*
+              (runtime-env-with-status rt* original-status)
+              status
+              effects)))

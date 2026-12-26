@@ -8,13 +8,16 @@
 ;;; transformation rather than fork():
 ;;;   * non-ignored traps are reset to default on entry (ignored traps stay)
 ;;;   * `exit` terminates only the isolated frame, not the outer shell
+;;;   * a default-action signal terminates only the isolated frame with
+;;;     128+signal; no outer EXIT trap runs
 ;;;   * an EXIT trap defined inside the frame runs when the frame finishes
 ;;; The caller decides whether/how to restore parent state.
 
 (require "context.rkt"
          "control.rkt"
          "../posix/state.rkt"
-         "../posix/builtins/trap.rkt")
+         "../posix/builtins/trap.rkt"
+         "../os/signals.rkt")
 
 (provide
  reset-subshell-traps
@@ -40,15 +43,29 @@
 ;; sub-shell `exit` and running a locally defined EXIT trap.
 (define (run-subshell-body parent-ctx thunk)
   (define entry (make-subshell-entry-ctx parent-ctx))
-  (define-values (child-ctx status)
+  (define-values (child-ctx status signaled?)
     (with-handlers
         ([shell-exit?
           (λ (e)
-            (values (shell-exit-ctx e) (shell-exit-code e)))])
-      (thunk entry)))
-  (with-handlers
-      ([shell-exit?
-        (λ (e)
-          (values (shell-exit-ctx e) (shell-exit-code e)))])
-    (define ctx-after-trap (run-exit-trap child-ctx status))
-    (values (sh-ctx-with-status ctx-after-trap status) status)))
+            (values (shell-exit-ctx e) (shell-exit-code e) #f))]
+         [shell-subshell-signaled?
+          ;; Simulated subshell has no separate PID: a default-action signal
+          ;; aborts only this isolated frame, reporting 128+signal to the
+          ;; enclosing shell (which continues normally).  Do not run an EXIT
+          ;; trap here: entry's table is the subshell's (reset) table, and a
+          ;; killed subshell process would not inherit the outer EXIT trap.
+          (λ (e)
+            (define sig (shell-subshell-signaled-signal e))
+            (values entry (+ 128 sig) #t))])
+      (define-values (c s) (thunk entry))
+      (values c s #f)))
+  (cond
+    [signaled?
+     (values (sh-ctx-with-status entry status) status)]
+    [else
+     (with-handlers
+         ([shell-exit?
+           (λ (e)
+             (values (shell-exit-ctx e) (shell-exit-code e)))])
+       (define ctx-after-trap (run-exit-trap child-ctx status))
+       (values (sh-ctx-with-status ctx-after-trap status) status))]))
