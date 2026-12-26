@@ -28,7 +28,10 @@
     (noclobber #\C (noclobber))
     (xtrace #\x (xtrace))
     (monitor #\m (monitor))
-    (pipefail #f (pipefail))))
+    (pipefail #f (pipefail))
+    ;; Extension: warn when a shell operation overrides an existing name.
+    ;; Default-on; `set +o warn-overrides` disables it explicitly.
+    (warn-overrides #f (warn-overrides))))
 
 (define (shell-option-names)
   (map car option-specs))
@@ -49,9 +52,14 @@
   (define sym (if (symbol? name) name (string->symbol name)))
   (and (shell-option-known? sym) sym))
 
+(define (shell-option-default-enabled? opt)
+  (eq? opt 'warn-overrides))
+
 (define (shell-option-ref rt opt)
-  (define v (hash-ref (runtime-env-options rt) opt #f))
-  (and v #t))
+  (define options (runtime-env-options rt))
+  (cond
+    [(hash-has-key? options opt) (and (hash-ref options opt) #t)]
+    [else (shell-option-default-enabled? opt)]))
 
 (define (shell-option-enabled? rt opt)
   (shell-option-ref rt opt))
@@ -61,9 +69,11 @@
     (error 'runtime-env-with-shell-option "unknown shell option: ~s" opt))
   (define current (runtime-env-options rt))
   (define next
-    (if enabled?
-        (hash-set current opt #t)
-        (hash-remove current opt)))
+    (cond
+      [(shell-option-default-enabled? opt)
+       (hash-set current opt (and enabled? #t))]
+      [enabled? (hash-set current opt #t)]
+      [else (hash-remove current opt)]))
   (runtime-env-with-options rt next))
 
 ;; Return the short-option letters enabled, e.g. "eufC".  Long-only options

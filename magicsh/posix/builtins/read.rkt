@@ -164,5 +164,5 @@
             (for/fold ([cfg (sh-ctx-config ctx)])
                       ([name (in-list var-names)]
                        [val (in-list values*)])
-              (assign-var cfg rt name val)))
+              (assign-var cfg rt name val ctx)))
           (values (sh-ctx-with-config ctx cfg) 0))])]))

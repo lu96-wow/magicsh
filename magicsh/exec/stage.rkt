@@ -18,6 +18,7 @@
          "../env/runtime.rkt"
          "../env/fd.rkt"
          "../env/effective.rkt"
+         "../env/warnings.rkt"
          "../posix/options.rkt"
          "../posix/alias-expand.rkt"
          "assign.rkt"
@@ -327,7 +328,7 @@
      (cond
        [(eq? ckind 'external)
         (define stage-cfg
-          (apply-temp-assignments cfg (stage-plan-assignments base)))
+          (apply-temp-assignments cfg (stage-plan-assignments base) ctx))
         (define env (effective-process-env stage-cfg (sh-ctx-runtime ctx)))
         (define cwd (runtime-env-cwd (sh-ctx-runtime ctx)))
         (define exe (resolve-executable detail env cwd))
@@ -377,10 +378,10 @@
     (and special? (pair? argv) (equal? (car argv) "exec")))
   (define stage-cfg
     (cond
-      [export-special? (apply-temp-assignments base-cfg assignments)]
+      [export-special? (apply-temp-assignments base-cfg assignments base-ctx)]
       [special? (apply-standalone-assignments
-                 base-cfg (sh-ctx-runtime base-ctx) assignments)]
-      [else (apply-temp-assignments base-cfg assignments)]))
+                 base-cfg (sh-ctx-runtime base-ctx) assignments base-ctx)]
+      [else (apply-temp-assignments base-cfg assignments base-ctx)]))
   (define c0 (sh-ctx-with-config base-ctx stage-cfg))
   (define-values (c1 status1) (invoke c0))
   (define cfg1
@@ -390,9 +391,21 @@
   (values (sh-ctx-with-config c1 cfg1) status1))
 
 ;; Apply prefix assignments for a command stage (exported temporarily).
-(define (apply-temp-assignments cfg assignments)
+(define (apply-temp-assignments cfg assignments [ctx #f])
   (for/fold ([cfg cfg]) ([a (in-list assignments)])
-    (config-env-set-exported-var cfg (car a) (cdr a))))
+    (define name (car a))
+    (define value (cdr a))
+    (define old (config-env-var-entry cfg name))
+    (define cfg* (config-env-set-exported-var cfg name value))
+    (when (and ctx
+               (shell-option-enabled? (sh-ctx-runtime ctx) 'warn-overrides)
+               old (not (config-tombstone? old)))
+      (for ([line (in-list
+                   (entry-override-warning-lines
+                    'assignment 'vars name old
+                    (config-env-var-entry cfg* name)))])
+        (io-write-err (sh-ctx-io ctx) line)))
+    cfg*))
 
 ;; Restore raw var/export entries for temporary assignments unless the command
 ;; deliberately changed that variable to another value.
@@ -410,9 +423,9 @@
         name base-exp)]
       [else cfg])))
 
-(define (apply-standalone-assignments cfg rt assignments)
+(define (apply-standalone-assignments cfg rt assignments [ctx #f])
   (for/fold ([cfg cfg]) ([a (in-list assignments)])
-    (assign-var cfg rt (car a) (cdr a))))
+    (assign-var cfg rt (car a) (cdr a) ctx)))
 
 ;; Execute one non-external stage plan under an already-redirected stage IO.
 ;; Shared by the sequential fallback and the process pipeline so noop/direct/
@@ -425,7 +438,8 @@
     (case kind
       [(noop)
        (define cfg* (apply-standalone-assignments
-                     base-cfg (sh-ctx-runtime stage-base-ctx) assignments))
+                     base-cfg (sh-ctx-runtime stage-base-ctx)
+                     assignments stage-base-ctx))
        (values (sh-ctx-with-config stage-base-ctx cfg*)
                (sh-ctx-status stage-base-ctx))]
       [(direct)

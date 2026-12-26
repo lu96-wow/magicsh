@@ -58,14 +58,14 @@
                 (values ctx 2))])
           (define cfg1
             (for/fold ([cfg cfg0]) ([a (in-list assigns)])
-              (assign-var cfg rt0 (car a) (cdr a))))
+              (assign-var cfg rt0 (car a) (cdr a) ctx)))
           (define cfg2
             (for/fold ([cfg cfg1]) ([name (in-list unsets)])
               (if (config-env-readonly? cfg name)
                   cfg
                   (config-env-unset-var cfg name))))
           (define cfg3
-            (assign-var cfg2 rt0 "OPTIND" (number->string next-ind)))
+            (assign-var cfg2 rt0 "OPTIND" (number->string next-ind) ctx))
           (define rt*
             (runtime-env-with-getopts-cursor
              rt0

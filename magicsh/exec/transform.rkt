@@ -17,6 +17,7 @@
          "../env/config.rkt"
          "../env/runtime.rkt"
          "../env/effective.rkt"
+         "../env/warnings.rkt"
          "../posix/options.rkt"
          "../syntax/arithmetic.rkt"
          "assign.rkt"
@@ -375,7 +376,8 @@
            [else
             (define cfg* (assign-var (sh-ctx-config ctx)
                                      (sh-ctx-runtime ctx)
-                                     var (car rest)))
+                                     var (car rest)
+                                     ctx))
             (define ctx-entry (sh-ctx-with-config ctx cfg*))
             (define-values (ctx-body body-status flow)
               (run-loop-step body-comp ctx-entry))
@@ -455,7 +457,7 @@
     (eval-arith expanded (λ (name) (shell-var-value cfg rt name))))
   (define cfg*
     (for/fold ([c cfg]) ([(name v) (in-hash overrides)])
-      (assign-var c rt name (number->string v))))
+      (assign-var c rt name (number->string v) ctx0)))
   (define ctx1 (sh-ctx-with-config ctx0 cfg*))
   (define ctx2 (sh-ctx-add-effect ctx1 'arith/eval
                                   (list source val (hash->list overrides))))
@@ -512,8 +514,22 @@
     (make-shell-function-spec name body #:env-effect 'config-def))
   (make-comp
    (λ (ctx)
-     (define cfg1 (config-env-set-def (sh-ctx-config ctx) key spec))
+     (define cfg0 (sh-ctx-config ctx))
+     (define old-def (config-env-def-entry cfg0 key))
+     (define old-binding (config-env-binding-entry cfg0 name))
+     (define cfg1 (config-env-set-def cfg0 key spec))
      (define cfg2 (config-env-bind-shell-command cfg1 name key))
+     (when (shell-option-enabled? (sh-ctx-runtime ctx) 'warn-overrides)
+       (for ([line (in-list
+                    (append
+                     (entry-override-warning-lines
+                      'shell-function 'defs key old-def
+                      (config-env-def-entry cfg2 key)
+                      #:even-if-equal? #t)
+                     (entry-override-warning-lines
+                      'shell-function 'bindings name old-binding
+                      (config-env-binding-entry cfg2 name))))])
+         (io-write-err (sh-ctx-io ctx) line)))
      (define ctx* (sh-ctx-with-config ctx cfg2))
      (finish-status (sh-ctx-add-effect ctx* 'config/define-function name) 0))
    (format "~a()" name)))

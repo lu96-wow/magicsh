@@ -143,7 +143,9 @@ Important semantics:
 - `env-use` **replaces** `config-env` as a whole. It does not change `runtime-env` (cwd/`$?`/jobs), `racket-context`, or host process env/cwd.
 - `load-env` / `save-env` do not switch the session; combine with `env-use` explicitly.
 - `env-add` is right-biased and tombstones participate in overlay.
-- `env-add` reports same-name overrides to stderr so configuration conflicts are visible.
+- `env-add`, `env-use`, and `load-env` report same-name overrides to stderr so configuration conflicts are visible.
+- The same-name environments are `command-defs` (REPL definitions/shell functions), `shell-bindings`, `vars`, `exports`, and `meta` in `config-env`, plus runtime shell aliases. Overriding an existing name is always allowed, but session-level `define-sh`, `bind-shell-command`, shell function/alias/export operations, loop/read/getopts/expansion assignments, single-entry `env-set-*` helpers, and env composition/loading emit warnings.
+- Explicit silent override primitives: `#:override? #t` on env/session APIs, `define-sh/override`, `define-sh-lambda/override`, `bind-shell-command/override`, `(with-explicit-override body ...)`, and shell `set +o warn-overrides`. There is no context-dependent suppression: loops warn by default too.
 
 ### 3.5 Inspect environments
 
@@ -186,12 +188,14 @@ Defining a command and exposing a shell name are separate operations, so each ca
   (define-sh (greet who)
     (sh-cmd "echo" (format "hello ~a" who))))
 
-(bind-shell-command "greet" greet)
+(bind-shell-command greet greet)
 ```
 
 - `define-sh` writes `config-env.command-defs` and binds the REPL name `greet` to a callable `sh-def-value` handle.
+- Redefining an existing command definition is allowed and warns on stderr.
 - It does **not** automatically create a shell binding; call `bind-shell-command` explicitly.
-- The body is a lazy `sh-comp`; nothing executes until the command is invoked.
+- The command name must be a Racket symbol, not a string.
+- The body must be a lazy `sh-comp`; nothing executes until the command is invoked. Literal body values such as strings or numbers are rejected at definition time with a hint to use `sh-cmd`, `sh-parse`, or `define-sh-lambda`.
 - Three forms are accepted:
 
 ```racket
@@ -209,7 +213,7 @@ Parameters can be plain symbols (required positional strings) or typed declarati
                    (level integer #:aliases '("--level") #:default 2)
                    (color boolean #:aliases '("--color") #:default #f))
   (sh-parse "grep -- ~a -n ~a" (sh-quote pattern) level))
-(bind-shell-command "search" search)
+(bind-shell-command search search)
 ```
 
 Supported types:
@@ -244,11 +248,11 @@ Argument parsing rules:
 ```racket
 (define-sh-lambda (up (who string #:positional? #t))
   (string-upcase who))
-(bind-shell-command "up" up)
+(bind-shell-command up up)
 
 (define-sh-lambda (check (n integer #:positional? #t))
   (if (> n 0) 0 3))
-(bind-shell-command "check" check)
+(bind-shell-command check check)
 ```
 
 Return values are lifted automatically:
@@ -267,10 +271,13 @@ Write output via return values, not ambient `display`/`printf` ports. If you nee
 ### 4.5 Binding and unbinding
 
 ```racket
-(bind-shell-command "greet" greet)
-(unbind-shell-command "greet")
+(bind-shell-command greet greet)
+(unbind-shell-command greet)
 ```
 
+- In the first position a bare identifier is the shell command name (`greet` => `"greet"`); strings and expressions producing strings are still accepted.
+- In the second position the target is an ordinary Racket expression: a `define-sh` name works without quoting, while `'name` or `(def-ref 'name)` refers directly to a config-env definition key.
+- Overriding an existing shell binding name (including a default builtin/external name) is allowed and warns on stderr.
 - Bindings use `def-ref` by default, so redefining `greet` updates shell behavior.
 - To freeze an old version, capture its spec explicitly:
 
@@ -292,7 +299,7 @@ global documentation registry:
 (define greet
   (define-sh (greet (who string #:positional? #t))
     (sh-cmd "echo" (format "hello ~a" who))))
-(bind-shell-command "greet" greet)
+(bind-shell-command greet greet)
 
 ;; Session convenience: attach a simple doc string to the current config-env.
 (set-command-doc! "greet" "Print a greeting for WHO.\nUsage: greet WHO")
@@ -397,7 +404,7 @@ Composing shell syntax inside `define-sh`:
    "printf 'alpha\\nbeta\\n' | grep -F -- ~a"
    (sh-quote pat)))
 
-(bind-shell-command "search" find-line)
+(bind-shell-command search find-line)
 ```
 
 ### 5.3 `sh-run` / `sh-run/string`
@@ -431,7 +438,7 @@ computation up to `n` times:
 
 (define-sh (wait-for-cache)
   (retry 3 (sh-cmd "test" "-f" "/tmp/cache.json")))
-(bind-shell-command "wait-for-cache" wait-for-cache)
+(bind-shell-command wait-for-cache wait-for-cache)
 ```
 
 ### 5.5 A real composition: branching, piping, and shell-syntax bridge
@@ -454,7 +461,7 @@ stages, and `sh-parse`/`sh-quote` for a shell-syntax error path:
            (sh-cmd "head" "-n" (number->string max)))
           (sh-parse "echo ~a >&2; false"
                     (sh-quote (format "not a directory: ~a" dir))))))))
-(bind-shell-command "scan" scan)
+(bind-shell-command scan scan)
 ```
 
 ---
@@ -615,12 +622,12 @@ Complete `boot-r` example:
 (define greet
   (define-sh (greet (who string #:positional? #t))
     (sh-cmd "echo" (format "hello ~a" who))))
-(bind-shell-command "greet" greet)
+(bind-shell-command greet greet)
 
 ;; 3. Define a plain Racket command body
 (define-sh-lambda (up (who string #:positional? #t))
   (string-upcase who))
-(bind-shell-command "up" up)
+(bind-shell-command up up)
 
 ;; 4. Install a custom colored prompt
 (set-shell-prompt!

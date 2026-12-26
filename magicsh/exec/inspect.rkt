@@ -550,7 +550,7 @@
            (and (string? path) (string=? path "")))
        #f]
       [(or (string? path) (path? path))
-       (env-load path)]
+       (env-load path #:warn-overrides? #f)]
       [else
        (error 'print-save-env
               "expected snapshot file path, got: ~s"

@@ -54,6 +54,7 @@ This makes the following guarantees possible:
 - `define-sh` and `bind-shell-command` are separate operations: definitions can be followed or explicitly captured.
 - `set-command-doc!` / `remove-command-doc!` and `env-set-command-doc` / `env-remove-command-doc` manage a simple doc string inside command-spec meta, so docs travel with overlays and snapshots.
 - `env-add` / `env-sub` are pure overlays; tombstones express deletion/unbinding.
+- Duplicate-name overrides are allowed but reported as warnings across command definitions, shell bindings, variables/exports/meta, shell functions, aliases, and env composition/loading.
 - `save-env` / `load-env` / `env-use` switch whole configuration snapshots without changing cwd, jobs, namespace state, or the host process environment.
 
 See [Environment and Command Composition](docs/env-and-composition.md).
@@ -143,7 +144,7 @@ Prompt generators are closures stored in `racket-context` runtime state, not in 
   (define-sh (greet (who string #:positional? #t))
     (sh-cmd "echo" (format "hello ~a" who))))
 
-(bind-shell-command "greet" greet)
+(bind-shell-command greet greet)
 ```
 
 ```sh
@@ -158,7 +159,7 @@ greet world
 (define-sh-lambda (up (who string #:positional? #t))
   (string-upcase who))
 
-(bind-shell-command "up" up)
+(bind-shell-command up up)
 ```
 
 ```sh
@@ -167,7 +168,7 @@ up hello
 
 (define-sh-lambda (check (n integer #:positional? #t))
   (if (> n 0) 0 3))
-(bind-shell-command "check" check)
+(bind-shell-command check check)
 ```
 
 ### 3. Compose shell computations
@@ -208,7 +209,7 @@ on a filesystem check, then pipes a search into `head`:
            (sh-cmd "head" "-n" (number->string max)))
           (sh-parse "echo ~a >&2; false"
                     (sh-quote (format "not a directory: ~a" dir))))))))
-(bind-shell-command "scan" scan)
+(bind-shell-command scan scan)
 ```
 
 Higher-order combinators are just Racket functions over `sh-comp`. For
@@ -225,7 +226,7 @@ example, `retry` composes `sh-bind` recursively to retry any command:
 
 (define-sh (wait-for-cache)
   (retry 3 (sh-cmd "test" "-f" "/tmp/cache.json")))
-(bind-shell-command "wait-for-cache" wait-for-cache)
+(bind-shell-command wait-for-cache wait-for-cache)
 ```
 
 ### 4. Bridge shell syntax into s-expressions
@@ -236,7 +237,7 @@ example, `retry` composes `sh-bind` recursively to retry any command:
    "printf 'alpha\\nbeta\\n' | grep -F -- ~a"
    (sh-quote pattern)))
 
-(bind-shell-command "search" search)
+(bind-shell-command search search)
 ```
 
 `sh-parse` is lazy: parse now, resolve variables/commands/env at execution time. Use `sh-quote` for untrusted values.
@@ -336,7 +337,7 @@ composes packs, `env-sub` removes entries with tombstone semantics, and
 (define greet
   (define-sh (greet (who string #:positional? #t))
     (sh-cmd "echo" (format "hello ~a" who))))
-(bind-shell-command "greet" greet)
+(bind-shell-command greet greet)
 
 (set-shell-prompt!
  (prompt-concat

@@ -136,7 +136,15 @@
       (check-true (startup-file-result-loaded? rr-res))
       (check-equal? (startup-file-result-status shell-res) 0)
       (check-equal? (startup-file-result-status rr-res) 0)
-      (check-equal? (get-output-string err) "")
+      ;; ORDER was already exported by the shell boot script, so overriding it
+      ;; from boot-r reports the conflict on stderr instead of failing.
+      (define startup-err (get-output-string err))
+      (check-true (regexp-match?
+                   #rx"warning: env-set-var overrides vars \"ORDER\""
+                   startup-err))
+      (check-true (regexp-match?
+                   #rx"warning: env-use overrides vars \"ORDER\""
+                   startup-err))
 
       (define cfg (session-config-env sess1))
       ;; env snapshot loaded and installed by boot-r

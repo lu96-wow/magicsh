@@ -168,7 +168,7 @@
 
       (define-values (cfg2 _rt2 st2 _fx2 out2 err2)
         (capture-run default-config-env rt0 rctx
-                     "X=old; echo $(X=new; echo $X); echo $X"))
+                     "set +o warn-overrides; X=old; echo $(X=new; echo $X); echo $X"))
       (check-equal? st2 0)
       (check-equal? err2 "")
       (check-equal? out2 "new\nold\n")
@@ -288,14 +288,14 @@
 
       (define-values (_c2 _r2 st2 _f2 out2 err2)
         (capture-run default-config-env rt0 rctx
-                     "for x in a b c; do echo $x; done"))
+                     "set +o warn-overrides; for x in a b c; do echo $x; done"))
       (check-equal? st2 0)
       (check-equal? err2 "")
       (check-equal? out2 "a\nb\nc\n")
 
       (define-values (_c3 _r3 st3 _f3 out3 err3)
         (capture-run default-config-env rt0 rctx
-                     "set -- p q; for x; do echo $x; done"))
+                     "set +o warn-overrides; set -- p q; for x; do echo $x; done"))
       (check-equal? st3 0)
       (check-equal? err3 "")
       (check-equal? out3 "p\nq\n")
@@ -303,7 +303,7 @@
       (define-values (_c4 _r4 st4 _f4 out4 err4)
         (capture-run
          default-config-env rt0 rctx
-         "for x in 1 2 3 4; do if test $x = 2; then continue; fi; if test $x = 4; then break; fi; echo $x; done"))
+         "set +o warn-overrides; for x in 1 2 3 4; do if test $x = 2; then continue; fi; if test $x = 4; then break; fi; echo $x; done"))
       (check-equal? st4 0)
       (check-equal? err4 "")
       (check-equal? out4 "1\n3\n")
@@ -318,7 +318,7 @@
       (define-values (_c6 _r6 st6 _f6 out6 err6)
         (capture-run
          default-config-env rt0 rctx
-         "for x in foo bar baz; do case $x in f*) echo F;; bar|baz) echo B;; esac; done"))
+         "set +o warn-overrides; for x in foo bar baz; do case $x in f*) echo F;; bar|baz) echo B;; esac; done"))
       (check-equal? st6 0)
       (check-equal? err6 "")
       (check-equal? out6 "F\nB\nB\n"))
@@ -368,7 +368,7 @@
       (define rctx (make-racket-context))
       (define-values (cfg1 _rt1 st1 _f1 out1 err1)
         (capture-run default-config-env rt0 rctx
-                     "X=old; (X=new; cd /; echo $X; pwd); echo $X; pwd"))
+                     "set +o warn-overrides; X=old; (X=new; cd /; echo $X; pwd); echo $X; pwd"))
       (check-equal? st1 0)
       (check-equal? err1 "")
       (check-equal? out1 (string-append "new\n/\nold\n" tmp "\n"))
@@ -467,7 +467,7 @@
         (capture-run
          default-config-env rt0 rctx
          (string-append
-          "x=hello.wor; echo ${x:-none}:${y:-def}:${#x}:"
+          "set +o warn-overrides; x=hello.wor; echo ${x:-none}:${y:-def}:${#x}:"
           "${x%.*}:${x%%.*}:${x#*.}:${x##*.}:${x:1:3}\n"
           "set -- one two; for a in \"$@\"; do echo \"<$a>\"; done\n"
           "IFS=:; z='a::b'; set -- $z; echo $#:$1:$2:$3; "
@@ -584,7 +584,7 @@
         (capture-run
          default-config-env rt0 rctx
          (string-append
-          "echo $((1+2*3)) $[4+5] $((1 ? 2 : 3))\n"
+          "set +o warn-overrides; echo $((1+2*3)) $[4+5] $((1 ? 2 : 3))\n"
           "x=1; ((x+=4)); echo $? $x\n"
           "((1==2)); echo $?\n"
           "for ((i=0; i<4; i++)); do if ((i==1)); then continue; fi; "
@@ -660,6 +660,7 @@
         (capture-run
          default-config-env rt0 rctx
          (string-append
+          "set +o warn-overrides\n"
           "function pick {\n"
           "  case $1 in\n"
           "    a|b) echo \"AB:$1\" > \"$2\";;\n"
@@ -1245,7 +1246,7 @@ echo $(echo ok)"))
       (define-values (_c4 _r4 st4 _f4 out4 err4)
         (capture-run default-config-env rt0 rctx
                      (string-append
-                      "set -- -a -b val foo; "
+                      "set +o warn-overrides; set -- -a -b val foo; "
                       "while getopts ':ab:' opt; do echo \"$opt:$OPTARG:$OPTIND\"; done; "
                       "echo \"rest:$OPTIND:$1\"")))
       (check-equal? st4 0)
@@ -1269,8 +1270,41 @@ echo $(echo ok)"))
         (capture-run default-config-env rt0 rctx
                      "true() { echo wrapped; }; true; command true; echo status:$?"))
       (check-equal? st7 0)
-      (check-equal? err7 "")
+      (check-true (regexp-match?
+                   #rx"warning: shell-function overrides defs true" err7))
       (check-equal? out7 "wrapped\nstatus:0\n"))
+    (λ () (delete-directory/files tmp))))
+
+(test-case "loop assignments warn by default; set +o warn-overrides is explicit"
+  (define tmp (path->string (make-temporary-file "magicsh-warn-loop-~a" 'directory)))
+  (dynamic-wind
+    void
+    (λ ()
+      (define rt0 (make-test-env tmp))
+      (define rctx (make-racket-context))
+      (define-values (_c1 _r1 st1 _f1 out1 err1)
+        (capture-run default-config-env rt0 rctx
+                     "for x in a b c; do echo $x; done"))
+      (check-equal? st1 0)
+      (check-equal? out1 "a\nb\nc\n")
+      (check-true (regexp-match?
+                   #rx"warning: assignment overrides vars \"x\": \"a\" -> \"b\""
+                   err1))
+      (check-true (regexp-match?
+                   #rx"warning: assignment overrides vars \"x\": \"b\" -> \"c\""
+                   err1))
+
+      ;; Explicit shell-level override suppression is opt-in, not contextual.
+      (define-values (_c2 _r2 st2 _f2 out2 err2)
+        (capture-run default-config-env rt0 rctx
+                     (string-append
+                      "set +o warn-overrides; "
+                      "for x in a b c; do echo $x; done; "
+                      "export E=1; export E=2; "
+                      "alias ll='ls'; alias ll='ls -l'")))
+      (check-equal? st2 0)
+      (check-equal? out2 "a\nb\nc\n")
+      (check-equal? err2 ""))
     (λ () (delete-directory/files tmp))))
 
 (test-case "umask/printf/times/hash/alias/trap builtins"

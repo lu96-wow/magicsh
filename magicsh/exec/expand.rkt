@@ -128,7 +128,7 @@
   (define rt (sh-ctx-runtime ctx))
   (define cfg*
     (for/fold ([cfg (sh-ctx-config ctx)]) ([a (in-list assigns)])
-      (assign-var cfg rt (car a) (cdr a))))
+      (assign-var cfg rt (car a) (cdr a) ctx)))
   (if (eq? cfg* (sh-ctx-config ctx))
       ctx
       (sh-ctx-with-config ctx cfg*)))

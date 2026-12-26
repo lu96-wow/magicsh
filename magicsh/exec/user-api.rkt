@@ -13,6 +13,7 @@
          "../env/snapshot.rkt"
          "../env/diff.rkt"
          "../env/runtime.rkt"
+         "../env/warnings.rkt"
          "../syntax/quote.rkt"
          "computation.rkt"
          "env-ops.rkt"
@@ -101,6 +102,7 @@
  comp-display
  sh-parse sh-parse-ast shell-parse shell-parse-ast sh-quote
  sh-run sh-run/string sh-run/capture
+ with-explicit-override
 
  ;; ── inspection ───────────────────────────────────────────────────────
  env-print print-env print-save-env env->lines)

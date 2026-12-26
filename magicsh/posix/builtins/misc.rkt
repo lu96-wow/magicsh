@@ -49,7 +49,7 @@
                      (λ (e)
                        (write-err ctx (readonly-error-message e "readonly"))
                        (values cfg #f))])
-                 (define cfg1 (assign-var cfg rt name value))
+                 (define cfg1 (assign-var cfg rt name value ctx))
                  (values (config-env-set-readonly-var cfg1 name) ok?))])]
            [(regexp-match? name-only-rx arg)
             (values (config-env-set-readonly-var cfg arg) ok?)]

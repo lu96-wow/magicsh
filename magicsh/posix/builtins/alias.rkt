@@ -8,6 +8,8 @@
 (require racket/list
          racket/string
          "../../exec/context.rkt"
+         "../../env/warnings.rkt"
+         "../../posix/options.rkt"
          "../alias.rkt"
          "../common.rkt")
 
@@ -41,7 +43,13 @@
             (define name (cadr m))
             (define value (caddr m))
             (if (alias-valid-name? name)
-                (values (runtime-env-with-alias rt name value) ok?)
+                (let ([old (runtime-env-alias-ref rt name)])
+                  (when (shell-option-enabled? rt 'warn-overrides)
+                    (for ([line (in-list
+                                 (entry-override-warning-lines
+                                  'alias 'aliases name old value))])
+                      (write-err ctx line)))
+                  (values (runtime-env-with-alias rt name value) ok?))
                 (begin
                   (write-err ctx (format "alias: invalid name: ~a\n" name))
                   (values rt #f)))]

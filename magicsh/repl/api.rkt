@@ -16,8 +16,11 @@
 ;;;     ; (string/bytes/char => stdout, integer/boolean => status, void => 0,
 ;;;     ; (values status output) => status + stdout, or sh-comp/procedure).
 ;;;
-;;;   (bind-shell-command "shell-name" target)
-;;;   (unbind-shell-command "shell-name")
+;;;   (bind-shell-command shell-name target)
+;;;   (unbind-shell-command shell-name)
+;;;     ; shell-name may be a bare identifier (converted to its string name),
+;;;     ; a string literal, or an expression producing a string.
+;;;     ; target is evaluated as an ordinary Racket expression.
 ;;;   (set-command-doc! target doc)
 ;;;     ; attach a simple doc string to a command definition or shell binding.
 ;;;     ; target may be a shell name string, definition symbol, or sh-def-value.
@@ -33,14 +36,16 @@
 ;;; a command-ref, or a command-spec (captured by value):
 ;;;
 ;;;   (define greet (define-sh (greet who) (sh-cmd "echo" who)))
+;;;   (bind-shell-command greet-who greet)
 ;;;   (bind-shell-command "greet-who" greet)
-;;;   (bind-shell-command "greet-by-key" 'greet)
-;;;   (bind-shell-command "ls-fixed" (make-external-spec "ls"))
+;;;   (bind-shell-command greet-by-key 'greet)
+;;;   (bind-shell-command ls-fixed (make-external-spec "ls"))
 
 (require racket/list
          "../env/command-spec.rkt"
          "../env/config.rkt"
          "../env/arg-spec.rkt"
+         "../env/warnings.rkt"
          "../racket/context.rkt"
          "../exec/compile.rkt"
          "../exec/session-hook.rkt"
@@ -49,13 +54,16 @@
 (provide
  define-sh
  define-sh-lambda
+ define-sh/override
+ define-sh-lambda/override
  bind-shell-command
+ bind-shell-command/override
  unbind-shell-command
  set-command-doc!
  remove-command-doc!
  (struct-out sh-def-value))
 
-(define (normalize-define-sh header body)
+(define (normalize-define-sh who header body)
   (cond
     ;; (define-sh (name param ...) body ...)
     [(and (pair? header)
@@ -76,21 +84,64 @@
     ;; (define-sh name body ...) : zero-parameter shorthand
     [(symbol? header)
      (values (cons header '()) body)]
+    [(string? header)
+     (error who
+            "command name must be a Racket symbol, not a string: ~s\n  Write (~a (~a) body ...) or (~a ~a body ...); bind a shell name with (bind-shell-command ~a ~a)."
+            header who header who header header header)]
     [else
-     (error 'define-sh
-            "expected (define-sh (name params ...) body ...), (define-sh name body ...), or (define-sh name (lambda (params ...) body ...)); got header: ~s"
-            header)]))
+     (error who
+            "expected (~a (name params ...) body ...), (~a name body ...), or (~a name (lambda (params ...) body ...)); got header: ~s"
+            who who who header)]))
+
+;; Return a short label when a define-sh body form is a literal value that can
+;; never be a shell computation.  More complex expressions are checked when the
+;; command runs because they may evaluate to a sh-comp.
+(define (literal-body-kind v)
+  (cond
+    [(string? v) "string"]
+    [(bytes? v) "bytes"]
+    [(number? v) "number"]
+    [(boolean? v) "boolean"]
+    [(char? v) "char"]
+    [(keyword? v) "keyword"]
+    [(and (pair? v) (eq? (car v) 'quote)) "quoted"]
+    [else #f]))
+
+(define (validate-define-sh-body who name body)
+  (when (null? body)
+    (error who "command ~a: at least one body form is required" name))
+  (for ([form (in-list body)])
+    (define kind (literal-body-kind form))
+    (when kind
+      (cond
+        [(string=? kind "string")
+         (error who
+                "command ~a: define-sh body must be a shell computation (sh-comp), not a string: ~s\n  Use (sh-cmd ...) to run a program, or (sh-parse \"...\") to run shell source.\n  For a plain Racket body that returns a string/status, use define-sh-lambda instead."
+                name form)]
+        [else
+         (error who
+                "command ~a: define-sh body must be a shell computation (sh-comp), got ~a literal: ~s\n  Use (sh-cmd ...), (sh-parse ...), or a sh-* combinator; use define-sh-lambda for plain Racket functions."
+                name kind form)]))))
 
 ;; Called by the define-sh syntax macro with quoted header/body datums.
-(define (%repl-define-sh-form header body)
-  (define-values (full-header body*) (normalize-define-sh header body))
+(define (%repl-define-sh-form header body [override? #f])
+  (define-values (full-header body*) (normalize-define-sh 'define-sh header body))
   (define name (if (symbol? full-header) full-header (car full-header)))
+  (validate-define-sh-body 'define-sh name body*)
   (define-values (cfg _rt rctx) (call-env-hook))
+  (define old-entry (config-env-def-entry cfg name))
   (define cfg1 (apply config-env-define-sh cfg full-header body*))
   (define spec (config-env-def cfg1 name))
   ;; Compile before committing so invalid parameter declarations do not
   ;; partially update the session config.
   (define proc (compile-sh-def-proc (command-spec-payload spec) rctx))
+  ;; Warn only after validation/compilation succeeds: duplicate definitions
+  ;; override each other, but the conflict should stay visible unless the
+  ;; caller explicitly requested an override.
+  (unless override?
+    (warn-entry-override! 'define-sh 'defs name old-entry
+                          (config-env-def-entry cfg1 name)
+                          #:even-if-equal? #t))
   (call-config-set-hook cfg1)
   (define value (sh-def-value name spec proc))
   ;; Bind the repl name to the callable definition handle (like define).
@@ -103,8 +154,8 @@
 ;; users do not write make-comp themselves.  The stored sh-def source still
 ;; contains only source data plus the adapter symbol exported by exec/api,
 ;; so snapshots remain portable and closures never enter config-env.
-(define (%repl-define-sh-lambda-form header body)
-  (define-values (full-header body*) (normalize-define-sh header body))
+(define (%repl-define-sh-lambda-form header body [override? #f])
+  (define-values (full-header body*) (normalize-define-sh 'define-sh-lambda header body))
   (when (null? body*)
     (error 'define-sh-lambda "at least one body form is required"))
   (define name (car full-header))
@@ -114,17 +165,32 @@
     `((racket-command-comp
        (lambda () ,@body*)
        ,(symbol->string name))))
-  (%repl-define-sh-form full-header wrapped-body))
+  (%repl-define-sh-form full-header wrapped-body override?))
 
 (define-syntax define-sh
   (syntax-rules ()
+    [(_ header #:override? override? body ...)
+     (%repl-define-sh-form (quote header) (quote (body ...)) override?)]
     [(_ header body ...)
      (%repl-define-sh-form (quote header) (quote (body ...)))]))
 
 (define-syntax define-sh-lambda
   (syntax-rules ()
+    [(_ header #:override? override? body ...)
+     (%repl-define-sh-lambda-form (quote header) (quote (body ...)) override?)]
     [(_ header body ...)
      (%repl-define-sh-lambda-form (quote header) (quote (body ...)))]))
+
+;; Explicit override aliases for callers that prefer a distinct primitive name.
+(define-syntax define-sh/override
+  (syntax-rules ()
+    [(_ header body ...)
+     (%repl-define-sh-form (quote header) (quote (body ...)) #t)]))
+
+(define-syntax define-sh-lambda/override
+  (syntax-rules ()
+    [(_ header body ...)
+     (%repl-define-sh-lambda-form (quote header) (quote (body ...)) #t)]))
 
 (define (bind-target-ref who target)
   (cond
@@ -146,20 +212,69 @@
   (call-effect-hook effect-kind detail)
   (void))
 
-(define (bind-shell-command name target)
+(define (%bind-shell-command name target [override? #f])
   (unless (string? name)
     (error 'bind-shell-command
            "expected shell command name string, got: ~s" name))
   (define ref (bind-target-ref 'bind-shell-command target))
-  (mutate-config! (λ (cfg) (config-env-bind-shell-command cfg name ref))
-                  'config/bind-shell-command name))
+  (define-values (cfg _rt _rctx) (call-env-hook))
+  (define old-entry (config-env-binding-entry cfg name))
+  (define cfg* (config-env-bind-shell-command cfg name ref))
+  (unless override?
+    (warn-entry-override! 'bind-shell-command 'bindings name old-entry
+                          (config-env-binding-entry cfg* name)
+                          #:even-if-equal? #t))
+  (call-config-set-hook cfg*)
+  (call-effect-hook 'config/bind-shell-command name)
+  (void))
 
-(define (unbind-shell-command name)
+(define (%unbind-shell-command name)
   (unless (string? name)
     (error 'unbind-shell-command
            "expected shell command name string, got: ~s" name))
   (mutate-config! (λ (cfg) (config-env-unbind-shell-command cfg name))
                   'config/unbind-shell-command name))
+
+;; Shell-name position is syntax: a bare identifier means that literal shell
+;; name (ls => "ls"), strings remain supported, and other expressions are
+;; evaluated and must produce a string.
+(define-syntax (bind-shell-command stx)
+  (syntax-case stx ()
+    [(_ shell target #:override? flag)
+     #`(%bind-shell-command
+        #,(let ([s #'shell])
+            (if (identifier? s)
+                (datum->syntax s (symbol->string (syntax-e s)))
+                s))
+        target
+        flag)]
+    [(_ shell target)
+     #`(%bind-shell-command
+        #,(let ([s #'shell])
+            (if (identifier? s)
+                (datum->syntax s (symbol->string (syntax-e s)))
+                s))
+        target)]))
+
+(define-syntax (bind-shell-command/override stx)
+  (syntax-case stx ()
+    [(_ shell target)
+     #`(%bind-shell-command
+        #,(let ([s #'shell])
+            (if (identifier? s)
+                (datum->syntax s (symbol->string (syntax-e s)))
+                s))
+        target
+        #t)]))
+
+(define-syntax (unbind-shell-command stx)
+  (syntax-case stx ()
+    [(_ shell)
+     #`(%unbind-shell-command
+        #,(let ([s #'shell])
+            (if (identifier? s)
+                (datum->syntax s (symbol->string (syntax-e s)))
+                s)))]))
 
 (define (normalize-doc-target who target)
   (cond

@@ -154,6 +154,209 @@
   (check-equal? st6 1)
   (check-true (regexp-match? #rx"sh-def-value" err6)))
 
+(test-case "bind-shell-command macro uses ordinary identifier syntax with string compatibility"
+  (define cfg0 default-config-env)
+  (define rt0 (initial-runtime-env #:cwd "/tmp" #:env (hash)))
+  (define rctx (make-racket-context))
+  (define-values (cfg1 _rt1 status1 _values1 _fx1 _out1 err1)
+    (capture-eval
+     cfg0 rt0 rctx
+     (string-append
+      "(define-sh (say who) (sh-cmd \"echo\" who))\n"
+      "(bind-shell-command say-shell say)\n"
+      "(bind-shell-command fresh-name say)\n"
+      "(bind-shell-command (string-append \"dy\" \"n\") say)\n"
+      "(bind-shell-command \"old-style\" 'say)")))
+  (check-equal? status1 0)
+  (check-equal? err1 "")
+  (for ([name '("say-shell" "fresh-name" "dyn" "old-style")])
+    (check-true (config-env-has-binding? cfg1 name))
+    (define ref (config-env-binding cfg1 name))
+    (check-equal? (command-ref-kind ref) 'def)
+    (check-equal? (command-ref-target ref) 'say))
+
+  ;; unbind-shell-command uses the same identifier-to-string surface syntax.
+  (define-values (cfg2 _rt2 status2 _values2 _fx2 _out2 err2)
+    (capture-eval cfg1 rt0 rctx "(unbind-shell-command say-shell)"))
+  (check-equal? status2 0)
+  (check-equal? err2 "")
+  (check-false (config-env-has-binding? cfg2 "say-shell"))
+  (check-true (config-env-has-def? cfg2 'say)))
+
+(test-case "define-sh reports header and body type errors with actionable hints"
+  (define cfg0 default-config-env)
+  (define rt0 (initial-runtime-env #:cwd "/tmp" #:env (hash)))
+  (define rctx (make-racket-context))
+
+  (define-values (cfg1 _rt1 status1 _values1 _fx1 _out1 err1)
+    (capture-eval cfg0 rt0 rctx "(define-sh \"ls\" \"ls --color\")"))
+  (check-equal? status1 1)
+  (check-true (regexp-match? #rx"Racket symbol" err1))
+  (check-true (config-env=? cfg0 cfg1))
+
+  (define-values (cfg2 _rt2 status2 _values2 _fx2 _out2 err2)
+    (capture-eval cfg1 rt0 rctx "(define-sh (bad-string) \"ls --color\")"))
+  (check-equal? status2 1)
+  (check-true (regexp-match? #rx"sh-comp" err2))
+  (check-true (regexp-match? #rx"sh-parse" err2))
+  (check-true (regexp-match? #rx"define-sh-lambda" err2))
+  (check-true (config-env=? cfg1 cfg2))
+  (check-false (config-env-has-def? cfg2 'bad-string))
+
+  (define-values (cfg3 _rt3 status3 _values3 _fx3 _out3 err3)
+    (capture-eval cfg2 rt0 rctx "(define-sh (bad) 42)"))
+  (check-equal? status3 1)
+  (check-true (regexp-match? #rx"sh-comp" err3))
+  (check-true (regexp-match? #rx"number literal" err3))
+  (check-true (config-env=? cfg2 cfg3))
+
+  ;; Non-literal expressions are checked when the command is invoked.
+  (define-values (cfg4 _rt4 status4 _values4 _fx4 _out4 err4)
+    (capture-eval
+     cfg3 rt0 rctx
+     (string-append
+      "(define-sh (bad) (if #t \"oops\" (sh-cmd \"echo\" \"ok\")))\n"
+      "(bad)")))
+  (check-equal? status4 1)
+  (check-true (regexp-match? #rx"sh-comp" err4))
+  (check-true (config-env-has-def? cfg4 'bad)))
+
+(test-case "redefining definitions and shell bindings warns but still overrides"
+  (define cfg0 default-config-env)
+  (define rt0 (initial-runtime-env #:cwd "/tmp" #:env (hash)))
+  (define rctx (make-racket-context))
+  (define-values (cfg1 _rt1 status1 _values1 _fx1 _out1 err1)
+    (capture-eval
+     cfg0 rt0 rctx
+     (string-append
+      "(define-sh (first) (sh-cmd \"echo\" \"one\"))\n"
+      "(define-sh (first) (sh-cmd \"echo\" \"two\"))\n"
+      "(define-sh (second) (sh-cmd \"echo\" \"other\"))\n"
+      "(bind-shell-command sample first)\n"
+      "(bind-shell-command sample second)")))
+  (check-equal? status1 0)
+  (check-true (regexp-match?
+               #rx"warning: define-sh overrides defs first" err1))
+  (check-true (regexp-match?
+               #rx"warning: bind-shell-command overrides bindings \"sample\""
+               err1))
+  (check-equal? (command-ref-target (config-env-binding cfg1 "sample"))
+                'second)
+  ;; The later definition is installed.
+  (define-values (_c2 _r2 st2 _vals2 _fx2 out2 err2)
+    (capture-eval cfg1 rt0 rctx "(sh-run (first))"))
+  (check-equal? st2 0)
+  (check-equal? out2 "two\n")
+  (check-equal? err2 ""))
+
+(test-case "env setters, env-use, and load-env warn on duplicate overrides"
+  (define snap2 (path->string (make-temporary-file "magicsh-warn-env2-~a")))
+  (define snap3 (path->string (make-temporary-file "magicsh-warn-env3-~a")))
+  (dynamic-wind
+    void
+    (λ ()
+      (define cfg0 default-config-env)
+      (define rt0 (initial-runtime-env #:cwd "/tmp" #:env (hash)))
+      (define rctx (make-racket-context))
+      (define-values (cfg1 _rt1 status1 _values1 _fx1 out1 err1)
+        (capture-eval
+         cfg0 rt0 rctx
+         (string-append
+          "(define e1 (env-set-var (env-empty) \"A\" \"1\"))\n"
+          "(define e2 (env-set-var e1 \"A\" \"2\"))\n"
+          "(env-use e2)\n"
+          "(save-env e2 " (format "~s" snap2) ")\n"
+          "(define e3 (env-set-var e2 \"A\" \"3\"))\n"
+          "(save-env e3 " (format "~s" snap3) ")\n"
+          "(load-env " (format "~s" snap3) ")\n"
+          "(env-use e3)")))
+      (check-equal? status1 0)
+      (check-equal? out1 "")
+      (check-true (regexp-match?
+                   #rx"warning: env-set-var overrides vars \"A\": \"1\" -> \"2\""
+                   err1))
+      (check-true (regexp-match?
+                   #rx"warning: env-set-var overrides vars \"A\": \"2\" -> \"3\""
+                   err1))
+      (check-true (regexp-match?
+                   #rx"warning: load-env overrides vars \"A\": \"2\" -> \"3\""
+                   err1))
+      (check-true (regexp-match?
+                   #rx"warning: env-use overrides vars \"A\": \"2\" -> \"3\""
+                   err1))
+      (check-equal? (config-env-var cfg1 "A") "3"))
+    (λ ()
+      (with-handlers ([exn? void]) (delete-file snap2))
+      (with-handlers ([exn? void]) (delete-file snap3)))))
+
+(test-case "shell export, alias, and function overrides warn on duplicate names"
+  (define cfg0 default-config-env)
+  (define rt0 (initial-runtime-env #:cwd "/tmp" #:env (hash)))
+  (define rctx (make-racket-context))
+  (define-values (_cfg1 _rt1 status1 _values1 _fx1 out1 err1)
+    (capture-eval
+     cfg0 rt0 rctx
+     (string-append
+      "(sh-run \"export WX=1; export WX=2\")\n"
+      "(sh-run \"alias ll='ls'; alias ll='ls -l'\")\n"
+      "(sh-run \"foo() { echo a; }; foo() { echo b; }\")")))
+  (check-equal? status1 0)
+  (check-equal? out1 "")
+  (check-true (regexp-match?
+               #rx"warning: export overrides vars \"WX\": \"1\" -> \"2\""
+               err1))
+  (check-true (regexp-match?
+               #rx"warning: alias overrides aliases \"ll\""
+               err1))
+  (check-true (regexp-match?
+               #rx"warning: shell-function overrides defs foo"
+               err1)))
+
+(test-case "explicit override APIs suppress duplicate warnings"
+  (define snap (path->string (make-temporary-file "magicsh-override-env-~a")))
+  (dynamic-wind
+    void
+    (λ ()
+      (define cfg0 default-config-env)
+      (define rt0 (initial-runtime-env #:cwd "/tmp" #:env (hash)))
+      (define rctx (make-racket-context))
+      (define-values (cfg1 _rt1 status1 _values1 _fx1 out1 err1)
+        (capture-eval
+         cfg0 rt0 rctx
+         (string-append
+          "(env-use (env-set-var (env-empty) \"A\" \"1\"))\n"
+          "(with-explicit-override (env-use (env-set-var (current-env) \"A\" \"2\")))\n"
+          "(save-env (env-set-var (current-env) \"A\" \"3\" #:override? #t) "
+          (format "~s" snap) ")\n"
+          "(load-env " (format "~s" snap) " #:override? #t)\n"
+          "(env-set-var (env-set-var (env-empty) \"V\" \"1\") \"V\" \"2\")\n"
+          "(env-set-var (env-set-var (env-empty) \"W\" \"1\") \"W\" \"2\" "
+          "#:override? #t)\n"
+          "(env-add (env-set-var (env-empty) \"Z\" \"1\") "
+          "(env-set-var (env-empty) \"Z\" \"2\") #:override? #t)\n"
+          "(define-sh (first) (sh-cmd \"echo\" \"one\"))\n"
+          "(define-sh (first) #:override? #t (sh-cmd \"echo\" \"two\"))\n"
+          "(define-sh/override (first) (sh-cmd \"echo\" \"three\"))\n"
+          "(define-sh (second) (sh-cmd \"echo\" \"other\"))\n"
+          "(bind-shell-command sample first)\n"
+          "(bind-shell-command sample second #:override? #t)\n"
+          "(bind-shell-command/override sample first)")))
+      (check-equal? status1 0)
+      ;; Only the first explicit env-set-var V 1->2 (without #:override?) warns.
+      (check-true (regexp-match?
+                   #rx"warning: env-set-var overrides vars \"V\""
+                   err1))
+      (check-false (regexp-match? #rx"warning: define-sh" err1))
+      (check-false (regexp-match? #rx"warning: bind-shell-command" err1))
+      (check-false (regexp-match? #rx"warning: env-use" err1))
+      (check-false (regexp-match? #rx"warning: load-env" err1))
+      (check-false (regexp-match? #rx"warning: env-set-var overrides vars \"W\"" err1))
+      (check-false (regexp-match? #rx"warning: env-add" err1))
+      (check-equal? out1 "")
+      (check-equal? (command-ref-target (config-env-binding cfg1 "sample"))
+                    'first))
+    (λ () (with-handlers ([exn? void]) (delete-file snap)))))
+
 (test-case "bind-shell-command in repl + sh-run through hook"
   (define cfg0
     (config-env-define-sh default-config-env '(greet who)
@@ -165,7 +368,8 @@
     (capture-eval cfg0 rt0 rctx
                   "(define-sh (greet who) (sh-cmd \"echo\" who))\n(bind-shell-command \"greet-who\" greet)"))
   (check-equal? status1 0)
-  (check-equal? err1 "")
+  (check-true (regexp-match?
+               #rx"warning: define-sh overrides defs greet" err1))
   (check-true (config-env-has-binding? cfg1 "greet-who"))
   (check-equal? (config-env-def-keys cfg1) (config-env-def-keys cfg0))
   (check-true (eq? rt1 rt0))

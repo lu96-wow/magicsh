@@ -9,12 +9,21 @@
 ;;; `bind-shell-command` binds the shell name to the underlying definition.
 ;;; This value is repl runtime state, not config-env/snapshot data.
 
+(require "../exec/computation.rkt")
+
 (provide
  (struct-out sh-def-value)
  sh-def-value?
  sh-def-value-name
  sh-def-value-spec
  sh-def-value-proc)
+
+(define (check-sh-def-result name value)
+  (unless (or (sh-comp? value) (procedure? value))
+    (error 'sh-def-value
+           "command ~a: define-sh body must return a shell computation (sh-comp), got: ~s\n  Use (sh-cmd ...) or (sh-parse ...). For a plain Racket body that returns a string/status, use define-sh-lambda."
+           name value))
+  value)
 
 (struct sh-def-value
   (name    ; symbol definition key in config-env.command-defs
@@ -23,4 +32,6 @@
   #:transparent
   #:property prop:procedure
   (λ (self . args)
-    (apply (sh-def-value-proc self) args)))
+    (check-sh-def-result
+     (sh-def-value-name self)
+     (apply (sh-def-value-proc self) args))))

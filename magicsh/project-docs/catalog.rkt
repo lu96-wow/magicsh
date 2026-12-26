@@ -150,7 +150,8 @@
     "Inspect or change runtime shell options and positional parameters."
     (list "With no arguments, print current shell variables."
           "Options: -a (allexport), -e (errexit), -u (nounset), -n (noexec),"
-          "  -f (noglob), -C (noclobber), -x (xtrace), -o pipefail."
+          "  -f (noglob), -C (noclobber), -x (xtrace), -o pipefail,"
+          "  -o warn-overrides (default on; set +o warn-overrides disables override warnings)."
           "set -- ARG... replaces positional parameters; +X turns an option off."))
 
    'shift
@@ -304,6 +305,7 @@
           "(define-sh-lambda name (lambda (params ...) body ...))")
     (list "Like define-sh, but the body is an ordinary Racket function whose return value is lifted into a shell computation automatically (no make-comp needed)."
           "Parameters use the same plain/typed declarations and option/positional binding as define-sh."
+          "Redefining an existing definition name is allowed and warns unless #:override? #t or define-sh-lambda/override is used."
           "Return one of: a sh-comp or sh-ctx -> (values sh-ctx status) procedure; an exact integer exit status; a boolean (#t => 0, #f => 1); a string/bytes/char written to stdout as-is; void (status 0); or (values status output)."
           "Output values are written through the command io capability; do not rely on ambient display/printf ports, return output or a sh-comp instead.")
     #:examples
@@ -326,6 +328,9 @@
           "(define-sh name body ...)"
           "(define-sh name (lambda (params ...) body ...))")
     (list "Define a repl-side command in config-env.command-defs, return a callable sh-def-value and bind the repl name."
+          "NAME must be a Racket symbol; the body must evaluate to a shell computation (sh-comp), such as (sh-cmd ...), (sh-parse ...), or a sh-* combinator."
+          "Literal body values (for example a string, number, or quoted datum) are rejected immediately with a hint; use define-sh-lambda when the body is a plain Racket function returning output or status."
+          "Redefining an existing definition name is allowed and reports an override warning on stderr unless explicitly requested with #:override? #t or define-sh/override."
           "Parameters may be plain symbols (positional strings) or typed declarations (name type #:aliases (...) #:default ...)."
           "Typed parameters default to option-style parsing. Option aliases match literal argv tokens exactly: alias '-a' matches only '-a', alias '--alpha' matches only '--alpha' (or '--alpha=value'); no dash normalization is performed. '--' ends option parsing."
           "If no alias is declared, the parameter name is the literal alias (for example parameter 'limit' matches 'limit', not '--limit')."
@@ -335,7 +340,7 @@
     (list "(define greet"
           "  (define-sh (greet (who string #:positional? #t))"
           "    (sh-cmd \"echo\" (format \"hello ~a\" who))))"
-          "(bind-shell-command \"greet\" greet)"
+          "(bind-shell-command greet greet)"
           ";; shell: greet world"
           ";; => hello world")
     #:see-also
@@ -397,18 +402,38 @@
 
    "bind-shell-command"
    (api-doc
-    "bind-shell-command" "(bind-shell-command \"shell-name\" target)"
-    (list "Bind a shell command name string to a target: the sh-def-value returned by define-sh (follows redefinitions), a definition symbol (follows redefinitions), a command-ref, or a command-spec (captured by value)."
-          "Use a sh-def-value or symbol for a live name reference; use a command-spec for a frozen/captured implementation.")
-    #:examples '("(bind-shell-command \"greet\" greet)" "(bind-shell-command \"greet-by-key\" 'greet)" "(bind-shell-command \"ls-fixed\" (make-external-spec \"ls\"))")
+    "bind-shell-command" "(bind-shell-command shell-name target)"
+    (list "Bind a shell command name to a target: the sh-def-value returned by define-sh (follows redefinitions), a definition symbol (follows redefinitions), a command-ref, or a command-spec (captured by value)."
+          "In the SHELL-NAME position a bare identifier is taken literally and converted to its string name (ls => \"ls\"). String literals and expressions producing strings are also accepted."
+          "TARGET is evaluated as an ordinary Racket expression, so a define-sh name needs no quote. Use a quoted symbol or (def-ref 'name) for config-only definitions, and a command-spec for a frozen/captured implementation."
+          "Overriding an existing shell binding (including a default builtin/external name) is allowed and reports an override warning on stderr unless #:override? #t or bind-shell-command/override is used.")
+    #:examples '("(bind-shell-command greet greet)" "(bind-shell-command say-shell say)" "(bind-shell-command \"greet-by-key\" 'greet)" "(bind-shell-command ls-fixed (make-external-spec \"ls\"))")
     #:see-also '("define-sh" "unbind-shell-command" "env-bind-shell-command"))
+
+   "bind-shell-command/override"
+   (api-doc
+    "bind-shell-command/override" "(bind-shell-command/override shell-name target)"
+    "Explicit-override alias for bind-shell-command: bind SHELL-NAME to TARGET without emitting a duplicate-binding warning."
+    #:examples '("(bind-shell-command/override ls my-ls)")
+    #:see-also '("bind-shell-command" "define-sh/override"))
 
    "unbind-shell-command"
    (api-doc
-    "unbind-shell-command" "(unbind-shell-command \"shell-name\")"
-    "Unbind a shell command name with a tombstone so it no longer resolves in the shell."
-    #:examples '("(unbind-shell-command \"greet\")")
+    "unbind-shell-command" "(unbind-shell-command shell-name)"
+    (list "Unbind a shell command name with a tombstone so it no longer resolves in the shell."
+          "SHELL-NAME is normally a bare identifier (converted to its string name) or a string/expression producing a string.")
+    #:examples '("(unbind-shell-command greet)" "(unbind-shell-command \"greet\")")
     #:see-also '("define-sh" "bind-shell-command"))
+
+   "with-explicit-override"
+   (api-doc
+    "with-explicit-override" "(with-explicit-override body ...)"
+    (list "Evaluate BODY ... while suppressing duplicate-name override warnings emitted by env/session operations."
+          "This is the explicit override primitive for expressions that combine several operations, so intentional overrides stay quiet without contextual heuristics. Shell code can use `set +o warn-overrides`; individual APIs also accept `#:override? #t`.")
+    #:examples
+    (list "(with-explicit-override"
+          "  (env-use (env-set-var (current-env) \"FOO\" \"new\")))")
+    #:see-also '("env-use" "env-add" "env-set-var" "define-sh/override" "bind-shell-command/override"))
 
    ;; first-class shell computations
    "sh-cmd"
@@ -642,8 +667,8 @@
 
    "env-use"
    (api-doc
-    "env-use" "(env-use env)"
-    "Replace the current session config-env with env (snapshot semantics) and return the installed env; runtime-env and racket-context are untouched."
+    "env-use" "(env-use env [#:override? bool])"
+    "Replace the current session config-env with env (snapshot semantics) and return the installed env; runtime-env and racket-context are untouched. Same-name overrides against the current config are reported to stderr unless #:override? #t is supplied."
     #:examples
     (list "(env-use (env-set-var (current-env) \"FOO\" \"bar\"))"
           "(env-use (env-add (load-env \"~/.config/magic/env\")"
@@ -671,8 +696,8 @@
 
    "env-add"
    (api-doc
-    "env-add" "(env-add env1 env2 ...)"
-    "Right-biased overlay of two or more env snapshots (later env wins); overrides are reported to stderr."
+    "env-add" "(env-add env1 env2 ... [#:override? bool])"
+    "Right-biased overlay of two or more env snapshots (later env wins); overrides are reported to stderr unless #:override? #t is supplied."
     #:examples
     (list "(env-add (current-env) (load-env \"~/.config/magic/env\"))"
           "(env-use (env-add env1 env2 env3))")
@@ -698,7 +723,7 @@
    "env-load"
    (api-doc
     "env-load" "(env-load path)"
-    "Load and validate a saved env snapshot from PATH (checks the snapshot digest) and return an env value."
+    "Load and validate a saved env snapshot from PATH (checks the snapshot digest) and return an env value. When a session is active, entries that would override the current config are reported to stderr unless #:override? #t is supplied (load-env itself still does not apply the env)."
     #:examples
     (list "(define e (load-env \"~/.config/magic/env\"))"
           "(env-use e)")
@@ -1265,7 +1290,9 @@
                       "set-command-doc! attaches user docs to command-spec meta; env-set-command-doc does the same purely on an env value."
                       "Tombstones express explicit deletion/unbind/unset across overlays and snapshots."
                       "env snapshots contain config-env only; runtime-env and racket-context are never snapshotted."
-                      "Use env-* helpers from repl expressions to inspect, compose, load or save envs."))
+                      "Use env-* helpers from repl expressions to inspect, compose, load or save envs."
+                      "Duplicate-name overrides are allowed but warned on stderr for command defs, shell bindings, vars/exports/meta, shell functions, aliases, loop/read/getopts/expansion assignments, env-add/env-use, and load-env."
+                      "Explicit silent override: #:override? #t, define-sh/override, bind-shell-command/override, with-explicit-override, or shell `set +o warn-overrides`."))
           (cons section-examples
                 (list "(define e1 (env-set-exported-var (current-env) \"FOO\" \"bar\"))"
                       "(env-use e1)"

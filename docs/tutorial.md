@@ -94,7 +94,7 @@ What this means in practice:
   (define-sh (greet (who string #:positional? #t))
     (sh-cmd "echo" (format "hello ~a" who))))
 
-(bind-shell-command "greet" greet)
+(bind-shell-command greet greet)
 ```
 
 - `define-sh` defines a command and binds the **REPL name** `greet` to a
@@ -208,7 +208,7 @@ Switch to REPL mode and enter:
             (sh-quote (path->string file))
             limit))
 
-(bind-shell-command "findnote" findnote)
+(bind-shell-command findnote findnote)
 ```
 
 What each part is:
@@ -398,7 +398,7 @@ Define a small Racket-side command:
           (format "bytes=~a lines=~a\n" bytes lines))
         (loop in (add1 bytes) (if (= b 10) (add1 lines) lines)))))
 
-(bind-shell-command "notestats" notestats)
+(bind-shell-command notestats notestats)
 ```
 
 Use it:
@@ -439,7 +439,7 @@ Compose the custom commands:
            (sh-parse "echo ~a >&2; false"
                      (sh-quote (format "notereport: missing file: ~a" file))))))))
 
-(bind-shell-command "notereport" notereport)
+(bind-shell-command notereport notereport)
 ```
 
 Run:
@@ -509,7 +509,7 @@ Or inside a `define-sh` body, invoke the shell-bound name with `sh-cmd`:
       (sh-seq
        (sh-cmd "echo" (number->string n))
        (sh-cmd "countdown" (number->string (sub1 n))))))
-(bind-shell-command "countdown" countdown)
+(bind-shell-command countdown countdown)
 ```
 
 Do not build recursive computations eagerly at construction time; use

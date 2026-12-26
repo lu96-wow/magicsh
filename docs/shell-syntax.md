@@ -296,6 +296,7 @@ function bye {
 - `-x` xtrace (write expanded commands/assignments to stderr using `PS4`)
 - `-m` monitor mode (accepted/recorded)
 - `-o pipefail`
+- `-o warn-overrides` (default on; warns when a shell name/variable/alias/function is overwritten, including loop and read/getopts assignments; `set +o warn-overrides` explicitly silences these warnings)
 
 ### Tests, formatting, and arguments
 

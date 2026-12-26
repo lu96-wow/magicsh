@@ -127,8 +127,17 @@
                      (format "~a: ~a\n" (sh-def-source-name src) err))
        (values ctx 2)]
       [else
-       (define comp (apply proc bound-values))
-       (run-comp comp ctx)])))
+       (define value (apply proc bound-values))
+       (cond
+         [(or (sh-comp? value) (procedure? value))
+          (run-comp value ctx)]
+         [else
+          (io-write-err
+           (sh-ctx-io ctx)
+           (format "~a: define-sh body must return a shell computation (sh-comp), got: ~s\n  Use (sh-cmd ...) or (sh-parse ...). For a plain Racket body that returns a string/status, use define-sh-lambda.\n"
+                   (sh-def-source-name src)
+                   value))
+          (values ctx 1)])])))
 
 ;; ── command-spec compilation ──────────────────────────────────────────
 

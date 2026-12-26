@@ -220,7 +220,8 @@
              (define cwd (runtime-env-cwd (sh-ctx-runtime stage-ctx)))
              (define cfg-env
                (apply-temp-assignments (sh-ctx-config stage-ctx)
-                                       (stage-plan-assignments p)))
+                                       (stage-plan-assignments p)
+                                       stage-ctx))
              (define env (effective-process-env cfg-env (sh-ctx-runtime stage-ctx)))
              (define envp
                (append

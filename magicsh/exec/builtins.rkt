@@ -20,6 +20,7 @@
          "../env/process-env.rkt"
          "../env/effective.rkt"
          "../env/fd.rkt"
+         "../env/warnings.rkt"
          "../posix/options.rkt"
          "../syntax/word-expand.rkt"
          "context.rkt"
@@ -30,7 +31,8 @@
          "builtin-test.rkt"
          "builtin-jobs.rkt"
          "../posix/builtins.rkt"
-         "../posix/printf.rkt")
+         "../posix/printf.rkt"
+         "../posix/options.rkt")
 
 (provide
  builtin-handler
@@ -132,12 +134,22 @@
          (define m (regexp-match name=value-rx arg))
          (cond
            [m
+            (define name (cadr m))
+            (define old (config-env-var-entry cfg name))
             (with-handlers ([readonly-error?
                              (λ (e)
                                (write-err ctx (readonly-error-message e "export"))
                                (values cfg #f))])
-              (values (config-env-set-exported-var cfg (cadr m) (caddr m))
-                      ok?))]
+              (define cfg*
+                (config-env-set-exported-var cfg name (caddr m)))
+              (when (shell-option-enabled? (sh-ctx-runtime ctx)
+                                           'warn-overrides)
+                (for ([line (in-list
+                             (entry-override-warning-lines
+                              'export 'vars name old
+                              (config-env-var-entry cfg* name)))])
+                  (write-err ctx line)))
+              (values cfg* ok?))]
            [(regexp-match? name-only-rx arg)
             (values (config-env-set-exported cfg arg #t) ok?)]
            [else

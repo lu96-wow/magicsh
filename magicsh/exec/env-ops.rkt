@@ -42,6 +42,7 @@
          "../env/default.rkt"
          "../env/command-spec.rkt"
          "../env/snapshot.rkt"
+         "../env/warnings.rkt"
          "session-hook.rkt")
 
 (provide
@@ -96,8 +97,10 @@
 
 (define current-env env-current)
 
-(define (env-use v)
+(define (env-use v #:override? [override? #f])
   (define cfg (ensure-config 'env-use v))
+  (define-values (old-cfg _rt _rctx) (call-env-hook))
+  (warn-overrides/unless override? 'env-use old-cfg cfg)
   (call-config-set-hook cfg)
   (config->env cfg))
 
@@ -141,80 +144,43 @@
   key)
 
 ;; ── warnings / override diagnostics ───────────────────────────────────
+;; Shared warning formatting lives in env/warnings.rkt.  env-add/env-use and
+;; single-entry env constructors report same-name overrides there.
 
-(define (warn! fmt . args)
-  (define err (current-error-port))
-  (fprintf err "warning: ~a\n" (apply format fmt args))
-  (flush-output err))
+;; ── explicit override option ──────────────────────────────────────────
 
-(define (entry-brief v)
-  (cond
-    [(config-tombstone? v) "<tombstone>"]
-    [(command-spec? v)
-     (format "~a ~a" (command-spec-kind v) (command-spec-name v))]
-    [(command-ref? v)
-     (define t (command-ref-target v))
-     (cond
-       [(symbol? t) (format "def ~a" t)]
-       [(command-spec? t) (format "spec ~a" (command-spec-name t))]
-       [else (format "~a" (command-ref-kind v))])]
-    [else (format "~s" v)]))
+(define (warn-overrides/unless override? action base overlay)
+  (unless override?
+    (warn-overrides action base overlay)))
 
-(define (key-text k)
-  (if (symbol? k) (symbol->string k) (format "~s" k)))
-
-(define (warn-table-overrides cat base-table overlay-table)
-  (define entries
-    (sort (hash->list overlay-table)
-          string<?
-          #:key (λ (p) (key-text (car p)))))
-  (for ([p (in-list entries)])
-    (define k (car p))
-    (define new-v (cdr p))
-    (define old-v (hash-ref base-table k missing-key))
-    (when (and (not (eq? old-v missing-key))
-               (not (equal? old-v new-v)))
-      (warn! "env-add overrides ~a ~a: ~a -> ~a"
-             cat (key-text k) (entry-brief old-v) (entry-brief new-v)))))
-
-(define (warn-overrides base overlay)
-  (warn-table-overrides 'defs
-                        (config-env-command-defs base)
-                        (config-env-command-defs overlay))
-  (warn-table-overrides 'bindings
-                        (config-env-shell-bindings base)
-                        (config-env-shell-bindings overlay))
-  (warn-table-overrides 'vars
-                        (config-env-var-table base)
-                        (config-env-var-table overlay))
-  (warn-table-overrides 'exports
-                        (config-env-export-table base)
-                        (config-env-export-table overlay))
-  (warn-table-overrides 'meta
-                        (config-env-metadata base)
-                        (config-env-metadata overlay)))
+(define (warn-entry-override!/unless override? action cat key old new
+                                     #:even-if-equal? [even-if-equal? #f])
+  (unless override?
+    (warn-entry-override! action cat key old new
+                          #:even-if-equal? even-if-equal?)))
 
 ;; ── env-add / overlay ─────────────────────────────────────────────────
 
 ;; Right-biased overlay of two or more env values (later env wins; tombstones
 ;; participate normally).  Same-name overrides are reported to stderr.
-(define (env-add first second . rest)
+(define (env-add first second #:override? [override? #f] . rest)
   (define cfg0 (ensure-config 'env-add first))
   (define cfg1 (ensure-config 'env-add second))
-  (warn-overrides cfg0 cfg1)
+  (warn-overrides/unless override? 'env-add cfg0 cfg1)
   (define acc0 (config-env-overlay cfg0 cfg1))
   (define cfg*
     (for/fold ([acc acc0]) ([e (in-list rest)])
       (define next (ensure-config 'env-add e))
-      (warn-overrides acc next)
+      (warn-overrides/unless override? 'env-add acc next)
       (config-env-overlay acc next)))
   (config->env cfg*))
 
-(define (env-merge . envs)
+(define (env-merge #:override? [override? #f] . envs)
   (cond
     [(null? envs) (env-empty)]
     [(null? (cdr envs)) (ensure-env 'env-merge (car envs))]
-    [else (apply env-add envs)]))
+    [else
+     (keyword-apply env-add (list '#:override?) (list override?) envs)]))
 
 (define env-overlay env-merge)
 
@@ -354,33 +320,63 @@
 (define (env-with-cfg who v f)
   (config->env (f (ensure-config who v))))
 
-(define (env-set-var e name value)
-  (env-with-cfg 'env-set-var e
-                (λ (c) (config-env-set-var c name value))))
+(define (env-set-var e name value #:override? [override? #f])
+  (define c (ensure-config 'env-set-var e))
+  (define old (config-env-var-entry c name))
+  (define c* (config-env-set-var c name value))
+  (warn-entry-override!/unless override? 'env-set-var 'vars name old
+                               (config-env-var-entry c* name)
+                               #:even-if-equal? #t)
+  (config->env c*))
 
 (define (env-unset-var e name)
   (env-with-cfg 'env-unset-var e
                 (λ (c) (config-env-unset-var c name))))
 
-(define (env-set-exported e name exported?)
-  (env-with-cfg 'env-set-exported e
-                (λ (c) (config-env-set-exported c name exported?))))
+(define (env-set-exported e name exported? #:override? [override? #f])
+  (define c (ensure-config 'env-set-exported e))
+  (define old (config-env-export-entry c name))
+  (define c* (config-env-set-exported c name exported?))
+  (warn-entry-override!/unless override? 'env-set-exported 'exports name old
+                               (config-env-export-entry c* name)
+                               #:even-if-equal? #t)
+  (config->env c*))
 
-(define (env-set-exported-var e name value)
-  (env-with-cfg 'env-set-exported-var e
-                (λ (c) (config-env-set-exported-var c name value))))
+(define (env-set-exported-var e name value #:override? [override? #f])
+  (define c (ensure-config 'env-set-exported-var e))
+  (define old-var (config-env-var-entry c name))
+  (define old-exp (config-env-export-entry c name))
+  (define c* (config-env-set-exported-var c name value))
+  (warn-entry-override!/unless override? 'env-set-exported-var 'vars name old-var
+                               (config-env-var-entry c* name)
+                               #:even-if-equal? #t)
+  (warn-entry-override!/unless override? 'env-set-exported-var 'exports name old-exp
+                               (config-env-export-entry c* name)
+                               #:even-if-equal? #t)
+  (config->env c*))
 
 (define (env-unexport e name)
   (env-with-cfg 'env-unexport e
                 (λ (c) (config-env-unexport c name))))
 
-(define (env-define-sh e header . body)
-  (env-with-cfg 'env-define-sh e
-                (λ (c) (apply config-env-define-sh c header body))))
+(define (env-define-sh e header #:override? [override? #f] . body)
+  (define c (ensure-config 'env-define-sh e))
+  (define name (if (symbol? header) header (car header)))
+  (define old (config-env-def-entry c name))
+  (define c* (apply config-env-define-sh c header body))
+  (warn-entry-override!/unless override? 'env-define-sh 'defs name old
+                               (config-env-def-entry c* name)
+                               #:even-if-equal? #t)
+  (config->env c*))
 
-(define (env-set-def e key spec)
-  (env-with-cfg 'env-set-def e
-                (λ (c) (config-env-set-def c key spec))))
+(define (env-set-def e key spec #:override? [override? #f])
+  (define c (ensure-config 'env-set-def e))
+  (define old (config-env-def-entry c key))
+  (define c* (config-env-set-def c key spec))
+  (warn-entry-override!/unless override? 'env-set-def 'defs key old
+                               (config-env-def-entry c* key)
+                               #:even-if-equal? #t)
+  (config->env c*))
 
 (define (env-remove-def e key)
   (env-with-cfg 'env-remove-def e
@@ -397,9 +393,14 @@
   (env-with-cfg 'env-remove-command-doc e
                 (λ (c) (config-env-remove-command-doc c target))))
 
-(define (env-bind-shell-command e name target)
-  (env-with-cfg 'env-bind-shell-command e
-                (λ (c) (config-env-bind-shell-command c name target))))
+(define (env-bind-shell-command e name target #:override? [override? #f])
+  (define c (ensure-config 'env-bind-shell-command e))
+  (define old (config-env-binding-entry c name))
+  (define c* (config-env-bind-shell-command c name target))
+  (warn-entry-override!/unless override? 'env-bind-shell-command 'bindings name old
+                               (config-env-binding-entry c* name)
+                               #:even-if-equal? #t)
+  (config->env c*))
 
 (define env-bind env-bind-shell-command)
 
@@ -407,9 +408,14 @@
   (env-with-cfg 'env-unbind-shell-command e
                 (λ (c) (config-env-unbind-shell-command c name))))
 
-(define (env-set-meta e meta)
-  (env-with-cfg 'env-set-meta e
-                (λ (c) (config-env-with-meta c meta))))
+(define (env-set-meta e meta #:override? [override? #f])
+  (define c (ensure-config 'env-set-meta e))
+  (define c* (config-env-with-meta c meta))
+  (unless override?
+    (warn-table-overrides 'env-set-meta 'meta
+                          (config-env-metadata c)
+                          (config-env-metadata c*)))
+  (config->env c*))
 
 ;; ── snapshot load / save ──────────────────────────────────────────────
 
@@ -440,13 +446,20 @@
     #:exists 'truncate/replace)
   e)
 
-(define (env-load path)
+(define (env-load path
+                  #:warn-overrides? [warn-overrides? #t]
+                  #:override? [override? #f])
   (define path* (expand-snapshot-path 'env-load path))
   (define sx
     (call-with-input-file path*
       (λ (in) (read in))))
   (define snap (sexpr->config-snapshot sx))
   (define cfg (config-env-from-snapshot snap))
+  (when (and warn-overrides? (not override?))
+    (define hook (current-env-hook))
+    (when (procedure? hook)
+      (define-values (cur-cfg _rt _rctx) (hook))
+      (warn-overrides 'load-env cur-cfg cfg)))
   (env cfg snap))
 
 (define load-env env-load)
