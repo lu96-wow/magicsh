@@ -110,7 +110,7 @@
 ;; eval may call `(sh-run ...)` at arbitrary points, so the boundary needs a
 ;; single cell holding the current immutable state value; all updates go
 ;; through the pure transitions below.
-(struct eval-state (config runtime effects) #:transparent)
+(struct eval-state (config runtime effects-rev) #:transparent)
 
 (define (make-eval-state config runtime)
   (eval-state config runtime '()))
@@ -121,10 +121,15 @@
 (define (eval-state-with-runtime st rt)
   (struct-copy eval-state st [runtime rt]))
 
+(define (eval-state-effects st)
+  (effect-log->list (eval-state-effects-rev st)))
+
 (define (eval-state-add-effects st fx)
   (if (null? fx)
       st
-      (struct-copy eval-state st [effects (append (eval-state-effects st) fx)])))
+      (struct-copy eval-state st
+                   [effects-rev
+                    (effect-log-add-many (eval-state-effects-rev st) fx)])))
 
 (define (eval-repl-source cfg rt rctx source
                           #:io [io (current-io)]

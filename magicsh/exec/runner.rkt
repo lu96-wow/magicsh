@@ -132,8 +132,8 @@
           (values (sh-ctx-config c*)
                   (sh-ctx-runtime c*)
                   final-code
-                  (append (sh-ctx-effects c*)
-                          (list (effect 'shell/exit final-code)))))]
+                  (sh-ctx-effects
+                   (sh-ctx-add-effect c* 'shell/exit final-code))))]
        [shell-expansion-error?
         (λ (e)
           (io-write-err io (format "magicsh: ~a\n" (exn-message e)))

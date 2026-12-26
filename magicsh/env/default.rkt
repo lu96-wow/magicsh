@@ -8,16 +8,13 @@
 
 (require "config.rkt"
          "command-spec.rkt"
-         "../posix/builtin-meta.rkt")
+         "../posix/builtin-meta.rkt"
+         "../syntax/shell-lexicon.rkt")
 
 (provide
  default-config-env
  default-command-defs
  default-shell-bindings)
-
-(define colon-id (string->symbol ":"))
-(define bracket-id (string->symbol "["))
-(define dot-id (string->symbol "."))
 
 (define (def name kind)
   (let* ([str (if (string? name) name (symbol->string name))]
@@ -29,48 +26,17 @@
             [(external) (make-external-spec str str)]
             [else (error 'default-config-env "unknown kind: ~a" kind)]))))
 
-(define definitions
+(define builtin-definitions
+  (for/list ([name (in-list shell-builtin-names)])
+    (def name 'builtin)))
+
+(define external-definitions
   (list
-   (def 'echo 'builtin)
-   (def 'pwd 'builtin)
-   (def 'cd 'builtin)
-   (def 'export 'builtin)
-   (def 'unset 'builtin)
-   (def 'true 'builtin)
-   (def 'false 'builtin)
-   (def colon-id 'builtin)
-   (def 'test 'builtin)
-   (def bracket-id 'builtin)
-   (def 'source 'builtin)
-   (def dot-id 'builtin)
-   (def 'eval 'builtin)
-   (def 'set 'builtin)
-   (def 'shift 'builtin)
-   (def 'break 'builtin)
-   (def 'continue 'builtin)
-   (def 'return 'builtin)
-   (def 'exit 'builtin)
-   (def 'exec 'builtin)
-   (def 'command 'builtin)
-   (def 'read 'builtin)
-   (def 'getopts 'builtin)
-   (def 'umask 'builtin)
-   (def 'readonly 'builtin)
-   (def 'times 'builtin)
-   (def 'hash 'builtin)
-   (def 'printf 'builtin)
-   (def 'trap 'builtin)
-   (def 'alias 'builtin)
-   (def 'unalias 'builtin)
-   (def 'type 'builtin)
-   (def 'help 'builtin)
-   (def 'jobs 'builtin)
-   (def 'fg 'builtin)
-   (def 'bg 'builtin)
-   (def 'wait 'builtin)
-   (def 'kill 'builtin)
    (def 'ls 'external)
    (def 'whoami 'external)))
+
+(define definitions
+  (append builtin-definitions external-definitions))
 
 (define default-command-defs (make-immutable-hash definitions))
 
@@ -88,5 +54,4 @@
               default-shell-bindings
               (hash)   ; var-table
               (hash)   ; export-table
-              (hash)   ; option-table
               (hash))) ; metadata

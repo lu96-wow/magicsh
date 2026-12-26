@@ -4,7 +4,7 @@
 > 功能清单与用法见 [`README.md`](README.md)。
 >
 > 仓库布局：
-> - 根目录：当前实现（168 个 Racket 模块 ≈ 3.5 万行，含 213 个单元测试）。
+> - 根目录：当前实现（179 个 Racket 模块 ≈ 3.2 万行，含 271 个单元测试）。
 > - `magicsh/`：按层组织的模块；`tests/`：单元测试；`repl.rkt`：交互 TUI 入口。
 
 ---
@@ -56,8 +56,9 @@ magicsh 的实现重点收敛在三条边界上，后续所有模块都围绕它
    - 领域操作是显式函数 API（`ui-handle-key` / `ui-submit` / ...）；
    - 宿主能力通过 `ui-capabilities` 函数 bundle 注入，没有通用 event/effect
      协议或解释器；
-   - `ui-render` 是纯函数 `(state, context) -> screen`，ANSI 字节只在
-     `output/sink.rkt` 产生。
+   - `ui-render` 是纯函数 `(state, context) -> screen`；TUI 渲染路径的 ANSI
+     字节只在 `output/sink.rkt` 产生（`env-print` 等独立诊断文本输出不经过
+     TUI 渲染管线）。
 3. **repl / shell 分离设计（§4、§5）**
    - shell 表面语法 → AST → `sh-comp` 执行；repl 负责 `define-sh` /
      `bind-shell-command` / `require` / Racket eval / 环境快照 API；
@@ -88,7 +89,7 @@ magicsh 的实现重点收敛在三条边界上，后续所有模块都围绕它
    - `command-spec` 只存 `kind / payload / env-effect / meta`，payload 是可序列化源码/AST/描述。
    - 编译后的 handler 缓存在 `racket-context` 的 session 侧缓存里，不进快照。
 4. **tombstone 语义**
-   - `config-env` 的 defs / bindings / vars / exports / options 都能存 tombstone，
+   - `config-env` 的 defs / bindings / vars / exports / meta 都能存 tombstone，
      表达「相对下层显式删除」，overlay 时右值优先且不修改旧值。
 5. **Racket 侧独立**
    - `require`、普通 Racket `define`、闭包、namespace 属于 `racket-context`。
@@ -107,7 +108,7 @@ magicsh 的实现重点收敛在三条边界上，后续所有模块都围绕它
    - 可能阻塞或使用第三方进程/线程的能力（docs 等）放独立 helper OS 进程。
 8. **UI 无通用 event/effect 协议**
    - 状态是不可变数据，操作是领域函数 API，宿主能力是注入的函数 bundle。
-   - `ui-render` 是纯函数；ANSI 字节只在 `output/sink.rkt` 产生。
+   - `ui-render` 是纯函数；TUI 渲染路径的 ANSI 字节只在 `output/sink.rkt` 产生。
 
 ---
 
@@ -196,17 +197,16 @@ magicsh 的实现重点收敛在三条边界上，后续所有模块都围绕它
    shell-bindings  ; string -> command-ref | tombstone    ; shell 侧名字绑定
    var-table       ; string -> config-value | tombstone
    export-table    ; string -> #t | tombstone
-   option-table    ; symbol/string -> value | tombstone   ; 未来可快照配置项
    metadata)       ; hash: provenance / readonly-vars 等
   #:transparent)
 ```
 
 - 所有操作纯函数：`config-env-set-var` / `unset` / `set-exported` / `define-sh` /
-  `bind-shell-command` / `unbind` / `set-option` / `set-readonly-var` / `overlay`。
+  `bind-shell-command` / `unbind` / `set-readonly-var` / `overlay`。
 - 默认配置不是全局特权表：`empty-config-env` + 内建/外部 `command-spec` = `default-config-env`
   （`env/default.rkt`），用户/项目 config 可 overlay 或 tombstone 任意项。
 - 序列化/digest/快照在 `env/snapshot.rkt`（sexpr codec + sha1 digest + `config-snapshot` 信封）；
-  纯 diff 代数在 `env/diff.rkt`（defs/bindings/vars/exports/options/meta 分别报告）。
+  纯 diff 代数在 `env/diff.rkt`（defs/bindings/vars/exports/meta 分别报告）。
 
 ### 4.2 `runtime-env`（`env/runtime.rkt` + `env/shell-state.rkt` + `env/fd.rkt`）
 
@@ -478,9 +478,9 @@ default-config-env ──overlay──▶ project config ──overlay──▶ 
                         （cwd / 进程 env / Racket context / jobs 全部保持当前值）
 ```
 
-- diff 分开报告 defs / bindings / vars / exports / options / meta，不比较 cwd、
+- diff 分开报告 defs / bindings / vars / exports / meta，不比较 cwd、
   继承 env、`$?`、args、jobs、Racket namespace。
-- snapshot 只含可序列化数据：`command-spec` 源码/AST、vars/exports/options/meta；
+- snapshot 只含可序列化数据：`command-spec` 源码/AST、vars/exports/meta；
   旧版本 IR 兼容由 `ast/io.rkt` 的 `(ir (version N) ...)` 包装处理。
 - 语法没有运行期 profile：parser 只接受已实现的语法子集，未实现语法在解析阶段失败；能力清单与已知架构偏差见 §11。
 
@@ -641,7 +641,7 @@ tui-loop (唯一 host loop):
 | 目录 | 职责 |
 |---|---|
 | `magicsh/ast/` | shell AST 纯数据 + AST↔sexpr 编解码（版本化 IR） |
-| `magicsh/syntax/` | shell 词法/解析/word-expand/算术/显示 |
+| `magicsh/syntax/` | shell 词法/解析/word-expand/算术/显示 + 共享 shell 词汇表（`shell-lexicon.rkt`） |
 | `magicsh/posix/` | POSIX 兼容实现：options/alias/traps/getopts/umask/pattern/printf/builtins |
 | `magicsh/env/` | config-env / command-spec / arg-spec / runtime-env / shell-state / fd / effective / diff / snapshot / default |
 | `magicsh/exec/` | 执行边界：context/computation/transform/compile/expand/pipeline/process-pipeline/runner/builtins/api/inspect |

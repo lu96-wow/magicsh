@@ -12,7 +12,6 @@
  make-racket-context
  racket-context-cache-ref
  racket-context-cache-set!
- racket-context-with-require
  racket-context-add-require!
  racket-context-require-specs
  racket-context-add-require-specs!
@@ -52,11 +51,6 @@
   (hash-set! (racket-context-cache rctx) key value)
   value)
 
-;; Adding a Racket-side dependency advances the generation so compiled
-;; command-spec caches keyed by generation are rebuilt.
-;; Pure update: returns a context with the dependency recorded and the cache
-;; generation bumped so compiled handlers are rebuilt.  The mutable compile
-;; cache object is shared with the original context.
 ;; Raw require specs (including only-in / prefix-in / rename-in wrappers) are
 ;; kept in the session-local cache for completion/docs name resolution.  They
 ;; are runtime data only and never enter config snapshots.
@@ -84,21 +78,10 @@
   (racket-context-cache-set! rctx 'racket-local-defs merged)
   rctx)
 
-(define (racket-context-with-require rctx dep)
-  (if (member dep (racket-context-requires rctx))
-      rctx
-      (let ([rctx*
-             (struct-copy racket-context rctx
-                          [requires (append (racket-context-requires rctx)
-                                            (list dep))])])
-        (set-racket-context-generation! rctx*
-                                        (add1 (racket-context-generation rctx*)))
-        rctx*)))
-
-;; Record a require dependency in-place on the live session racket-context.
-;; The namespace is shared mutable state inside rctx, so updating the same
-;; struct keeps sessions holding the old value in sync while advancing the
-;; compile generation so cached handlers are rebuilt with the new bindings.
+;; Record a require dependency on the live session racket-context.  The
+;; namespace, compile cache and generation are session-owned mutable state
+;; inside rctx; updating the same struct keeps sessions holding the old value
+;; in sync while advancing the generation so cached handlers rebuild.
 (define (racket-context-add-require! rctx dep)
   (unless (racket-context? rctx)
     (error 'racket-context-add-require! "expected racket-context, got: ~s" rctx))

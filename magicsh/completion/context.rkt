@@ -9,6 +9,7 @@
 
 (require racket/list
          racket/string
+         "../syntax/shell-lexicon.rkt"
          "core.rkt")
 
 (provide
@@ -20,15 +21,10 @@
  completion-context-kind
  input-completion-request)
 
-(define shell-delimiters
-  (list #\space #\tab #\newline #\return
-        #\; #\| #\& #\< #\> #\( #\) #\{ #\}
-        #\[ #\] #\' #\" #\` #\=))
-
-(define repl-delimiters
-  (list #\space #\tab #\newline #\return
-        #\( #\) #\[ #\] #\{ #\}
-        #\' #\" #\` #\, #\;))
+;; Compatibility names for callers/tests; canonical facts live in
+;; syntax/shell-lexicon.rkt.
+(define shell-delimiters shell-completion-delimiters)
+(define repl-delimiters repl-word-delimiters)
 
 (define (delimiter? mode ch)
   (if (eq? mode 'repl)

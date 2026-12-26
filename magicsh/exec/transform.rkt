@@ -65,6 +65,30 @@
   (and (pair? (pipeline-commands pl))
        (command-negated? (car (pipeline-commands pl)))))
 
+;; Parser attaches a leading `!` to the first command of a pipeline.  POSIX
+;; applies it to the status of the whole pipeline, not just stage 0.  Remove
+;; the command-local flag so stage planning does not negate one stage; the
+;; pipeline computation wraps the final status once.
+(define (strip-command-negation cmd)
+  (cond
+    [(simple-command? cmd)
+     (struct-copy simple-command cmd [negated? #f])]
+    [(compound-command? cmd)
+     (struct-copy compound-command cmd [negated? #f])]
+    [(if-command? cmd)
+     (struct-copy if-command cmd [negated? #f])]
+    [(for-command? cmd)
+     (struct-copy for-command cmd [negated? #f])]
+    [(while-command? cmd)
+     (struct-copy while-command cmd [negated? #f])]
+    [(case-command? cmd)
+     (struct-copy case-command cmd [negated? #f])]
+    [(arith-command? cmd)
+     (struct-copy arith-command cmd [negated? #f])]
+    [(arith-for-command? cmd)
+     (struct-copy arith-for-command cmd [negated? #f])]
+    [else cmd]))
+
 (define (source->computation source)
   (program->computation (parse-shell source)))
 
@@ -148,8 +172,14 @@
 
 (define (pipeline->comp pl background?)
   (define stderr-pipes (pipeline-stderr-pipes pl))
+  (define negated? (pipeline-negated? pl))
+  (define raw-cmds (pipeline-commands pl))
+  (define cmds
+    (if (and negated? (pair? raw-cmds))
+        (cons (strip-command-negation (car raw-cmds)) (cdr raw-cmds))
+        raw-cmds))
   (define ast-cmds
-    (for/list ([cmd (in-list (pipeline-commands pl))])
+    (for/list ([cmd (in-list cmds)])
       (define comp (stage-command->comp cmd))
       (cond
         [comp
@@ -157,7 +187,12 @@
                                (or (comp-description comp) "compound"))]
         [else cmd])))
   (define pl* (pipeline ast-cmds stderr-pipes))
-  (leaf-pipeline-comp pl* background? (pipeline->display pl*)))
+  (define base (leaf-pipeline-comp pl* background? (pipeline->display pl*)))
+  ;; Background `!` normally applies to the job's eventual status, which the
+  ;; job table does not record separately; keep the immediate line status 0.
+  (if (and negated? (not background?))
+      (comp-negate base)
+      base))
 
 ;; Returns #f for plain simple/direct commands handled directly by pipeline.
 (define (stage-command->comp cmd)

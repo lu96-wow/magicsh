@@ -388,6 +388,18 @@
   (check-equal? status2 1)
   (check-false (effects-shell-exit-code effects2)))
 
+(test-case "effects are returned in chronological order"
+  (define rt0 (initial-runtime-env #:cwd "/tmp" #:env (hash)))
+  (define rctx (make-racket-context))
+  (define-values (_cfg _rt status effects out _err)
+    (capture-run default-config-env rt0 rctx "echo one; export X=1; echo two"))
+  (check-equal? status 0)
+  (check-equal? out "one\ntwo\n")
+  (define kinds (map effect-kind effects))
+  (check-equal? (take kinds 4)
+                '(command/invoke io/write command/invoke config/export))
+  (check-true (>= (length kinds) 6)))
+
 
 (test-case "exec replaces host process via host capability"
   (define cfg0 (config-env-set-var default-config-env "BASE" "v"))

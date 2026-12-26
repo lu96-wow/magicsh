@@ -29,7 +29,7 @@
  config-snapshot->sexpr
  sexpr->config-snapshot)
 
-(define config-format-version 1)
+(define config-format-version 2)
 (define current-config-snapshot-version 1)
 
 ;; ── canonical data encoding ───────────────────────────────────────────
@@ -227,8 +227,6 @@
                             (cond
                               [(config-tombstone? v) '(tombstone)]
                               [else v]))))
-    (options ,(map->sexpr (config-env-option-table cfg)
-                          value-or-tombstone->sexpr))
     (meta ,(value->sexpr (config-env-metadata cfg)))))
 
 (define (sexpr->config-env data)
@@ -237,7 +235,9 @@
   (define fields (cdr data))
   (define (field key) (sexpr-field data key 'sexpr->config-env))
   (define version (field 'version))
-  (unless (equal? version config-format-version)
+  ;; Version 1 snapshots may carry a legacy (options ...) field; it is ignored
+  ;; when loading because config-env no longer stores config-scoped options.
+  (unless (memv version '(1 2))
     (error 'sexpr->config-env "unsupported config version: ~s" version))
   (define defs
     (for/hash ([entry (in-list (sexpr->hash-list (field 'command-defs)
@@ -269,14 +269,10 @@
                   [(eq? v #t) #t]
                   [else (error 'sexpr->config-env
                                "invalid export entry: ~s" entry)])))))
-  (define options
-    (for/hash ([entry (in-list (sexpr->hash-list (field 'options)
-                                                 'sexpr->config-env))])
-      (values (car entry) (sexpr->value-or-tombstone (cadr entry)))))
   (define meta (sexpr->value (field 'meta)))
   (unless (hash? meta)
     (error 'sexpr->config-env "meta must decode to hash, got: ~s" meta))
-  (config-env defs bindings vars exports options meta))
+  (config-env defs bindings vars exports meta))
 
 ;; ── digest / equality ────────────────────────────────────────────────
 

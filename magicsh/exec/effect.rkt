@@ -7,9 +7,25 @@
 ;;; tests, display views and future session tooling.
 
 (provide (struct-out effect)
-         effects-shell-exit-code)
+         effects-shell-exit-code
+         effect-log-add
+         effect-log-add-many
+         effect-log->list)
 
 (struct effect (kind detail) #:transparent)
+
+;; Effects are accumulated in reverse chronological order internally (O(1)
+;; append) and materialized as a chronological list only when observed.
+(define (effect-log-add log kind detail)
+  (cons (effect kind detail) log))
+
+(define (effect-log-add-many log fxs)
+  (if (null? fxs)
+      log
+      (append (reverse fxs) log)))
+
+(define (effect-log->list log)
+  (reverse log))
 
 ;; Explicit shell `exit` is distinct from an ordinary command returning the
 ;; same status: runner records it as a semantic effect so the REPL host can

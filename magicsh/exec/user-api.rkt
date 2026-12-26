@@ -50,8 +50,6 @@
  config-env-remove-command-doc
  config-env-bind-shell-command config-env-unbind-shell-command
  config-env-bind
- config-env-option config-env-options
- config-env-set-option config-env-unset-option
  config-env-meta config-env-with-meta
  config-env-readonly? config-env-readonly-vars config-env-set-readonly-var
  config-env-overlay config-env=?
@@ -61,7 +59,7 @@
  config-diff-added-bindings config-diff-removed-bindings
  config-diff-changed-bindings
  config-diff-added-vars config-diff-removed-vars config-diff-changed-vars
- config-diff-exports-changed config-diff-options-changed config-diff-meta-changed
+ config-diff-exports-changed config-diff-meta-changed
  tombstone tombstone?
  config-env-snapshot config-env-from-snapshot
  config-snapshot? config-snapshot-version config-snapshot-data
@@ -91,7 +89,7 @@
  env-define-sh env-set-def env-remove-def
  env-command-doc env-set-command-doc env-remove-command-doc
  env-bind-shell-command env-bind env-unbind-shell-command
- env-set-option env-unset-option env-set-meta
+ env-set-meta
 
  ;; ── shell computations ───────────────────────────────────────────────
  sh-comp sh-comp? sh-comp-proc sh-comp-description

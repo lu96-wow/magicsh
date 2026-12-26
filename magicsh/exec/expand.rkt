@@ -20,6 +20,8 @@
          "../os/linux/process.rkt"
          "assign.rkt"
          "context.rkt"
+         "control.rkt"
+         "subshell.rkt"
          "io.rkt")
 
 (provide
@@ -35,7 +37,8 @@
  expand-redirs/ctx
  expand-redirs/ctx-result
  glob-matches/ctx
- ctx-ifs)
+ ctx-ifs
+ call-with-expansion-cmdsub-status)
 
 (define (glob-matches/ctx pattern ctx)
   (define cwd (runtime-env-cwd (sh-ctx-runtime ctx)))
@@ -46,6 +49,18 @@
       (if (absolute-path? pattern)
           (path->string abs)
           (path->string (find-relative-path cwd-abs abs))))))
+
+;; Expansion-local register for the exit status of the last command
+;; substitution performed while expanding one simple command.  POSIX uses it
+;; as the command status when expansion yields no command name.
+(define current-cmdsub-status (make-parameter #f))
+
+(define (call-with-expansion-cmdsub-status thunk)
+  (define status-box (box #f))
+  (define results
+    (parameterize ([current-cmdsub-status status-box])
+      (call-with-values thunk list)))
+  (apply values (append results (list (unbox status-box)))))
 
 (define (run-command-substitution ctx source)
   (define out (open-output-string))
@@ -61,8 +76,16 @@
         (hash)
         (io-read-buffer top-io)))
   ;; Command substitution runs in an isolated subshell: discard resulting
-  ;; config-env/runtime-env changes, keep only captured stdout.
-  (sh-ctx-eval-source (sh-ctx-with-io ctx cap-io) source)
+  ;; config-env/runtime-env changes, keep only captured stdout, and let
+  ;; `exit` terminate only the substitution frame.
+  (define-values (_ctx* status)
+    (parameterize ([current-subshell-depth (add1 (current-subshell-depth))])
+      (run-subshell-body
+       ctx
+       (λ (entry)
+         (sh-ctx-eval-source (sh-ctx-with-io entry cap-io) source)))))
+  (define status-box (current-cmdsub-status))
+  (when (box? status-box) (set-box! status-box status))
   (regexp-replace #rx"[\r\n]+$" (get-output-string out) ""))
 
 (define (expansion-callbacks ctx)

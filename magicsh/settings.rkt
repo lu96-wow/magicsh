@@ -9,7 +9,7 @@
 ;;; into the UI state.
 ;;;
 ;;; This is separate from:
-;;;   * env/config-env      : shell variables/commands/options snapshots
+;;;   * env/config-env      : shell variables/commands/metadata snapshots
 ;;;   * ui/profile          : theme/prompt/keymap/input-mode display profile
 ;;;   * tty/terminal        : host terminal capabilities
 

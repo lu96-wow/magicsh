@@ -58,7 +58,6 @@
         (λ (v) (io-write-err top-io v))))
   (define kind (stage-plan-kind plan))
   (define assignments (stage-plan-assignments plan))
-  (define base-cfg (sh-ctx-config ctx))
   (define trace-items
     (case kind
       [(command) (stage-plan-argv plan)]
@@ -69,39 +68,13 @@
            '())]
       [else '()]))
   (maybe-trace-command ctx trace-items assignments)
-  (define-values (ctx* status)
+  (define-values (ctx* effective-status)
     (call-with-stage-io
      ctx (stage-plan-redirs plan) base-read base-write base-err top-io
      #:read-buffer (if (zero? i) (io-read-buffer top-io) (io-new-read-buffer))
      (λ (stage-io)
-       (define stage-base-ctx (sh-ctx-with-io ctx stage-io))
-       (case kind
-         [(noop)
-          (define cfg* (apply-standalone-assignments
-                        base-cfg (sh-ctx-runtime stage-base-ctx) assignments))
-          (define c (sh-ctx-with-config stage-base-ctx cfg*))
-          (values c 0)]
-         [(direct)
-          (define handler (stage-plan-handler plan))
-          (cond
-            [(procedure? handler)
-             (handler (stage-plan-handler-args plan) stage-base-ctx)]
-            [else
-             (define program (or (stage-plan-program plan) ""))
-             (define invoker (sh-ctx-invoker stage-base-ctx))
-             (invoker stage-base-ctx
-                      (cons program (stage-plan-handler-args plan)))])]
-         [(command)
-          (define argv (stage-plan-argv plan))
-          (run-inproc-stage!
-           argv (stage-plan-special? plan) assignments stage-base-ctx
-           (λ (c) ((sh-ctx-invoker c) c argv)))]))))
-  (define top-io-ctx (sh-ctx-with-io ctx* top-io))
-  (define effective-status
-    (if (stage-plan-negated? plan)
-        (if (zero? status) 1 0)
-        status))
-  (define ctx-final (sh-ctx-with-status top-io-ctx effective-status))
+       (run-inproc-stage-plan plan (sh-ctx-with-io ctx stage-io)))))
+  (define ctx-final (sh-ctx-with-io ctx* top-io))
   (define out-bytes
     (cond
       [last? #f]

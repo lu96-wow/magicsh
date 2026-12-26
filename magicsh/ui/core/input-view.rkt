@@ -16,7 +16,6 @@
 ;;; and no hidden state updates during rendering.
 
 (require racket/list
-         racket/string
          (only-in tui/base-char/screen/width char-width)
          "../../editor/model.rkt"
          "../../editor/state.rkt"
@@ -88,9 +87,10 @@
 (define (input-view-text v)
   (editor-text (input-view-editor v)))
 (define (input-view-line-text v line)
-  (define lines (string-split (input-view-text v) "\n" #:trim? #f))
-  (if (and (exact-nonnegative-integer? line) (< line (length lines)))
-      (list-ref lines line)
+  (define doc (editor-document (input-view-editor v)))
+  (if (and (exact-nonnegative-integer? line)
+           (< line (document-line-count doc)))
+      (doc-ref doc line)
       ""))
 (define (input-view-cursor-point v)
   (selection-point (editor-primary (input-view-editor v))))
@@ -213,8 +213,10 @@
 
 ;; Derived values are memoized per immutable input-view value with ephemeron
 ;; tables: a new view (struct-copy) gets a fresh entry, while repeated layout /
-;; render calls on the same state reuse the scanned faces and layout.  Old
-;; views are collected normally even though the cached layout references them.
+;; render calls on the same state reuse the scanned faces and layout.  These
+;; caches are observationally transparent (the API remains a pure function of
+;; the immutable view value); old views are collected normally even though the
+;; cached layout references them.
 
 ;; Join a styled prefix (prompt or gutter) with one content line and its
 ;; optional face vector, building the combined styled-line directly instead of

@@ -840,13 +840,12 @@
     (capture-eval
      cfg0 rt0 rctx
      (string-append
-      "(define e0 (env-set-option (env-empty) 'theme \"mono\"))\n"
+      "(define e0 (env-empty))\n"
       "(define e1 (env-set-meta e0 (hash 'author \"me\")))\n"
       "(define e2 (env-define-sh e1 '(hello who) '(sh-cmd \"echo\" who)))\n"
       "(define e3 (env-bind-shell-command e2 \"hello\" 'hello))\n"
       "(define d (env-digest e3))\n"
-      "(list (env-ref 'option e3 'theme)\n"
-      "      (env-ref 'meta e3 'author)\n"
+      "(list (env-ref 'meta e3 'author)\n"
       "      (command-spec-kind (env-ref 'def e3 'hello))\n"
       "      (env-ref 'binding e3 \"hello\")\n"
       "      (env? e3)\n"
@@ -855,13 +854,12 @@
   (check-equal? status 0)
   (check-equal? err "")
   (define v (last values))
-  (check-equal? (list-ref v 0) "mono")
-  (check-equal? (list-ref v 1) "me")
-  (check-equal? (list-ref v 2) 'sh-def)
-  (check-true (command-ref? (list-ref v 3)))
+  (check-equal? (list-ref v 0) "me")
+  (check-equal? (list-ref v 1) 'sh-def)
+  (check-true (command-ref? (list-ref v 2)))
+  (check-true (list-ref v 3))
   (check-true (list-ref v 4))
-  (check-true (list-ref v 5))
-  (check-false (list-ref v 6)))
+  (check-false (list-ref v 5)))
 
 (test-case "env-sub warns when the target entry does not exist"
   (define cfg0 default-config-env)

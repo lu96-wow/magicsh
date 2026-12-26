@@ -7,7 +7,6 @@
 ;;;   * shell-bindings  : string -> command-ref | tombstone
 ;;;   * vars            : string -> config-value | tombstone
 ;;;   * exports         : string -> #t | tombstone
-;;;   * options         : symbol/string -> value | tombstone
 ;;;   * meta            : provenance / version / parent snapshot
 ;;;
 ;;; Tombstones live inside the maps so overlays and snapshots can express
@@ -55,9 +54,8 @@
  config-env-set-export-raw
  config-env-set-exported-var
 
- ;; options / meta
- config-env-option config-env-set-option config-env-unset-option
- config-env-options config-env-meta config-env-with-meta
+ ;; meta
+ config-env-meta config-env-with-meta
  config-env-readonly-vars config-env-readonly?
  config-env-set-readonly-var
  config-env-overlay)
@@ -71,11 +69,11 @@
 ;; ── config-env ────────────────────────────────────────────────────────
 
 (struct config-env
-  (command-defs shell-bindings var-table export-table option-table metadata)
+  (command-defs shell-bindings var-table export-table metadata)
   #:transparent)
 
 (define empty-config-env
-  (config-env (hash) (hash) (hash) (hash) (hash) (hash)))
+  (config-env (hash) (hash) (hash) (hash) (hash)))
 
 ;; A shell variable's readonly attribute lives in config metadata as a
 ;; canonical sorted list of variable names (serializable/snapshot-friendly).
@@ -456,30 +454,7 @@
   (define cfg* (config-env-set-var cfg name value))
   (config-env-set-exported cfg* name #t))
 
-;; ── options / meta ────────────────────────────────────────────────────
-
-(define (config-env-option cfg key [default #f])
-  (assert-config-env 'config-env-option cfg)
-  (define v (hash-ref (config-env-option-table cfg) key default))
-  (if (tombstone? v) default v))
-
-(define (config-env-set-option cfg key value)
-  (assert-config-env 'config-env-set-option cfg)
-  (when (tombstone? value)
-    (error 'config-env-set-option "use config-env-unset-option for tombstone"))
-  (struct-copy config-env cfg
-               [option-table (hash-set (config-env-option-table cfg) key value)]))
-
-(define (config-env-unset-option cfg key)
-  (assert-config-env 'config-env-unset-option cfg)
-  (struct-copy config-env cfg
-               [option-table (hash-set (config-env-option-table cfg) key tombstone)]))
-
-(define (config-env-options cfg)
-  (assert-config-env 'config-env-options cfg)
-  (for/hash ([(k v) (in-hash (config-env-option-table cfg))]
-             #:when (active? v))
-    (values k v)))
+;; ── meta ──────────────────────────────────────────────────────────────
 
 (define (config-env-meta cfg)
   (assert-config-env 'config-env-meta cfg)
@@ -531,7 +506,5 @@
                  (config-env-var-table overlay))
    (hash-overlay (config-env-export-table base)
                  (config-env-export-table overlay))
-   (hash-overlay (config-env-option-table base)
-                 (config-env-option-table overlay))
    (metadata-overlay (config-env-metadata base)
                      (config-env-metadata overlay))))

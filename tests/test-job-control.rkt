@@ -203,3 +203,43 @@
       (check-equal? st2 129) ; SIGHUP = 1 => 128 + 1
       (check-equal? (get-output-string err) ""))
     (λ () (delete-directory/files tmp))))
+
+(test-case "wait accepts PIDs and jobs; jobs -l/-p report leaders"
+  (define tmp (path->string (make-temporary-file "magicsh-jc-waitpid-~a" 'directory)))
+  (dynamic-wind
+    void
+    (λ ()
+      (define rt0 (make-test-env tmp))
+      (define rctx (make-racket-context))
+
+      ;; wait PID (the common `p=$!; wait $p` pattern).
+      (define-values (_c1 _r1 st1 _f1 out1 err1)
+        (capture-run default-config-env rt0 rctx
+                     "sleep 0.05 & p=$!; wait $p; echo rc=$?"))
+      (check-equal? st1 0)
+      (check-equal? err1 "")
+      (check-true (regexp-match? #rx"rc=0" out1))
+
+      ;; wait with no operands waits for all children and returns 0.
+      (define-values (_c2 _r2 st2 _f2 out2 err2)
+        (capture-run default-config-env rt0 rctx
+                     "sh -c 'exit 5' & wait; echo rc=$?"))
+      (check-equal? st2 0)
+      (check-equal? err2 "")
+      (check-true (string-contains? out2 "rc=0"))
+
+      ;; jobs -p prints only the leader pid; -l includes status and pid.
+      (define-values (c3 r3 _st3 _f3 out3 err3)
+        (capture-run default-config-env rt0 rctx "sleep 0.2 &"))
+      (check-equal? err3 "")
+      (define-values (_c4 _r4 st4 _f4 out4 err4)
+        (capture-run c3 r3 rctx "jobs -p"))
+      (check-equal? st4 0)
+      (check-equal? err4 "")
+      (check-true (regexp-match? #px"^[0-9]+\n$" out4))
+      (define-values (_c5 _r5 st5 _f5 out5 err5)
+        (capture-run c3 r3 rctx "jobs -l; kill %1; wait %1"))
+      (check-equal? st5 143)
+      (check-equal? err5 "")
+      (check-true (regexp-match? #rx"\\[1\\] .* [0-9]+ Running +sleep 0\\.2" out5)))
+    (λ () (delete-directory/files tmp))))

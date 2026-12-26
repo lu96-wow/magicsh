@@ -12,7 +12,7 @@
  (struct-out shell-return)
  raise-break! raise-continue! raise-return!
  current-loop-depth current-return-depth
- current-errexit-suppressed?)
+ current-errexit-suppressed? current-subshell-depth)
 
 (struct shell-exit exn:fail (code ctx) #:transparent)
 (struct shell-break exn:fail (levels ctx) #:transparent)
@@ -44,3 +44,8 @@
 ;; non-last AND-OR items, negated pipelines, and function/source bodies called
 ;; from those contexts must not terminate the shell on failure.
 (define current-errexit-suppressed? (make-parameter #f))
+
+;; Dynamic depth of simulated subshells/command substitutions.  Used by
+;; `exec` so replacing the process image inside a subshell only terminates
+;; the subshell frame instead of replacing the whole magicsh process.
+(define current-subshell-depth (make-parameter 0))

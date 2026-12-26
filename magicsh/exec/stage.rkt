@@ -39,6 +39,7 @@
  call-with-stage-io
  expand-simple-command
  run-inproc-stage!
+ run-inproc-stage-plan
  apply-temp-assignments
  strip-temp-assignments
  apply-standalone-assignments)
@@ -261,13 +262,16 @@
                          redirs '() #f #f (direct-command-name cmd))
              ctx1)]
     [(simple-command? cmd)
-     (define-values (argv redirs assignments negated? ctx1)
+     (define-values (argv redirs assignments negated? ctx1 cmdsub-status)
        (expand-simple-command cmd ctx))
      (cond
        [(null? argv)
+        ;; With no command name POSIX takes the status of the last command
+        ;; substitution, or 0 when none ran.
+        (define ctx2 (sh-ctx-with-status ctx1 (or cmdsub-status 0)))
         (values (stage-plan 'noop '() #f #f '() #f
                             redirs assignments negated? #f "")
-                ctx1)]
+                ctx2)]
        [else
         (define special?
           (command-special? (sh-ctx-config ctx1) (car argv)))
@@ -352,14 +356,16 @@
 ;; canonical order.  Both the sequential and process pipeline backends use
 ;; this so expansion semantics cannot drift between them.
 (define (expand-simple-command cmd ctx)
-  (define-values (words ctx0)
-    (expand-command-aliases (simple-command-words cmd) ctx))
-  (define-values (argv ctx1) (expand-words/ctx-result words ctx0))
-  (define-values (redirs ctx2)
-    (expand-redirs/ctx-result (simple-command-redirs cmd) ctx1))
-  (define-values (assignments ctx3)
-    (expand-assignments/ctx-result (simple-command-assignments cmd) ctx2))
-  (values argv redirs assignments (simple-command-negated? cmd) ctx3))
+  (call-with-expansion-cmdsub-status
+   (λ ()
+     (define-values (words ctx0)
+       (expand-command-aliases (simple-command-words cmd) ctx))
+     (define-values (argv ctx1) (expand-words/ctx-result words ctx0))
+     (define-values (redirs ctx2)
+       (expand-redirs/ctx-result (simple-command-redirs cmd) ctx1))
+     (define-values (assignments ctx3)
+       (expand-assignments/ctx-result (simple-command-assignments cmd) ctx2))
+     (values argv redirs assignments (simple-command-negated? cmd) ctx3))))
 
 ;; Run an in-process stage with POSIX assignment/special-builtin semantics.
 ;; INVOKE receives the prepared context and returns (values ctx' status).
@@ -407,3 +413,41 @@
 (define (apply-standalone-assignments cfg rt assignments)
   (for/fold ([cfg cfg]) ([a (in-list assignments)])
     (assign-var cfg rt (car a) (cdr a))))
+
+;; Execute one non-external stage plan under an already-redirected stage IO.
+;; Shared by the sequential fallback and the process pipeline so noop/direct/
+;; command dispatch and negation status cannot drift between backends.
+(define (run-inproc-stage-plan plan stage-base-ctx)
+  (define kind (stage-plan-kind plan))
+  (define assignments (stage-plan-assignments plan))
+  (define base-cfg (sh-ctx-config stage-base-ctx))
+  (define-values (ctx* status)
+    (case kind
+      [(noop)
+       (define cfg* (apply-standalone-assignments
+                     base-cfg (sh-ctx-runtime stage-base-ctx) assignments))
+       (values (sh-ctx-with-config stage-base-ctx cfg*)
+               (sh-ctx-status stage-base-ctx))]
+      [(direct)
+       (define handler (stage-plan-handler plan))
+       (cond
+         [(procedure? handler)
+          (handler (stage-plan-handler-args plan) stage-base-ctx)]
+         [else
+          (define program (or (stage-plan-program plan) ""))
+          (define invoker (sh-ctx-invoker stage-base-ctx))
+          (invoker stage-base-ctx
+                   (cons program (stage-plan-handler-args plan)))])]
+      [(command)
+       (define argv (stage-plan-argv plan))
+       (run-inproc-stage!
+        argv (stage-plan-special? plan) assignments stage-base-ctx
+        (λ (c) ((sh-ctx-invoker c) c argv)))]
+      [else
+       (error 'run-inproc-stage-plan
+              "not an in-process stage kind: ~a" kind)]))
+  (define effective-status
+    (if (stage-plan-negated? plan)
+        (if (zero? status) 1 0)
+        status))
+  (values (sh-ctx-with-status ctx* effective-status) effective-status))

@@ -345,8 +345,8 @@
              (unless pgid (set! pgid pid))
              (vector-set! stage-pids i pid)
              (set! extra-effects
-                   (append extra-effects
-                           (list (effect 'process/spawn (stage-plan-argv p)))))
+                   (cons (effect 'process/spawn (stage-plan-argv p))
+                         extra-effects))
              ;; Start top-level pumps (owned by threads).
              (cond
                [bridge-in-r
@@ -405,11 +405,9 @@
                (if (and (not last?) (stage-pipe-stderr? i))
                    base-write
                    (λ (v) (io-write-err top-io v))))
-             (define assignments (stage-plan-assignments p))
              (define stage-input-ctx
                (if isolated? (vector-ref plan-ctxs i) state-cur))
-             (define base-cfg (sh-ctx-config stage-input-ctx))
-             (define-values (ctx* status)
+             (define-values (ctx-final effective-status)
                (call-with-stage-io
                 stage-input-ctx (stage-plan-redirs p)
                 base-read base-write base-err top-io
@@ -417,33 +415,14 @@
                                   (io-read-buffer top-io)
                                   (io-new-read-buffer))
                 (λ (stage-io)
-                  (define stage-base-ctx (sh-ctx-with-io stage-input-ctx stage-io))
-                  (case kind
-                    [(noop)
-                     (define cfg* (apply-standalone-assignments
-                                   base-cfg (sh-ctx-runtime stage-base-ctx) assignments))
-                     (values (sh-ctx-with-config stage-base-ctx cfg*) 0)]
-                    [(direct)
-                     (run-inproc-stage!
-                      '() #f '() stage-base-ctx
-                      (λ (c) ((stage-plan-handler p) (stage-plan-handler-args p) c)))]
-                    [(command)
-                     (define argv (stage-plan-argv p))
-                     (run-inproc-stage!
-                      argv (stage-plan-special? p) assignments stage-base-ctx
-                      (λ (c) ((sh-ctx-invoker c) c argv)))]
-                    [else (error 'process-pipeline "bad inproc kind: ~a" kind)]))))
+                  (run-inproc-stage-plan
+                   p (sh-ctx-with-io stage-input-ctx stage-io)))))
              (when prev-port
                (close-port-silently! prev-port)
                ;; mark pipe consumed (fd closed by port close)
                (void))
-             (define top-ctx (sh-ctx-with-io ctx* top-io))
-             (define effective-status
-               (if (stage-plan-negated? p)
-                   (if (zero? status) 1 0)
-                   status))
-             (define ctx-final (sh-ctx-with-status top-ctx effective-status))
-             (set! state-cur ctx-final)
+             (define ctx-top (sh-ctx-with-io ctx-final top-io))
+             (set! state-cur ctx-top)
              (vector-set! builtin-statuses i effective-status)
              (unless last?
                (define bytes (string->bytes/utf-8 (get-output-string capture)))
@@ -479,11 +458,10 @@
            (io-write top-io (format "[~a] ~a\n" (job-id job) pgid))
            (io-flush top-io)
            (define with-fx
-             (struct-copy sh-ctx state0
-                          [effects
-                           (append (sh-ctx-effects state0)
-                                   extra-effects
-                                   (list (effect 'job/background (job-id job))))]))
+             (sh-ctx-add-effects
+              state0
+              (append (reverse extra-effects)
+                      (list (effect 'job/background (job-id job))))))
            (values (sh-ctx-with-status with-fx 0) 0)])]
        [else
         (define-values (statuses stopped-pids)
@@ -532,11 +510,10 @@
                              (job-id job) (pipeline->display pl)))
            (io-flush top-io)
            (define with-fx
-             (struct-copy sh-ctx state0
-                          [effects
-                           (append (sh-ctx-effects state0)
-                                   extra-effects
-                                   (list (effect 'job/stopped (job-id job))))]))
+             (sh-ctx-add-effects
+              state0
+              (append (reverse extra-effects)
+                      (list (effect 'job/stopped (job-id job))))))
            (values (sh-ctx-with-status with-fx stop-status) stop-status)]
           [else
            (define base-ctx
@@ -544,9 +521,5 @@
                  (sh-ctx-restore-isolated ctx state-cur base-status)
                  state-cur))
            (define with-fx
-             (if (null? extra-effects)
-                 base-ctx
-                 (struct-copy sh-ctx base-ctx
-                              [effects (append (sh-ctx-effects base-ctx)
-                                               extra-effects)])))
+             (sh-ctx-add-effects base-ctx (reverse extra-effects)))
            (values (sh-ctx-with-status with-fx base-status) base-status)])]))

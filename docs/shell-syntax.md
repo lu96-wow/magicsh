@@ -293,6 +293,7 @@ function bye {
 - `-f` noglob
 - `-C` noclobber
 - `-x` xtrace (write expanded commands/assignments to stderr using `PS4`)
+- `-m` monitor mode (accepted/recorded)
 - `-o pipefail`
 
 ### Tests, formatting, and arguments
@@ -318,10 +319,10 @@ function bye {
 | `source` / `.` / `eval` | execute shell code in the current session |
 | `trap [ACTION] COND...` / `trap -l` / `trap -p` | manage trap table and EXIT trap |
 | `cmd &` | start one pipeline in background |
-| `jobs` | list background/stopped jobs |
+| `jobs [-l\|-p] [JOB...]` | list background/stopped jobs; `-l` includes PID, `-p` lists leader PID only |
 | `fg` / `bg` | move jobs foreground/background |
-| `wait [PID\|%JOB...]` | wait for jobs/PIDs |
-| `kill [-SIGNAL] PID\|%JOB...` | send signals |
+| `wait [PID\|%JOB...]` | wait for jobs/PIDs; bare numbers are PIDs, `%N` is a job id; no operands returns 0 |
+| `kill [-s SIGNAL\|-SIGNAL] PID\|%JOB...`, `kill -l [STATUS]` | send signals / list or decode signal names |
 
 Notes:
 

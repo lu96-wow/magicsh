@@ -73,7 +73,7 @@ session, and both execute through the same shell engine.
 
 | Layer | Contents | Saved by config snapshots? |
 |---|---|---|
-| `config-env` / `env` | variables, exports, command definitions, shell bindings, options, metadata, tombstones | **Yes** |
+| `config-env` / `env` | variables, exports, command definitions, shell bindings, metadata, tombstones | **Yes** |
 | `runtime-env` | cwd, previous cwd, `$?`, positional args, shell state, jobs, fd table | No |
 | `racket-context` | Racket namespace, `require` records, local defines, compile cache | No |
 
@@ -698,7 +698,7 @@ Prompt generators live in `racket-context`, not in `config-env` snapshots.
 If you remember only five ideas, remember these:
 
 1. **Configuration is data.**
-   `config-env` contains variables, exports, definitions, bindings, options,
+   `config-env` contains variables, exports, definitions, bindings,
    and tombstones.  It is pure, inspectable, and snapshot-able.
 
 2. **Runtime state is separate.**

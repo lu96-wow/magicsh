@@ -35,7 +35,7 @@
  shell-keyword-role)
 
 (require racket/list
-         racket/string
+         "../syntax/shell-lexicon.rkt"
          "highlight/bracket-roles.rkt"
          "highlight/scan-common.rkt"
          "highlight/word-color.rkt"
@@ -43,27 +43,12 @@
 
 ;; ── shell keyword tables ──────────────────────────────────────────────
 
-(define shell-control-keywords
-  '("if" "then" "elif" "else" "fi"
-    "for" "in" "do" "done"
-    "while" "until" "case" "esac" "select"
-    "break" "continue" "return"))
-
-(define shell-def-keywords
-  '("function" "source" "." "eval" "export" "unset" "set" "shift"
-    "local" "readonly" "declare" "typeset" "command" "builtin"
-    "exit" "trap" "alias" "unalias"))
-
-(define shell-builtins
-  '("echo" "pwd" "cd" "true" "false" "help" "test"
-    "jobs" "fg" "bg" "wait" "kill"))
-
 (define shell-control-set
   (for/hash ([w (in-list shell-control-keywords)]) (values w #t)))
 (define shell-def-set
   (for/hash ([w (in-list shell-def-keywords)]) (values w #t)))
 (define shell-builtin-set
-  (for/hash ([w (in-list shell-builtins)]) (values w #t)))
+  (for/hash ([w (in-list shell-builtin-names)]) (values w #t)))
 
 (define (shell-keyword-role word)
   (cond

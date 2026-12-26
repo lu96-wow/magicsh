@@ -23,7 +23,7 @@
 ;;;   env-define-sh / env-set-def / env-remove-def
 ;;;   env-command-doc / env-set-command-doc / env-remove-command-doc
 ;;;   env-bind-shell-command / env-unbind-shell-command
-;;;   env-set-option / env-unset-option / env-set-meta
+;;;   env-set-meta
 ;;;
 ;;; Snapshot IO / session integration:
 ;;;   (load-env PATH)           -> env (validates snapshot digest)
@@ -56,7 +56,7 @@
  env-define-sh env-set-def env-remove-def
  env-command-doc env-set-command-doc env-remove-command-doc
  env-bind-shell-command env-bind env-unbind-shell-command
- env-set-option env-unset-option env-set-meta)
+ env-set-meta)
 
 ;; ── env snapshot object ───────────────────────────────────────────────
 
@@ -114,11 +114,10 @@
     [(bindings shell-bindings binding bind) 'bindings]
     [(vars var variables) 'vars]
     [(exports export) 'exports]
-    [(options option) 'options]
     [(meta metadata) 'meta]
     [else
      (error who
-            "unknown env category: ~a (expected defs|bindings|vars|exports|options|meta)"
+            "unknown env category: ~a (expected defs|bindings|vars|exports|meta)"
             raw)]))
 
 (define (resolve-config-and-type who a b)
@@ -191,9 +190,6 @@
   (warn-table-overrides 'exports
                         (config-env-export-table base)
                         (config-env-export-table overlay))
-  (warn-table-overrides 'options
-                        (config-env-option-table base)
-                        (config-env-option-table overlay))
   (warn-table-overrides 'meta
                         (config-env-metadata base)
                         (config-env-metadata overlay)))
@@ -246,10 +242,6 @@
      (if has-key?
          (config-env-exported? cfg (check-key-string 'env-ref key))
          (config-env-exports cfg))]
-    [(options)
-     (if has-key?
-         (config-env-option cfg key #f)
-         (config-env-options cfg))]
     [(meta)
      (if has-key?
          (hash-ref (config-env-meta cfg) key #f)
@@ -257,8 +249,8 @@
 
 ;; ── env slices (each returns an env value) ────────────────────────────
 
-(define (slice->env cfg defs bindings vars exports options meta)
-  (config->env (config-env defs bindings vars exports options meta)))
+(define (slice->env cfg defs bindings vars exports meta)
+  (config->env (config-env defs bindings vars exports meta)))
 
 (define (env-ref-vars v)
   (define cfg (ensure-config 'env-ref-vars v))
@@ -266,7 +258,6 @@
               (hash) (hash)
               (config-env-var-table cfg)
               (config-env-export-table cfg)
-              (hash)
               ;; Preserve variable-related metadata such as readonly-vars.
               (config-env-metadata cfg)))
 
@@ -277,7 +268,7 @@
                #:when (and (command-spec? spec)
                            (eq? (command-spec-kind spec) 'sh-def)))
       (values k spec)))
-  (slice->env cfg defs (hash) (hash) (hash) (hash) (hash)))
+  (slice->env cfg defs (hash) (hash) (hash) (hash)))
 
 (define (shell-func-defs cfg)
   (for/hash ([(k spec) (in-hash (config-env-command-defs cfg))]
@@ -291,7 +282,7 @@
   (slice->env cfg
               (shell-func-defs cfg)
               (config-env-shell-bindings cfg)
-              (hash) (hash) (hash) (hash)))
+              (hash) (hash) (hash)))
 
 (define (env-ref-shell v)
   (define cfg (ensure-config 'env-ref-shell v))
@@ -300,7 +291,6 @@
               (config-env-shell-bindings cfg)
               (config-env-var-table cfg)
               (config-env-export-table cfg)
-              (config-env-option-table cfg)
               (config-env-metadata cfg)))
 
 ;; ── env-sub (category removal -> new env) ─────────────────────────────
@@ -342,11 +332,6 @@
        (if (config-env-exported? acc key)
            (config-env-unexport acc key)
            (begin (missing! 'exports key) acc))]
-      [(eq? cat 'options)
-       (define old (hash-ref (config-env-option-table acc) k #f))
-       (if (active-entry? old)
-           (config-env-unset-option acc k)
-           (begin (missing! 'options k) acc))]
       [(eq? cat 'meta)
        (define m (config-env-meta acc))
        (if (hash-has-key? m k)
@@ -421,14 +406,6 @@
 (define (env-unbind-shell-command e name)
   (env-with-cfg 'env-unbind-shell-command e
                 (λ (c) (config-env-unbind-shell-command c name))))
-
-(define (env-set-option e key value)
-  (env-with-cfg 'env-set-option e
-                (λ (c) (config-env-set-option c key value))))
-
-(define (env-unset-option e key)
-  (env-with-cfg 'env-unset-option e
-                (λ (c) (config-env-unset-option c key))))
 
 (define (env-set-meta e meta)
   (env-with-cfg 'env-set-meta e

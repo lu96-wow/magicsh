@@ -42,7 +42,6 @@
 (define col-digest    '(165 175 190))
 (define col-var       '(110 215 235))   ; cyan
 (define col-export    '(135 235 155))   ; green
-(define col-option    '(255 215 115))   ; yellow
 (define col-repl      '(230 160 255))   ; magenta
 (define col-shellfn   '(255 165 110))   ; orange
 (define col-builtin   '(150 245 185))   ; mint
@@ -57,7 +56,7 @@
 (define col-racket    '(150 235 215))
 
 (define all-section-keys
-  '(vars exp opt repl shell bind meta runtime inherited extra racket))
+  '(vars exp repl shell bind meta runtime inherited extra racket))
 
 ;; ── lines / segments ──────────────────────────────────────────────────
 
@@ -338,7 +337,6 @@
   (define bindings (config-env-shell-bindings cfg))
   (define vars (config-env-var-table cfg))
   (define exports (config-env-export-table cfg))
-  (define options (config-env-option-table cfg))
   (define meta (config-env-metadata cfg))
 
   (define repl-def-entries
@@ -380,13 +378,6 @@
          (colored (format "~a~a" k val-text) col-export)]
         [else
          (colored (format "~a <unexported>" k) col-del)])))
-  (define options-lines
-    (for/list ([p (in-list (sorted-entries options key-text))])
-      (define k (car p))
-      (define v (cdr p))
-      (if (config-tombstone? v)
-          (colored (format "~a <unset>" (key-text k)) col-del)
-          (kv-line (key-text k) v maxw col-option))))
   (define repl-lines
     (for/list ([p (in-list repl-def-entries)])
       (def-entry-line (car p) (cdr p) maxw)))
@@ -404,7 +395,6 @@
     (append
      (counted-section opts 'vars "vars" col-var vars-lines)
      (counted-section opts 'exp "exp" col-export exports-lines)
-     (counted-section opts 'opt "opt" col-option options-lines)
      (counted-section opts 'repl "repl" col-repl repl-lines)
      (counted-section opts 'shell "shell" col-binding shell-lines)
      (counted-section opts 'bind "bind" col-binding bind-lines)

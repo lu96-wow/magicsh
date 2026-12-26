@@ -343,3 +343,11 @@
   (define-values (st3 _c3 _e3) (ui-handle-key st2 ctx 'backspace no-mods))
   (check-equal? (input-view-text (ui-state-input st3)) "())")
   (check-equal? (input-view-cursor-point (ui-state-input st3)) (make-point 0 1)))
+
+(test-case "input-view-line-text reads document lines directly"
+  (define iv (input-view-set-text (make-input-view) "one\ntwo\n"))
+  (check-equal? (input-view-line-text iv 0) "one")
+  (check-equal? (input-view-line-text iv 1) "two")
+  (check-equal? (input-view-line-text iv 2) "")
+  (check-equal? (input-view-line-text iv 9) "")
+  (check-equal? (input-view-line-text iv -1) ""))

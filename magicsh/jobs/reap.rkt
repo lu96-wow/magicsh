@@ -12,7 +12,8 @@
 (define (poll-job! jr job)
   (if (eq? (job-state job) 'done)
       job
-      (let loop ([pids (job-pids job)]
+      (let ([all-pids (job-pids job)])
+      (let loop ([pids all-pids]
                  [remaining '()]
                  [last-status (job-status job)]
                  [stopped-signal #f])
@@ -20,7 +21,9 @@
             (let ([remaining* (reverse remaining)])
               (cond
                 [(null? remaining*)
-                 (define j (new-job (job-id job) (job-pgid job) '()
+                 ;; Keep the original pids on finished jobs so `wait PID`
+                 ;; can still resolve an already-reaped job before pruning.
+                 (define j (new-job (job-id job) (job-pgid job) all-pids
                                     (job-command job) 'done last-status))
                  (runtime-put-job! jr j)]
                 [stopped-signal
@@ -48,7 +51,7 @@
                 [(signaled)
                  (loop (cdr pids) remaining (+ 128 val) stopped-signal)]
                 [else
-                 (loop (cdr pids) remaining last-status stopped-signal)]))))))
+                 (loop (cdr pids) remaining last-status stopped-signal)])))))))
 
 (define (reap-jobs! jr)
   (for ([j (in-list (runtime-jobs-list jr))])

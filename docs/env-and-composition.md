@@ -10,7 +10,7 @@ The distinguishing feature of magicsh is not just that it implements a shell syn
 
 | Object | Contents | In config snapshot? | Role |
 |---|---|---|---|
-| `config-env` | `command-defs`, `shell-bindings`, `vars`, `exports`, `options`, `metadata` (including tombstones) | **Yes** | Pure configuration; every config operation returns a new value |
+| `config-env` | `command-defs`, `shell-bindings`, `vars`, `exports`, `metadata` (including tombstones) | **Yes** | Pure configuration; every config operation returns a new value |
 | `env` | `config-env` + canonical `config-snapshot`/digest | **Yes** | Value manipulated by `current-env`, `env-add`, `load-env`, etc. |
 | `runtime-env` | `cwd`, `previous-cwd`, `$?`, positional args, `shell-state`, fd table, job runtime | No | Runtime state changed by `cd`, `set`, `alias`, job control, etc. |
 | `racket-context` | Racket namespace, required modules, local definition summaries, compile cache | No | Persistent Racket evaluation environment |
@@ -81,7 +81,7 @@ In REPL mode, `config-env` is wrapped in an immutable `env` snapshot object. All
 (env-sub env 'binding "ll")    ; unbind shell name
 (env-sub env 'meta)            ; clear metadata
 
-(env-ref env 'vars)            ; query category: defs/bindings/vars/exports/options/meta
+(env-ref env 'vars)            ; query category: defs/bindings/vars/exports/meta
 (env-ref env 'vars "FOO")      ; query one entry
 
 (env-ref-vars env)             ; keep only vars + exports (and var metadata)
@@ -106,15 +106,13 @@ result onto the target env instead of using a slice for subtraction.
 (env-remove-def env 'greet)
 (env-bind-shell-command env "greet" 'greet)
 (env-unbind-shell-command env "greet")
-(env-set-option env 'debug-mode #t)      ; config-scoped option metadata
-(env-unset-option env 'debug-mode)
 (env-set-meta env (hash 'source "my-config"))
 ```
 
-Config-scoped options (`env-set-option`) are pure snapshot data; they are not
-runtime shell options. Runtime shell options (`set -o pipefail`, `errexit`,
-`xtrace`, ...) live in `runtime-env.shell-state` and are intentionally not
-snapshotted or changed by `env-use`.
+Runtime shell options (`set -o pipefail`, `errexit`, `xtrace`, ...) live in
+`runtime-env.shell-state` and are intentionally not snapshotted or changed by
+`env-use`; `config-env` only stores vars/exports, command definitions/bindings
+and metadata.
 
 ### 3.4 Save, load, apply
 
@@ -157,7 +155,7 @@ Top-level REPL output intentionally does not print large opaque env values. Use:
 (print-save-env "/home/me/.config/magic/env")    ; load file and print
 ```
 
-`env-print` sections include: `vars`, `exp`, `opt`, `repl`, `shell`, `bind`, `meta`, `runtime`, `inherited`, `extra`, `racket`.
+`env-print` sections include: `vars`, `exp`, `repl`, `shell`, `bind`, `meta`, `runtime`, `inherited`, `extra`, `racket`.
 
 ---
 
@@ -682,7 +680,7 @@ You can also build a complete env purely without touching the current session, t
 
 ## 9. Composition Showcase: Command Packs as Envs
 
-An `env` is not just a variable table: it bundles vars, exports, options,
+An `env` is not just a variable table: it bundles vars, exports,
 command definitions (`sh-def` / shell functions / aliases / compositions), and
 shell bindings. That means an entire command library can be built as a pure
 value, saved to a file, combined with other libraries, sliced, or reduced with
@@ -719,7 +717,7 @@ tombstones.
 (define debug-env
   (env-add base-env
            (env-set-exported-var (env-empty) "DEBUG" "1")
-           (env-set-option (env-empty) 'debug-mode #t)))
+           (env-set-meta (env-empty) (hash 'debug-mode #t))))
 
 ;; Save and load profiles without touching the current session
 (save-env base-env  "/home/me/.config/magic/base.env")
@@ -758,7 +756,7 @@ A startup profile can select and combine packs in `boot-r`:
 Why this is powerful:
 
 - **Command libraries are portable values**: definitions + bindings + vars +
-  options travel together in one file.
+  definitions, bindings and metadata travel together in one file.
 - **Profiles are algebra**: `env-add` overlays packs, `env-sub` removes entries
   with tombstones, and `env-ref-*` extracts focused slices.
 - **Nothing is hidden**: `env-digest` and `env=?` compare snapshots; `env-print`

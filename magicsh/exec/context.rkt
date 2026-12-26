@@ -10,7 +10,7 @@
 ;;;   host            process/terminal/job boundary
 ;;;   invoker         (ctx argv -> ctx' status) dynamic command dispatch hook
 ;;;   source-runner   (ctx source -> ctx' status) shell source/eval hook
-;;;   effects         accumulated semantic effect descriptors
+;;;   effects-rev     accumulated semantic effect descriptors (reverse order)
 
 (require "../env/config.rkt"
          "../env/runtime.rkt"
@@ -21,7 +21,11 @@
          "effect.rkt")
 
 (provide
- (struct-out sh-ctx)
+ ;; sh-ctx is a public execution-frame value, but the reverse effect log is an
+ ;; implementation detail; expose chronological sh-ctx-effects instead.
+ sh-ctx?
+ sh-ctx-config sh-ctx-runtime sh-ctx-racket-context
+ sh-ctx-io sh-ctx-host sh-ctx-invoker sh-ctx-source-runner
  (struct-out effect)
  make-sh-ctx
  sh-ctx-with-config
@@ -35,17 +39,23 @@
  sh-ctx-status
  sh-ctx-with-status
  sh-ctx-restore-isolated
- sh-ctx-add-effect)
+ sh-ctx-effects
+ sh-ctx-add-effect
+ sh-ctx-add-effects)
 
 (struct sh-ctx
-  (config runtime racket-context io host invoker source-runner effects)
+  (config runtime racket-context io host invoker source-runner effects-rev)
   #:transparent)
 
 (define (make-sh-ctx config runtime rctx io host
                       #:invoker [invoker #f]
                       #:source-runner [source-runner #f]
                       #:effects [effects '()])
-  (sh-ctx config runtime rctx io host invoker source-runner effects))
+  (sh-ctx config runtime rctx io host invoker source-runner (reverse effects)))
+
+;; Chronological list of semantic effects recorded so far.
+(define (sh-ctx-effects ctx)
+  (effect-log->list (sh-ctx-effects-rev ctx)))
 
 (define (sh-ctx-with-config ctx cfg)
   (struct-copy sh-ctx ctx [config cfg]))
@@ -106,5 +116,13 @@
 
 (define (sh-ctx-add-effect ctx kind detail)
   (struct-copy sh-ctx ctx
-               [effects (append (sh-ctx-effects ctx)
-                                (list (effect kind detail)))]))
+               [effects-rev
+                (effect-log-add (sh-ctx-effects-rev ctx) kind detail)]))
+
+;; Append a chronological batch of effects in one step.
+(define (sh-ctx-add-effects ctx fxs)
+  (if (null? fxs)
+      ctx
+      (struct-copy sh-ctx ctx
+                   [effects-rev
+                    (effect-log-add-many (sh-ctx-effects-rev ctx) fxs)])))

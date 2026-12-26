@@ -11,6 +11,7 @@
          "context.rkt"
          "io.rkt"
          "control.rkt"
+         "subshell.rkt"
          "stage.rkt")
 
 (provide
@@ -223,7 +224,9 @@
   (define c (normalize-comp comp))
   (make-comp
    (λ (ctx)
-     (define-values (ctx* status) (run-comp c ctx))
+     (define-values (ctx* status)
+       (parameterize ([current-subshell-depth (add1 (current-subshell-depth))])
+         (run-subshell-body ctx (λ (entry) (run-comp c entry)))))
      (values (sh-ctx-restore-isolated ctx ctx* status) status))
    (format "( ~a )" (comp-description c))))
 

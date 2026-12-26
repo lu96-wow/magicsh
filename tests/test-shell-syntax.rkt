@@ -1383,3 +1383,82 @@ echo $(echo ok)"))
       (check-equal? out7 "")
       (check-equal? (config-env-var cfg7 "MARK") "done"))
     (λ () (delete-directory/files tmp))))
+
+(test-case "pipeline negation, subshell exit, and command-substitution status"
+  (define tmp (path->string (make-temporary-file "magicsh-subsh-~a" 'directory)))
+  (dynamic-wind
+    void
+    (λ ()
+      (define rt0 (make-test-env tmp))
+      (define rctx (make-racket-context))
+
+      ;; POSIX `! pipeline` negates the whole pipeline status, not stage 0.
+      (define-values (_c1 _r1 st1 _f1 out1 err1)
+        (capture-run default-config-env rt0 rctx
+                     "! false | true; echo a:$?; ! true | false; echo b:$?; ! { false; }; echo c:$?"))
+      (check-equal? st1 0)
+      (check-equal? err1 "")
+      (check-equal? out1 "a:1\nb:0\nc:0\n")
+
+      ;; Assignment/no-command status is the last command substitution status.
+      (define-values (_c2 _r2 st2 _f2 out2 err2)
+        (capture-run default-config-env rt0 rctx
+                     "x=$(false); echo a:$?; $(false); echo b:$?"))
+      (check-equal? st2 0)
+      (check-equal? err2 "")
+      (check-equal? out2 "a:1\nb:1\n")
+
+      ;; `exit` only terminates the subshell / command substitution frame.
+      (define-values (_c3 _r3 st3 _f3 out3 err3)
+        (capture-run default-config-env rt0 rctx
+                     "(echo in; exit 4; echo no); echo outer:$?"))
+      (check-equal? st3 0)
+      (check-equal? err3 "")
+      (check-equal? out3 "in\nouter:4\n")
+
+      (define-values (_c4 _r4 st4 _f4 out4 err4)
+        (capture-run default-config-env rt0 rctx
+                     "x=$(exit 5; echo no); echo after:$?:$x"))
+      (check-equal? st4 0)
+      (check-equal? err4 "")
+      (check-equal? out4 "after:5:\n")
+
+      ;; Subshell resets inherited traps but runs locally defined EXIT traps.
+      (define-values (_c5 _r5 st5 _f5 out5 err5)
+        (capture-run default-config-env rt0 rctx
+                     "trap 'echo outer' EXIT; (trap 'echo sub' EXIT; echo in); echo after"))
+      (check-equal? st5 0)
+      (check-equal? err5 "")
+      (check-equal? out5 "in\nsub\nafter\nouter\n")
+
+      ;; exec inside a simulated subshell only terminates the subshell frame.
+      (define-values (_c6 _r6 st6 _f6 out6 err6)
+        (capture-run default-config-env rt0 rctx
+                     "(exec /bin/echo hi; echo no); echo outer:$?"))
+      (check-equal? st6 0)
+      (check-equal? err6 "")
+      (check-equal? out6 "hi\nouter:0\n"))
+    (λ () (delete-directory/files tmp))))
+
+(test-case "POSIX kill/jobs options and set -m"
+  (define tmp (path->string (make-temporary-file "magicsh-killopt-~a" 'directory)))
+  (dynamic-wind
+    void
+    (λ ()
+      (define rt0 (make-test-env tmp))
+      (define rctx (make-racket-context))
+
+      (define-values (_c1 _r1 st1 _f1 out1 err1)
+        (capture-run default-config-env rt0 rctx
+                     "kill -l 9; kill -l 143; kill -s TERM 999999; echo rc=$?"))
+      (check-equal? st1 0)
+      (check-equal? out1 "KILL\nTERM\nrc=1\n")
+      (check-true (string-contains? err1 "kill: failed for pid 999999"))
+
+      (define-values (_c2 _r2 st2 _f2 out2 err2)
+        (capture-run default-config-env rt0 rctx
+                     "set -m; echo flags:$-; set +m; echo flags2:$-"))
+      (check-equal? st2 0)
+      (check-equal? err2 "")
+      (check-equal? out2 "flags:m\nflags2:\n"))
+    (λ () (delete-directory/files tmp))))

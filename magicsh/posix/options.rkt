@@ -27,6 +27,7 @@
     (noglob #\f (noglob))
     (noclobber #\C (noclobber))
     (xtrace #\x (xtrace))
+    (monitor #\m (monitor))
     (pipefail #f (pipefail))))
 
 (define (shell-option-names)

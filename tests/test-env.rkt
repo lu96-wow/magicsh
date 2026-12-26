@@ -107,7 +107,21 @@
   (check-true (config-env=? cfg2 (config-env-from-snapshot snap2)))
   (check-equal? (config-env-var restored "FOO") "bar")
   (check-true (config-env-exported? restored "FOO"))
-  (check-equal? (config-env-var restored "MISSING" "fallback") "fallback"))
+  (check-equal? (config-env-var restored "MISSING" "fallback") "fallback")
+  ;; New snapshots have no legacy options section.
+  (check-false (assoc 'options (cdr (config-env->sexpr cfg2)))))
+
+(test-case "legacy config snapshot with options field still loads and ignores it"
+  (define base-data (config-env->sexpr empty-config-env))
+  (define fields
+    (map (λ (f) (if (eq? (car f) 'version) '(version 1) f))
+         (cdr base-data)))
+  (define legacy-data
+    `(magicsh-config-env
+      ,@fields
+      (options ((theme "mono")))))
+  (check-true (config-env=? (sexpr->config-env legacy-data)
+                            empty-config-env)))
 
 (test-case "snapshot roundtrips arbitrary list/hash/pair/vector values without tag collisions"
   (define values

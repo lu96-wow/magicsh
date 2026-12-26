@@ -667,7 +667,7 @@
    (api-doc "env-ref-shell-func" "(env-ref-shell-func env)" "Return an env slice containing shell bindings and non-sh-def definitions.")
 
    "env-ref-shell"
-   (api-doc "env-ref-shell" "(env-ref-shell env)" "Return an env slice containing shell vars, exports, options and shell functions/bindings.")
+   (api-doc "env-ref-shell" "(env-ref-shell env)" "Return an env slice containing shell vars, exports and shell functions/bindings.")
 
    "env-add"
    (api-doc
@@ -807,12 +807,6 @@
    "env-unbind-shell-command"
    (api-doc "env-unbind-shell-command" "(env-unbind-shell-command env \"name\")" "Return a new env with shell command name unbound.")
 
-   "env-set-option"
-   (api-doc "env-set-option" "(env-set-option env key value)" "Return a new env with config-scoped option KEY set to VALUE. Runtime shell options (set -o, pipefail/errexit/xtrace/...) live in runtime-env.shell-state and are not snapshotted or changed by env-use.")
-
-   "env-unset-option"
-   (api-doc "env-unset-option" "(env-unset-option env key)" "Return a new env with config-scoped option KEY removed via tombstone.")
-
    "env-set-meta"
    (api-doc "env-set-meta" "(env-set-meta env hash)" "Return a new env with metadata replaced by HASH.")
 
@@ -824,7 +818,7 @@
     (list "(env-print)"
           "(env-print (current-env) #:sections '(vars bind) #:color? #f)")
     #:notes
-    (list "Sections: vars, exp, opt, repl, shell, bind, meta, runtime, inherited, extra, racket."
+    (list "Sections: vars, exp, repl, shell, bind, meta, runtime, inherited, extra, racket."
           "Options include #:color? ('auto/#t/#f), #:sections, #:all?, #:max-width and #:max-entries."
           "Without target, prints the current session (config-env + runtime-env + racket-context).")
     #:see-also '("env->lines" "print-env" "magicsh-env"))
@@ -910,9 +904,6 @@
 
    "config-env-unexport"
    (api-doc "config-env-unexport" "(config-env-unexport cfg name)" "Return a new config-env with NAME unexported.")
-
-   "config-env-set-option"
-   (api-doc "config-env-set-option" "(config-env-set-option cfg key value)" "Return a new config-env with config-scoped option KEY set to VALUE. Runtime shell options are separate in runtime-env.shell-state.")
 
    "config-env-snapshot"
    (api-doc "config-env-snapshot" "(config-env-snapshot cfg)" "Return the canonical config-snapshot (version/data/digest) for cfg."
@@ -1262,7 +1253,7 @@
     "Configuration and runtime environment model."
     (list (cons section-description
                 (list "config-env: pure, snapshot-able shell configuration:"
-                      "  command-defs, shell-bindings, vars, exports, options, metadata, tombstones."
+                      "  command-defs, shell-bindings, vars, exports, metadata, tombstones."
                       "runtime-env: per-session state not in snapshots:"
                       "  cwd, previous-cwd, inherited env, $?, positional args, shell-state, host extra."
                       "racket-context: Racket namespace, requires, local defines, session compile cache."))

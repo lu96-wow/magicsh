@@ -3,7 +3,7 @@
 ;;; magicsh/env/diff.rkt
 ;;;
 ;;; Pure diff algebra over two config-env values (defs/bindings/vars/exports/
-;;; options/meta).  Independent of serialization/codec so consumers such as
+;;; meta).  Independent of serialization/codec so consumers such as
 ;;; session-config-diff or UI views do not pull snapshot codecs.
 
 (require racket/list
@@ -23,7 +23,7 @@
    added-bindings removed-bindings changed-bindings
    added-vars removed-vars changed-vars
    exports-changed
-   options-changed meta-changed)
+   meta-changed)
   #:transparent)
 
 (define (active-entry? v)
@@ -81,8 +81,6 @@
                (reverse add-v) (reverse rem-v) (reverse chg-v)
                (diff-exports (config-env-export-table base)
                              (config-env-export-table target))
-               (not (equal? (config-env-options base)
-                            (config-env-options target)))
                (not (equal? (config-env-metadata base)
                             (config-env-metadata target)))))
 
@@ -97,7 +95,6 @@
        (null? (config-diff-removed-vars d))
        (null? (config-diff-changed-vars d))
        (null? (config-diff-exports-changed d))
-       (not (config-diff-options-changed d))
        (not (config-diff-meta-changed d))))
 
 (define (config-diff->sexpr d)
@@ -112,6 +109,5 @@
     (removed-vars ,(config-diff-removed-vars d))
     (changed-vars ,(config-diff-changed-vars d))
     (exports-changed ,(config-diff-exports-changed d))
-    (options-changed ,(config-diff-options-changed d))
     (meta-changed ,(config-diff-meta-changed d))))
 

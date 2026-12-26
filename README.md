@@ -30,7 +30,7 @@ The same input area supports two modes over one shared `session`:
 - **REPL mode** evaluates Racket and magicsh s-expression APIs such as `define-sh`, `define-sh-lambda`, `sh-run`, and `require`.
 - Press `C-t` to switch explicitly, or simply type `(` to enter REPL mode automatically.
 - Both modes share the same session state:
-  - `config-env`: variables, exports, command definitions, shell bindings, options, metadata;
+  - `config-env`: variables, exports, command definitions, shell bindings, metadata;
   - `runtime-env`: cwd, previous cwd, `$?`, positional arguments, shell state, jobs;
   - `racket-context`: Racket namespace, required modules, local definitions, compile cache.
 
@@ -40,7 +40,7 @@ magicsh does not treat "the environment" as one mutable global table.
 
 | Layer | Contents | In config snapshot? |
 |---|---|---|
-| `config-env` | command definitions, shell bindings, vars, exports, options, metadata, tombstones | **Yes** |
+| `config-env` | command definitions, shell bindings, vars, exports, metadata, tombstones | **Yes** |
 | `env` / `env-*` API | immutable `config-env` + canonical snapshot/digest | **Yes** (config only) |
 | `runtime-env` | cwd, previous cwd, `$?`, positional args, shell state, fd table, job runtime | No |
 | `racket-context` | Racket namespace, `require` records, local defs, compile cache | No |
@@ -243,7 +243,7 @@ example, `retry` composes `sh-bind` recursively to retry any command:
 
 ### 5. Build command packs and treat environments as values
 
-An `env` contains vars, exports, options, command definitions, and shell
+An `env` contains vars, exports, command definitions, and shell
 bindings. That means a whole command library can be built purely, saved to a
 file, combined with other libraries, or subtracted without touching the
 current session:
@@ -281,7 +281,7 @@ current session:
 (define debug-env
   (env-add base-env
            (env-set-exported-var (env-empty) "DEBUG" "1")
-           (env-set-option (env-empty) 'debug-mode #t)))
+           (env-set-meta (env-empty) (hash 'debug-mode #t))))
 
 ;; Save/load profiles without changing the session
 (save-env base-env  "/home/me/.config/magic/base.env")

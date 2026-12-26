@@ -441,6 +441,22 @@
      (define fds (io-fds (sh-ctx-io ctx)))
      (define rt* (runtime-env-with-fd-table (sh-ctx-runtime ctx) fds))
      (values (sh-ctx-with-runtime ctx rt*) 0)]
+    [(> (current-subshell-depth) 0)
+     ;; A simulated subshell is not a separate OS process; invoking execve
+     ;; would replace the whole magicsh process.  Emulate replacement by
+     ;; running the command in the subshell frame and terminating that frame
+     ;; with the command's status.
+     (define invoker (sh-ctx-invoker ctx))
+     (cond
+       [(not (procedure? invoker))
+        (write-err ctx "exec: execution context has no command invoker\n")
+        (special-fail ctx 126 126)]
+       [else
+        (define-values (ctx* status) (invoker ctx argv))
+        (raise (shell-exit (format "exec ~a" (car argv))
+                           (current-continuation-marks)
+                           status
+                           ctx*))])]
     [else
      (define host (sh-ctx-host ctx))
      (define exec-replace (host-exec-replace host))

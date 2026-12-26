@@ -22,6 +22,7 @@
          "../exec/lookup.rkt"
          "../posix/alias.rkt"
          "../syntax/quote.rkt"
+         "../syntax/shell-lexicon.rkt"
          "../session.rkt"
          "core.rkt"
          "context.rkt")
@@ -44,10 +45,6 @@
 
 (define (request-runtime req)
   (session-runtime-env (request-session req)))
-
-(define shell-keywords
-  '("if" "then" "elif" "else" "fi" "for" "in" "do" "done"
-    "while" "until" "case" "esac" "function"))
 
 (define (string-prefix? s prefix)
   (and (>= (string-length s) (string-length prefix))
@@ -119,7 +116,7 @@
 
 (define (keyword-provider)
   (λ (_req)
-    (for/list ([kw (in-list shell-keywords)])
+    (for/list ([kw (in-list shell-reserved-words)])
       (candidate kw #:kind 'keyword #:priority 2))))
 
 (define (path-command-provider)

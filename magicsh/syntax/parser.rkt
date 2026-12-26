@@ -24,7 +24,8 @@
 
 (require racket/list
          "../ast/model.rkt"
-         "lexer.rkt")
+         "lexer.rkt"
+         "shell-lexicon.rkt")
 
 (provide parse-shell parse-shell-line shell-incomplete-source?)
 
@@ -121,7 +122,7 @@
   (eq? (token-reserved t) kw))
 
 (define reserved-words
-  '(if then elif else fi for in do done while until case esac function))
+  (map string->symbol shell-reserved-words))
 
 (define (skip-newlines toks)
   (if (eq? (token-kind (car toks)) 'newline)

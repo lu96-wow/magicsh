@@ -42,7 +42,8 @@
  layout-bottom-stack
  bottom-layout-input-rect bottom-layout-stack-rect
  bottom-layout-window-rect bottom-layout-layer-rect
- bottom-layout-total-height)
+ bottom-layout-total-height
+ default-dock-height-ratio default-dock-min-height)
 
 ;; slot = window + positive layout weight/ratio
 (struct bottom-slot (window weight) #:transparent)
@@ -168,6 +169,12 @@
   (unless (= (length layer-ids) (length (remove-duplicates layer-ids)))
     (error 'make-bottom-stack "duplicate layer id"))
   (bottom-stack layers (normalize-focus layers focus)))
+
+;; Shared responsive sizing policy for built-in bottom dock layers
+;; (completion/docs/notices): scale with usable rows, keep one content row
+;; plus borders at minimum, and never exceed the window preferred-height.
+(define default-dock-height-ratio 0.4)
+(define default-dock-min-height 3)
 
 (define empty-bottom-stack (bottom-stack '() 'input))
 

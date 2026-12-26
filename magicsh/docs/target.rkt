@@ -29,6 +29,7 @@
          racket/path
          racket/string
          "../env/config.rkt"
+         "../syntax/shell-lexicon.rkt"
          "../project-docs/source.rkt"
          "../racket/docs-source.rkt")
 
@@ -52,19 +53,9 @@
 
 ;; ── word / command extraction ─────────────────────────────────────────
 
-(define shell-delimiters
-  (list #\space #\tab #\newline #\return
-        #\; #\| #\& #\< #\> #\( #\) #\{ #\}
-        #\[ #\] #\' #\" #\`))
-
-(define repl-delimiters
-  (list #\space #\tab #\newline #\return
-        #\( #\) #\[ #\] #\{ #\}
-        #\' #\" #\` #\, #\;))
-
-(define shell-command-ops
-  (list #\; #\| #\& #\< #\> #\( #\) #\{ #\}
-        #\newline #\return))
+(define shell-delimiters shell-word-delimiters)
+(define repl-delimiters repl-word-delimiters)
+(define shell-command-ops shell-operator-chars)
 
 (define (delimiter? delims ch)
   (and (memv ch delims) #t))
